@@ -118,7 +118,8 @@ def check_candidate(bundle: Path, *, packaged: bool = False, winsock_diagnostic:
             response = response_category(output, expected)
             if actual_code != code or response != "expected" or len(error) > 4096:
                 details = classify_lpac_boot(error, output, actual_code, "exit")
-                keys = ("stage", "stderr_category", "fatal_traceback", "fatal_error", "fatal_site", "fatal_import_reason", "fatal_wsa_status", "fatal_wsa_error")
+                keys = ("stage", "stderr_category", "loadlibrary_cause", "fatal_traceback", "fatal_error",
+                        "fatal_site", "fatal_import_reason", "fatal_wsa_status", "fatal_wsa_error")
                 print(f"Minimal worker boot: kind={label} exit={exit_category(actual_code)} response={response} "
                       + " ".join(f"{key}={details[key]}" for key in keys))
                 raise ValueError("invalid response")

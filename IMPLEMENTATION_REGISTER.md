@@ -1308,3 +1308,15 @@ Exact f517e3f passed 2,565 Python tests with 51 skipped, 48 Rust tests with one 
 [Security at 4450542](https://github.com/e9aj/omni-x/actions/runs/50634184759) and [Security at 869e35c](https://github.com/e9aj/omni-x/actions/runs/50634838490) passed. Their CI and Windows runs were still in progress at review. The [1ad1399 Windows run](https://github.com/e9aj/omni-x/actions/runs/50636039186) includes the existing source-built diagnostic opt-in. Its results remain pending.
 
 Initial Goal start and resumed dispatch now require a reviewed policy and checkpoint. Corrective retries bind the original result and recheck it at dispatch. The desktop API test now checks unknown hosted context when the model endpoint omits it. Voice can review bounded timestamped local segments, and Studio draft, checklist and matrix exports use owned create-only native dialogues.
+
+### 20 December 2026 - protected worker and journey checkpoint
+
+[Exact 1ad1399 CI](https://github.com/e9aj/omni-x/actions/runs/50636039200) failed only on Windows Python 3.11 backup staging tests. The production staging guard requires 3.13. The corrected tests retain supported-version positive coverage and explicitly verify rejection on older Windows runtimes. [Security](https://github.com/e9aj/omni-x/actions/runs/50636039262) passed.
+
+[Windows at 1ad1399](https://github.com/e9aj/omni-x/actions/runs/50636039186) failed packaged smoke at the owned profile filename control. Python 3.11 also reported runtime-load access denied for both actual workers. The source-built comparison stopped during disposable setup before worker checks. New fixed-category diagnostics preserve the failing setup stage without paths.
+
+The same run measured 7,629 ms to accessible input, including 6,931 ms in hidden WebView creation. Warm input was 1,374 ms. Three additional fresh-profile samples were 1,378, 1,467 and 1,508 ms, with reused-profile samples of 1,323, 1,324 and 1,327 ms. OS caches and runner load were uncontrolled. The OS-cold target remains unverified.
+
+Exact 7fa0c36 passed 2,586 Python tests with 51 skipped, 49 Rust tests with one ignored, Clippy, frontend type checking, build, startup bundle and frontend tests locally. [Security](https://github.com/e9aj/omni-x/actions/runs/50637821590) passed; [CI](https://github.com/e9aj/omni-x/actions/runs/50637821559) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50637821560) were in progress at review.
+
+Brain search now supports bounded extended read-only traversal. Interrupted queue sends can be reconciled with verified Brain references. Local HTML review compares bounded snapshots. Workforce rollback monitoring can rebaseline corrected ratings for the exact recorded restored revision.

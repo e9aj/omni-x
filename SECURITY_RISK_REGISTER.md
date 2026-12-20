@@ -808,3 +808,11 @@ Medium, bounded. NVIDIA hosted trial terms restrict sensitive data and allow con
 High, open. Production LPAC isolation remains unverified. The source-built hosted experiment is requested at 1ad1399; its native Winsock observation cannot authorise execution. The product gate and signing pin remain disabled.
 
 Goal start and resume now reject unreviewed desktop API requests. Corrective retries bind the original result and recheck it before dispatch. Native Studio exports use owner-selected new local files and bounded plaintext. No new network access or spending permission is granted.
+
+### 20 December 2026 - production isolation evidence
+
+P0-05 remains blocked. The protected worker launcher now requires a synthetic DPAPI positive control and denial under the exact suspended worker token, while refusing to change a pre-existing host impersonation identity. The check covers DPAPI impersonation only. Credential Manager and actual worker-process credential boundaries remain unproven. Restricted execution and the production signing pin remain disabled.
+
+[Windows 1ad1399](https://github.com/e9aj/omni-x/actions/runs/50636039186) could not reach the source-built worker checks because disposable setup failed. The separate packaged Python 3.11 comparison reported runtime-load access denied for provider and Guardian. New redacted setup and cleanup categories identify the failed stage on the next hosted run. No network-denial proof is inferred from an unavailable socket stack.
+
+P0-06 remains blocked for OS-cold startup. The hosted 7,629 ms sample included 6,931 ms in the hidden builder. Later fresh-profile and reused-profile samples were faster, with OS caches and runner load uncontrolled. These observations do not establish a three-second cold guarantee.

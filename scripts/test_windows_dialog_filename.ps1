@@ -3,20 +3,27 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . (Join-Path $PSScriptRoot 'windows_profile_export_diagnostic.ps1')
 
-function New-FilenameEdit($id, $enabled = $true, $readOnly = $false, $password = $false) {
+function New-FilenameEdit($id, $enabled = $true, $readOnly = $false, $password = $false, $label = '') {
   $edit = [pscustomobject]@{
     Id = $id; ReadOnly = $readOnly
-    Current = [pscustomobject]@{ IsEnabled = $enabled; IsOffscreen = $false; IsPassword = $password; ControlType = [System.Windows.Automation.ControlType]::Edit }
+    Current = [pscustomobject]@{ IsEnabled = $enabled; IsOffscreen = $false; IsPassword = $password; ControlType = [System.Windows.Automation.ControlType]::Edit; Name = ''; LabeledBy = if ($label) { [pscustomobject]@{ Current = [pscustomobject]@{ Name = $label } } } else { $null } }
   }
   $edit | Add-Member ScriptMethod GetRuntimeId { return @(1, $this.Id) }
   $edit | Add-Member ScriptMethod GetCurrentPattern { param($pattern) [pscustomobject]@{ Current = [pscustomobject]@{ IsReadOnly = $this.ReadOnly } } }
   return $edit
 }
 
-function New-FilenameDialog($direct, $combo, $named) {
-  $dialog = [pscustomobject]@{ Direct = $direct; Combo = $combo; Named = $named }
+function New-FilenameDialog($direct, $combo, $named, $hosts = @(), $all = @()) {
+  $dialog = [pscustomobject]@{ Direct = $direct; Combo = $combo; Named = $named; Hosts = $hosts; All = $all }
   $dialog | Add-Member ScriptMethod FindAll {
     param($scope, $condition)
+    if ($condition -is [System.Windows.Automation.PropertyCondition]) {
+      if ($condition.Value -eq 'FileNameControlHost') { return $this.Hosts }
+      if ($condition.Value -eq '1148') { return $this.Combo }
+      if ($condition.Value -eq '1152') { return $this.Direct }
+      if ($condition.Value -eq [System.Windows.Automation.ControlType]::Edit.Id) { return $this.All }
+      return @()
+    }
     $parts = $condition.GetConditions()
     if ($parts[0].Value -eq '1152') { return $this.Direct }
     if ($parts[0].Value -eq '1148') { return $this.Combo }
@@ -24,6 +31,17 @@ function New-FilenameDialog($direct, $combo, $named) {
     return @()
   }
   return $dialog
+}
+
+function New-FilenameHost($edits, $combos = @()) {
+  $hostElement = [pscustomobject]@{ Edits = $edits; Combos = $combos; Current = [pscustomobject]@{ ControlType = [System.Windows.Automation.ControlType]::Pane } }
+  $hostElement | Add-Member ScriptMethod FindAll {
+    param($scope, $condition)
+    if ($condition.Value -eq [System.Windows.Automation.ControlType]::Edit.Id) { return $this.Edits }
+    if ($condition.Value -eq [System.Windows.Automation.ControlType]::ComboBox.Id) { return $this.Combos }
+    return @()
+  }
+  return $hostElement
 }
 
 function New-FilenameCombo($edits, $id = 10, $writable = $false, $enabled = $true) {
@@ -50,11 +68,23 @@ if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @() @($editableCombo) @(
 $nestedCombo = New-FilenameCombo @($first) 12 $true
 if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @($first) @($nestedCombo) @())).Id -ne 12) { throw 'Editable combo was counted with its child' }
 if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @() @() @($second))).Id -ne 2) { throw 'Named edit fallback failed' }
+$hostElement = New-FilenameHost @($first) @($editableCombo)
+if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @($second) @() @() @($hostElement))).Id -ne 1) { throw 'Filename host edit failed' }
+$comboHost = New-FilenameHost @() @($editableCombo)
+if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @() @() @() @($comboHost))).Id -ne 11) { throw 'Filename host combo failed' }
+$labelledEdit = New-FilenameEdit 14 $true $false $false 'File name'
+$unrelatedEdit = New-FilenameEdit 15 $true $false $false 'Search'
+if ((Get-OmnixDialogFilenameControl (New-FilenameDialog @() @() @() @() @($labelledEdit, $unrelatedEdit))).Id -ne 14) { throw 'Label association failed' }
 foreach ($dialog in @(
   (New-FilenameDialog @($first, $second) @() @()),
   (New-FilenameDialog @() @($editableCombo, $nestedCombo) @()),
   (New-FilenameDialog @() @((New-FilenameCombo @() 13 $true $false)) @()),
   (New-FilenameDialog @((New-FilenameEdit 5 $true $false $true)) @() @()),
+  (New-FilenameDialog @() @() @() @($hostElement, $comboHost)),
+  (New-FilenameDialog @() @() @() @((New-FilenameHost @($first, $second)))),
+  (New-FilenameDialog @($first) @() @() @((New-FilenameHost @()))),
+  (New-FilenameDialog @() @() @() @() @($labelledEdit, (New-FilenameEdit 16 $true $false $false 'File name:'))),
+  (New-FilenameDialog @() @() @() @() @($unrelatedEdit)),
   (New-FilenameDialog @((New-FilenameEdit 3 $false), (New-FilenameEdit 4 $true $true)) @() @()),
   (New-FilenameDialog @() @() @())
 )) {

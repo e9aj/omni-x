@@ -13,6 +13,25 @@ function Get-OmnixProfileExportNoticeCategory {
   return 'completion_not_observed'
 }
 
+function Get-OmnixDialogFilenameEvidence($dialog) {
+  # Counts only. UIA names, values, paths and window titles may contain user data.
+  $scope = [System.Windows.Automation.TreeScope]::Descendants
+  $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+  $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+  $name = [System.Windows.Automation.AutomationElement]::NameProperty
+  $edit = [System.Windows.Automation.ControlType]::Edit
+  function Count-Matches($condition) {
+    try { return [Math]::Min(99, $dialog.FindAll($scope, $condition).Count) } catch { return -1 }
+  }
+  $hostCount = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($id, 'FileNameControlHost'))
+  $legacyCombo = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($id, '1148'))
+  $legacyEdit = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($id, '1152'))
+  $labelled = Count-Matches ([System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($name, 'File name:'),
+    [System.Windows.Automation.PropertyCondition]::new($type, $edit)))
+  return "host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled"
+}
+
 function Get-OmnixDialogFilenameControl($dialog) {
   # Explorer-style common dialogs document edt1 (1152) and cmb13 (1148).
   # Some UI Automation providers expose the label on the combo, not its edit.
@@ -29,6 +48,31 @@ function Get-OmnixDialogFilenameControl($dialog) {
       $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
       return $null -ne $value -and $value.Current.IsReadOnly -eq $false
     } catch { return $false }
+  }
+  # Modern shell dialogs can expose a filename host as a container whose
+  # children have different IDs and names. Only inspect edits inside that
+  # exact host, and reject duplicate hosts or writable fields.
+  $hostCondition = [System.Windows.Automation.PropertyCondition]::new($idProperty, 'FileNameControlHost')
+  $hosts = $dialog.FindAll($scope, $hostCondition)
+  if ($hosts.Count -gt 1) { throw 'The owned dialog filename host is ambiguous' }
+  if ($hosts.Count -eq 1) {
+    $hostElement = $hosts[0]
+    $hostEdits = @()
+    if (Get-WritableFilenameValue $hostElement $editType) { $hostEdits += $hostElement }
+    $editCondition = [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType)
+    foreach ($edit in $hostElement.FindAll($scope, $editCondition)) {
+      if (Get-WritableFilenameValue $edit $editType) { $hostEdits += $edit }
+    }
+    if ($hostEdits.Count -eq 1) { return $hostEdits[0] }
+    if ($hostEdits.Count -gt 1) { throw 'The owned dialog filename host has ambiguous edits' }
+    $hostCombos = @()
+    if (Get-WritableFilenameValue $hostElement $comboType) { $hostCombos += $hostElement }
+    $comboCondition = [System.Windows.Automation.PropertyCondition]::new($typeProperty, $comboType)
+    foreach ($combo in $hostElement.FindAll($scope, $comboCondition)) {
+      if (Get-WritableFilenameValue $combo $comboType) { $hostCombos += $combo }
+    }
+    if ($hostCombos.Count -eq 1) { return $hostCombos[0] }
+    throw 'The owned dialog filename host has no unique writable control'
   }
   # Modern Common Item Dialogs may expose ValuePattern on the editable
   # ComboBox itself, with no accessible Edit child. Resolve the filename combo
@@ -70,8 +114,22 @@ function Get-OmnixDialogFilenameControl($dialog) {
     foreach ($condition in @($direct, $named)) {
       foreach ($edit in $dialog.FindAll($scope, $condition)) { Add-FilenameEdit $edit }
     }
+    if ($candidates.Count -eq 0) {
+      # The Edit's accessible name can be absent when its label is exposed
+      # separately. Accept only an exact filename label inside this dialog.
+      foreach ($edit in $dialog.FindAll($scope, $editCondition)) {
+        try {
+          $label = $edit.Current.LabeledBy
+          $name = if ($label) { [string]$label.Current.Name } else { [string]$edit.Current.Name }
+          if ($name -ceq 'File name:' -or $name -ceq 'File name') { Add-FilenameEdit $edit }
+        } catch { }
+      }
+    }
   }
-  if ($candidates.Count -ne 1) { throw 'The owned dialog filename control is unavailable or ambiguous' }
+  if ($candidates.Count -ne 1) {
+    $evidence = Get-OmnixDialogFilenameEvidence $dialog
+    throw "The owned dialog filename control is unavailable or ambiguous ($evidence)"
+  }
   return @($candidates.Values)[0]
 }
 
@@ -81,7 +139,11 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
   $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
   if (-not $dialog -or [IntPtr]::new([int]$dialog.Current.NativeWindowHandle) -ne $handle) { throw 'The owned file dialog is unavailable' }
   $edit = Get-OmnixDialogFilenameControl $dialog
-  $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+  $verified = Get-OmnixDialogFilenameControl $dialog
+  if (($edit.GetRuntimeId() -join ',') -ne ($verified.GetRuntimeId() -join ',')) {
+    throw 'The owned dialog filename control changed'
+  }
+  $value = $verified.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
   if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
       [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) { throw 'The owned file dialog changed' }
   $value.SetValue($path)

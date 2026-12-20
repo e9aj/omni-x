@@ -1947,6 +1947,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_inspect_message_fragment(path: String, conversation_id: String, source_sha256: String, index: u32, offset: u32) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            conversation_id.trim().is_empty() || conversation_id.len() > 220 || index >= 100_000 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
+            offset > 25_000_000 || !offset.is_multiple_of(8_000) {
+            return Err("visible message fragment request is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations/message-fragment?path={}&conversation_id={}&source_sha256={}&index={}&offset={}",
+            encode_query(&path), encode_query(&conversation_id), encode_query(&source_sha256), index, offset), None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_message_window(path: String, conversation_id: String, source_sha256: String, offset: u32) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
@@ -3997,6 +4010,7 @@ fn main() {
             backend_brain_search_visible_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
+            backend_brain_inspect_message_fragment,
             backend_brain_inspect_message_window,
             backend_brain_locate_reviewed_conversation,
             backend_brain_find_conversation_duplicates,

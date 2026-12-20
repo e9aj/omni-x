@@ -341,6 +341,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, DocumentExtractor(workspace_dir(), allow_ocr=allow_ocr).extract(relative))
             except (ValueError, OSError) as exc:
                 self._json(400, {"error": str(exc)[:300]})
+        elif urlsplit(self.path).path == "/v1/brain/import/conversations/message-fragment":
+            from .document_intelligence import DocumentExtractor
+            from .migration_message_fragment import inspect_message_fragment
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                if (set(query) != {"path", "conversation_id", "source_sha256", "index", "offset"}
+                        or any(len(values) != 1 for values in query.values())):
+                    raise ValueError("visible message request is invalid")
+                index, offset = query["index"][0], query["offset"][0]
+                if not all(value.isascii() and value.isdecimal() and len(value) <= 8 for value in (index, offset)):
+                    raise ValueError("visible message fragment is invalid")
+                self._json(200, inspect_message_fragment(DocumentExtractor(workspace_dir()), query["path"][0],
+                    query["conversation_id"][0], query["source_sha256"][0], int(index), int(offset)))
+            except (ValueError, OSError, UnicodeError):
+                self._json(400, {"error": "The long visible message is unavailable or the export changed."})
         elif urlsplit(self.path).path == "/v1/brain/import/conversations/message-window":
             from .document_intelligence import DocumentExtractor
             from .migration_message_window import inspect_message_window

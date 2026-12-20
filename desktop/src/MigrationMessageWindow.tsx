@@ -5,6 +5,7 @@ import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migrat
 import type { MigrationExcerptSource } from "./migration-excerpt";
 import MigrationWindowSearch from "./MigrationWindowSearch";
 import MigrationMultiPageSelection from "./MigrationMultiPageSelection";
+import MigrationLongMessageReview from "./MigrationLongMessageReview";
 
 export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport }: {
   path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
@@ -146,7 +147,11 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
               if (/[\uD800-\uDBFF]$/.test(message.text.slice(0, end))) end--;
               updatePassage(index, event.target.checked ? { start: 0, end } : null);
             }} /> Select message {number} · {message.role}</label>
-            {message.truncated && <p className="muted">This message is limited to its first 20,000 characters.</p>}
+            {message.truncated && <>
+              <p className="muted">This preview is limited to the first 20,000 characters.</p>
+              <MigrationLongMessageReview path={path} id={source.conversation_id} sha={source.source_sha256}
+                index={windowPage.offset + index} role={message.role} disabled={disabled || busy} onStage={onStage} />
+            </>}
             <label>Message {number} text<textarea className="document-preview" readOnly rows={5} value={message.text}
               onSelect={(event) => {
                 const { selectionStart: start, selectionEnd: end } = event.currentTarget;

@@ -39,14 +39,18 @@ class ImportedConversation:
     visible_match: bool = False
 
 
-def _message_text(message: dict) -> tuple[str, bool]:
+def _full_message_text(message: dict) -> str:
     content = message.get("content")
     parts = content.get("parts") if isinstance(content, dict) else None
     if not isinstance(parts, list):
-        return "", False
+        return ""
     # Preserve indentation and trailing whitespace in visible source text.
     # Whitespace-only parts carry no visible conversation content.
-    text = "\n".join(part for part in parts if isinstance(part, str) and part.strip())
+    return "\n".join(part for part in parts if isinstance(part, str) and part.strip())
+
+
+def _message_text(message: dict) -> tuple[str, bool]:
+    text = _full_message_text(message)
     return text[:20_000], len(text) > 20_000
 
 
@@ -127,6 +131,8 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
             return excluded("ambiguous_branch")
         nodes = mapping.values()
     candidates: list[tuple[float, int, str, str, bool]] = []
+    fragment = visible_window.get("fragment") if visible_window is not None else None
+    fragment_messages = {} if fragment is not None else None
     for order, node in enumerate(nodes):
         message = node.get("message") if isinstance(node, dict) else None
         if not isinstance(message, dict):
@@ -163,6 +169,8 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
         if not math.isfinite(created):
             created = 0
         candidates.append((created, order, role, text, message_truncated))
+        if fragment_messages is not None:
+            fragment_messages[order] = message
     if not active_branch:
         candidates.sort(key=lambda entry: (entry[0], entry[1]))
     if visible_window is not None:
@@ -172,6 +180,18 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
             {"role": role, "text": text, "truncated": truncated}
             for _, _, role, text, truncated in candidates[offset:offset + 4]
         ]
+        if fragment is not None and fragment_messages is not None:
+            index, start = fragment["index"], fragment["offset"]
+            if index < len(candidates) and candidates[index][4]:
+                _, order, role, _, _ = candidates[index]
+                # This is the same visibility-filtered message as the ordinary
+                # reader. Normalise line endings before indexing Unicode scalars.
+                full = _full_message_text(fragment_messages[order]).replace("\r\n", "\n").replace("\r", "\n")
+                full.encode("utf-8", errors="strict")
+                if start < len(full):
+                    end = min(start + 8000, len(full))
+                    visible_window["fragment_result"] = {"index": index, "offset": start, "total": len(full),
+                        "next_offset": end if end < len(full) else None, "role": role, "text": full[start:end]}
         # Optional local search returns page positions only. Use the same
         # visibility filtering and per-message bounds as the paged reader.
         query = visible_window.get("search_query")

@@ -180,7 +180,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $probe)) { throw "Packaged backend not found at $probe" }
           $runtimeDll = Join-Path $installDir '_internal/python313.dll'
           if (-not (Test-Path -LiteralPath $runtimeDll -PathType Leaf)) { throw 'Packaged backend support runtime was not installed beside the sidecar' }
-          python scripts/verify_packaged_isolated_worker.py (Join-Path $installDir 'isolated-worker')
+          python scripts/verify_packaged_isolated_worker.py (Join-Path $installDir 'isolated-worker') --compare-with 'desktop/src-tauri/binaries/isolated-worker'
           if ($LASTEXITCODE -ne 0) { throw 'Installed isolated worker archive verification failed' }
           $probeToken = 'smoke-probe-' + [guid]::NewGuid().ToString('N')
           $probeOut = Join-Path $env:TEMP 'omnix-backend-probe.stdout.log'

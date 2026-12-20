@@ -1834,10 +1834,14 @@ class Handler(BaseHTTPRequestHandler):
                     parts[3], body["step_id"], body["job_id"], body["expected_sha256"], body["pointer"], body["expected_json"])})
             elif self.path.startswith("/v1/goals/") and self.path.endswith("/dependency-add"):
                 from .goal_dependency_add import goal_dependency_add
+                from .goal_plan_fence import goal_dependency_edit_fence
                 parts = self.path.split("/")
                 if len(parts) != 5:
                     raise ValueError("goal dependency route is invalid")
-                self._json(200, goal_dependency_add(self._store(), parts[3], self._body()))
+                body = self._body()
+                with goal_dependency_edit_fence(self.server.tasks, parts[3]):
+                    result = goal_dependency_add(self.server.tasks.store, parts[3], body)
+                self._json(200, result)
             elif self.path.startswith("/v1/goals/") and self.path.endswith("/failed-check-review"):
                 from .goal_failed_check_review import goal_failed_check_review
                 parts = self.path.split("/")

@@ -699,8 +699,10 @@ class TaskService:
                     expected_step_ids, before_step_id, revised_criterion)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "remove_dependency":
-            goal = self.store.remove_goal_dependency(goal_id, expected_current_step, expected_step_ids,
-                                                     before_step_id, expected_dependencies, dependency_id)
+            from .goal_plan_fence import goal_dependency_edit_fence
+            with goal_dependency_edit_fence(self, goal_id):
+                goal = self.store.remove_goal_dependency(goal_id, expected_current_step, expected_step_ids,
+                                                         before_step_id, expected_dependencies, dependency_id)
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "review_recovery":
             from .goal_live_recovery import goal_recovery_worker

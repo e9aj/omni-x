@@ -5,6 +5,7 @@ export type SkillSelectionBlocker = typeof SKILL_SELECTION_BLOCKERS[number];
 export type SkillSelectionReview = {
   name: string; package_sha256: string; name_matches: boolean; blockers: SkillSelectionBlocker[];
   permission_count: number; credential_count: number; runtime_checks_pending: true;
+  other_enabled_matches?: string[]; other_enabled_match_count?: number;
 };
 
 export function requireSkillSelectionReview(value: unknown, name: string): SkillSelectionReview {
@@ -16,7 +17,11 @@ export function requireSkillSelectionReview(value: unknown, name: string): Skill
       new Set(r.blockers).size !== r.blockers.length ||
       r.blockers.includes("no_name_match") === r.name_matches || r.runtime_checks_pending !== true ||
       !Number.isSafeInteger(r.permission_count) || (r.permission_count as number) < 0 ||
-      !Number.isSafeInteger(r.credential_count) || (r.credential_count as number) < 0) {
+      !Number.isSafeInteger(r.credential_count) || (r.credential_count as number) < 0 ||
+      (r.other_enabled_matches !== undefined && (!Array.isArray(r.other_enabled_matches) || r.other_enabled_matches.length > 20 ||
+        r.other_enabled_matches.some(n => typeof n !== "string" || n === name || !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(n) || n.length > 64) ||
+        new Set(r.other_enabled_matches).size !== r.other_enabled_matches.length || !Number.isSafeInteger(r.other_enabled_match_count) ||
+        (r.other_enabled_match_count as number) < r.other_enabled_matches.length))) {
     throw new Error("Invalid local selection review.");
   }
   return r as SkillSelectionReview;

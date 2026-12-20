@@ -47,6 +47,9 @@ export default function SkillSelectionReviewView({ name, connected }: { name: st
     {review && <section aria-label="Local selection result">
       <p>Package SHA-256 <code>{review.package_sha256}</code></p>
       <p>Name match: {review.name_matches ? "yes" : "no"}.</p>
+      {review.other_enabled_matches && <p>Other enabled name matches: {review.other_enabled_matches.join(", ") || "none"}
+        {review.other_enabled_match_count! > review.other_enabled_matches.length ? ` (${review.other_enabled_match_count} total)` : ""}.
+        Each still requires its own runtime checks.</p>}
       {review.blockers.length ? <ul>{review.blockers.map(reason => <li key={reason}>{REASONS[reason]}</li>)}</ul>
         : <p>Package and name checks passed for this snapshot.</p>}
       <p>Declared permissions: {review.permission_count}. Credential requirements: {review.credential_count}.

@@ -47,6 +47,16 @@ def test_changed_package_and_declared_requirements_are_reported(manager):
     assert not next(s for s in manager.browse() if s.name == "report-review").enabled
 
 
+def test_review_identifies_other_enabled_name_matches_without_loading(manager):
+    manager.create_draft("report-check", "Check reports", "Check local reports", lambda _: True)
+    snapshot = manager.inspect("report-check")
+    manager.set_enabled("report-check", True, snapshot["sha256"])
+    result = review_skill_selection(manager, "report-review", "Review the report")
+    assert result["other_enabled_matches"] == ["report-check"]
+    assert result["other_enabled_match_count"] == 1
+    assert "Check local reports" not in json.dumps(result)
+
+
 @pytest.mark.parametrize("name,prompt", [("../other", "report"), ("report-review", ""),
                                         ("report-review", "x" * 4001), ("report-review", "x\0y")])
 def test_invalid_review_is_rejected(manager, name, prompt):

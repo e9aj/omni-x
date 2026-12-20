@@ -25,7 +25,10 @@ def review_skill_selection(manager: SkillsManager, name: str, prompt: str) -> di
                     and state.get("reviewed_sha256") == snapshot["sha256"]
                     and state.get("reviewed_manifest") == snapshot["manifest"])
         enabled = state.get("enabled") is True
-        matches = manager._matches_prompt(name, manager.prompt_tokens(prompt))
+        tokens = manager.prompt_tokens(prompt)
+        matches = manager._matches_prompt(name, tokens)
+        others = sorted(item.name for item in manager.browse(relevant_tokens=tokens)
+                        if item.enabled and item.name != name and manager._matches_prompt(item.name, tokens))
         blockers = []
         if not enabled:
             blockers.append("disabled")
@@ -39,4 +42,5 @@ def review_skill_selection(manager: SkillsManager, name: str, prompt: str) -> di
             blockers.append("no_name_match")
         return {"name": name, "package_sha256": snapshot["sha256"], "name_matches": matches,
                 "blockers": blockers, "permission_count": len(metadata["permissions"]),
-                "credential_count": len(metadata["credentials"]), "runtime_checks_pending": True}
+                "credential_count": len(metadata["credentials"]), "runtime_checks_pending": True,
+                "other_enabled_matches": others[:20], "other_enabled_match_count": len(others)}

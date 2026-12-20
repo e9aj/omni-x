@@ -6,6 +6,7 @@ event ledger stores bindings and ratings only; test text stays in the jobs.
 
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
@@ -164,7 +165,11 @@ def _summarise_receipt(store, receipt):
         valid = bool(usage and not missing and all((r["provider"], r["model"]) == (receipt["provider"], receipt["model"])
                                                   and type(r["input_tokens"]) is int and type(r["output_tokens"]) is int
                                                   and r["input_tokens"] >= 0 and r["output_tokens"] >= 0 for r in usage))
-        duration = max(0, job["finished"] - job["started"]) if job and job["finished"] is not None and job["started"] is not None else None
+        duration = None
+        if job and isinstance(job["finished"], (int, float)) and isinstance(job["started"], (int, float)):
+            elapsed = job["finished"] - job["started"]
+            if math.isfinite(elapsed) and elapsed >= 0:
+                duration = elapsed
         result["sides"][side] = {"job_id": job_id, "state": job["state"] if job else "unavailable", "duration_seconds": duration,
                                 "reported_tokens": sum(r["input_tokens"] + r["output_tokens"] for r in usage) if valid else None,
                                 "result_sha256": _hash(job["result"]) if job and job["state"] == "completed" and isinstance(job["result"], str) else None}
@@ -227,6 +232,9 @@ def workforce_trial(service, ident, body):
     if action in {"approval_preview", "approve"}:
         from .workforce_trial_approval import review_or_approve_trial
         return review_or_approve_trial(service.store, ident, body)
+    if action == "comparison" and set(body) == {"action"}:
+        from .workforce_trial_comparison import trial_comparison
+        return trial_comparison(service.store, ident)
     if action not in {"status", "review", "rate"}:
         raise ValueError("Explicit trial review is required")
     store = service.store

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { WorkforceTrialRatingCorrection } from "./WorkforceTrialRatingCorrection";
+import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
 
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
@@ -151,6 +152,8 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       {status.state === "rated" && status.trial_id && <WorkforceTrialRatingCorrection
         key={`${status.trial_id}:${status.rating_corrections ?? 0}`} proposalId={proposalId}
         trialId={status.trial_id} onRecorded={refresh} />}
+      {status.state === "rated" && status.trial_id && <WorkforceTrialComparison
+        key={`comparison:${status.trial_id}:${status.rating_corrections ?? 0}`} proposalId={proposalId} trialId={status.trial_id} />}
     </div>}
     {approval && <section aria-label="Controlled trial approval">
       <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>

@@ -59,7 +59,7 @@ export default function GoalModelOutline({ objective, criteria, connected, onDra
     <p className="muted">Optionally request an editable outline from the selected Strict Free gateway. Nothing is saved or started automatically.</p>
     <button type="button" disabled={!connected || busy || !objective.trim()} onClick={() => void inspect()}>Review model-assisted outline request</button>
     {review && <div>
-      <p>Send this objective to {review.provider}/{review.model} via {review.gateway}. The request may consume free quota and allows up to {review.max_output_tokens} output tokens. No tools will be supplied.</p>
+      <p>Send this objective to {review.provider}/{review.model} via {review.gateway}. The request may consume free quota and requests a {review.max_output_tokens}-token output limit. No tools will be supplied.</p>
       <textarea aria-label="Objective to send for outline" readOnly value={review.objective} />
       <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I approve this one request{criteria.trim() ? " and replacement of the current unsaved criteria" : ""}.</label>
       <button type="button" disabled={!connected || busy || !confirmed} onClick={() => void generate()}>Send objective and draft</button>

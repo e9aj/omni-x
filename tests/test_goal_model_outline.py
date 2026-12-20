@@ -1,5 +1,8 @@
 from dataclasses import replace
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import threading
 
 import pytest
 
@@ -41,7 +44,7 @@ def test_confirmed_outline_is_one_shot_tool_free_and_audited(settings, tmp_path,
             calls.append(messages)
             assert self.routes == [Route("omniroute", "free-model")]
             assert kwargs["parameters"] == {"max_tokens": 512}
-            return {"choices": [{"message": {"content": json.dumps({"criteria": ["Inspect inputs", "Verify findings"]})}}],
+            return {"model": "free-model", "choices": [{"message": {"content": json.dumps({"criteria": ["Inspect inputs", "Verify findings"]})}}],
                     "usage": {"prompt_tokens": 20, "completion_tokens": 12}}, self.routes[0]
     monkeypatch.setattr("omnix.goal_model_outline.Router", Router)
     try:
@@ -81,7 +84,7 @@ def test_unreported_usage_and_tool_response_never_become_a_draft(settings, tmp_p
         def __init__(self, selected):
             pass
         def complete(self, messages, **kwargs):
-            return {"choices": [{"message": {"content": '{"criteria":["Inspect","Verify"]}',
+            return {"model": "free-model", "choices": [{"message": {"content": '{"criteria":["Inspect","Verify"]}',
                                              "tool_calls": [{"id": "unexpected"}]}}]}, Route("omniroute", "free-model")
     monkeypatch.setattr("omnix.goal_model_outline.Router", Router)
     try:
@@ -110,5 +113,82 @@ def test_changed_response_model_preserves_usage_but_rejects_draft(settings, tmp_
         with pytest.raises(ValueError, match="bounded outline request failed"):
             generate_outline(settings, store, review["objective"], review["review_token"], True)
         assert tuple(store.db.execute("SELECT model,input_tokens,output_tokens FROM usage").fetchone()) == ("unverified-model", 7, 3)
+    finally:
+        store.db.close()
+
+
+def test_missing_response_identity_cannot_be_inferred_from_requested_route(settings, tmp_path, monkeypatch):
+    store = Store(tmp_path / "outline.sqlite")
+    class Router:
+        def __init__(self, selected):
+            pass
+        def complete(self, messages, **kwargs):
+            return {"choices": [{"message": {"content": '{"criteria":["Inspect","Verify"]}'}}]}, Route("omniroute", "free-model")
+    monkeypatch.setattr("omnix.goal_model_outline.Router", Router)
+    try:
+        review = preview_outline(settings, "Review the local report")
+        with pytest.raises(ValueError, match="bounded outline request failed"):
+            generate_outline(settings, store, review["objective"], review["review_token"], True)
+    finally:
+        store.db.close()
+
+
+@contextmanager
+def local_gateway(free):
+    requests = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def reply(self, payload):
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        def do_GET(self):
+            requests.append(("GET", self.path, None))
+            self.reply({"data": [{"id": "free-model", "pricing": {"prompt": "0", "completion": "0" if free else "1"}}]})
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(("POST", self.path, body))
+            self.reply({"model": "free-model", "choices": [{"message": {
+                "content": '{"criteria":["Inspect inputs","Verify findings"]}'}}],
+                "usage": {"prompt_tokens": 14, "completion_tokens": 9}})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@pytest.mark.parametrize("free", [True, False])
+def test_real_router_checks_local_catalogue_before_one_tool_free_request(settings, tmp_path, monkeypatch, free):
+    monkeypatch.setattr("omnix.discovery.get_secret", lambda *_: None)
+    monkeypatch.setattr("omnix.providers.get_secret", lambda *_: None)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    store = Store(tmp_path / "outline.sqlite")
+    try:
+        with local_gateway(free) as (url, requests):
+            selected = replace(settings, base_url=url)
+            review = preview_outline(selected, "Review the local report")
+            assert not requests
+            if free:
+                draft = generate_outline(selected, store, review["objective"], review["review_token"], True)
+                assert draft["usage"] == {"input_tokens": 14, "output_tokens": 9}
+                posts = [row for row in requests if row[0] == "POST"]
+                assert len(posts) == 1 and posts[0][1] == "/v1/chat/completions"
+                body = posts[0][2]
+                assert body["model"] == "free-model" and body["max_tokens"] == 512
+                assert "tools" not in body and "tool_choice" not in body
+                assert requests[0][0] == "GET"
+            else:
+                with pytest.raises(ValueError, match="bounded outline request failed"):
+                    generate_outline(selected, store, review["objective"], review["review_token"], True)
+                assert requests and all(row[0] == "GET" for row in requests)
     finally:
         store.db.close()

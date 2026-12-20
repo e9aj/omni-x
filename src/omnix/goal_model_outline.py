@@ -106,13 +106,15 @@ def generate_outline(settings: Settings, store, objective: str, token: str, conf
                     {"role": "user", "content": objective}]
         try:
             response, route = router.complete(messages, parameters={"max_tokens": 512}, deadline=time.monotonic() + 35)
+            identity_matches = (route == Route("omniroute", settings.model)
+                                and response.get("model") == settings.model)
             usage = reported_usage(response.get("usage"))
             if usage:
-                model = settings.model if route == Route("omniroute", settings.model) else "unverified-model"
+                model = settings.model if identity_matches else "unverified-model"
                 store.record_usage(request_id, "omniroute", model, *usage)
             else:
                 event("provider_usage_unavailable", "Outline provider did not report a complete token pair")
-            if route != Route("omniroute", settings.model):
+            if not identity_matches:
                 raise ValueError("The selected route changed.")
             criteria = _criteria(response)
         except (ProviderError, ValueError, OSError, RuntimeError, TypeError, AttributeError):

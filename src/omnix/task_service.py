@@ -439,9 +439,27 @@ class TaskService:
                     # prevent unrelated goals from recovering. Keep this goal
                     # inert and require its owner to review the saved state.
                     try:
-                        self._pause_blocked_goal_cursor(self.store.get_goal(goal["id"]))
-                        self.store.event(goal["id"], "goal_continuation_blocked",
-                                         "Goal recovery could not read a saved checkpoint; owner review required.")
+                        # Use the recovered snapshot's exact cursor. A fresh
+                        # cursor may belong to a concurrent owner action.
+                        index = goal.get("current_step")
+                        steps = goal.get("steps") or []
+                        if type(index) is int and 0 <= index < len(steps):
+                            step = steps[index]
+                            if step.get("job_id"):
+                                from .goal_tree_settlement import pause_failed_goal_reconciliation
+                                job = self.store.job(step["job_id"])
+                                if job and job["state"] in {"failed", "cancelled"}:
+                                    policy = json.loads(job["policy_json"] or "{}")
+                                    if isinstance(policy, dict) and policy.get("goal_id") == goal["id"] and policy.get("goal_step_id") == step["id"]:
+                                        for child_id in self.store.pause_terminal_goal_after_job(step["job_id"]):
+                                            child_cancel = self._cancel.get(child_id)
+                                            if child_cancel:
+                                                child_cancel.set()
+                                elif job and job["state"] == "completed":
+                                    pause_failed_goal_reconciliation(self.store, goal["id"], step["job_id"])
+                                # Queued/running work retains its existing ownership.
+                            else:
+                                self.store.pause_blocked_goal_continuation(goal["id"], index, step["id"])
                     except Exception:
                         pass
 

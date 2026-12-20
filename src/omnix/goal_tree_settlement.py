@@ -115,7 +115,7 @@ def goal_for_settled_descendant(store, job_id):
 
 
 def pause_failed_goal_reconciliation(store, goal_id, root_id):
-    """Pause only the still-bound automatic milestone after reconciliation fails.
+    """Pause only the still-bound completed milestone after reconciliation fails.
 
     Never alter jobs, evidence or a cursor already advanced by another worker.
     """
@@ -134,12 +134,12 @@ def pause_failed_goal_reconciliation(store, goal_id, root_id):
             step = steps[index]
             if (not isinstance(step, dict) or not isinstance(policy, dict) or policy.get("goal_id") != goal_id
                     or policy.get("goal_step_id") != step.get("id") or step.get("job_id") != root_id
-                    or step.get("state") not in {"running", "completed"} or not isinstance(step.get("automatic_json_check"), dict)):
+                    or step.get("state") not in {"running", "completed"}):
                 return False
         except (TypeError, ValueError):
             return False
         now = time.time()
         store.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
         store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',?,?)",
-                         (goal_id, f"Milestone {index + 1} specialist reconciliation failed; review saved evidence before resuming", now))
+                         (goal_id, f"Milestone {index + 1} reconciliation failed; review saved evidence before resuming", now))
         return True

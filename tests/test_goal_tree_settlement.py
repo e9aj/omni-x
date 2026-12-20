@@ -200,3 +200,60 @@ def test_queue_failure_after_verified_successor_pauses_only_if_still_unbound(tmp
         assert len(store.jobs()) == (3 if queued_elsewhere else 2)
     finally:
         service.close(); store.db.close()
+
+
+@pytest.mark.parametrize("advanced", [False, True])
+def test_restart_recovery_failure_pauses_only_snapshot_bound_goal(tmp_path, monkeypatch, advanced):
+    store = Store(tmp_path / "restart-failure.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, _, root, child = setup_tree(store, service)
+        assert store.finish_job(root, "completed", result='{"status":"ready"}')
+        assert store.finish_job(child, "completed", result="synthetic")
+        store.advance_goal_after_completed_job(root)
+        def fail_recovery(_goal):
+            if advanced:
+                store.auto_verify_goal_result(goal_id)
+            raise RuntimeError("private synthetic failure")
+        monkeypatch.setattr(service, "_recover_one_goal", fail_recovery)
+        service._recover_goal_execution()
+        current = store.get_goal(goal_id)
+        assert current["state"] == ("active" if advanced else "paused")
+        assert current["current_step"] == (1 if advanced else 0)
+        assert len(store.jobs()) == 2
+        assert all("private synthetic failure" not in e["detail"] for e in store.goal_history(goal_id))
+    finally:
+        service.close(); store.db.close()
+
+
+@pytest.mark.parametrize("root_state", ["completed", "failed", "running"])
+def test_restart_failure_handles_nonautomatic_bound_roots(tmp_path, monkeypatch, root_state):
+    store = Store(tmp_path / "manual-restart.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, _, root, child = setup_tree(store, service)
+        goal = store.get_goal(goal_id)
+        steps = goal["steps"]
+        steps[0].pop("automatic_json_check", None)
+        with store.db:
+            store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal_id))
+        if root_state != "running":
+            assert store.finish_job(root, root_state, result="synthetic" if root_state == "completed" else None,
+                                    error="synthetic" if root_state == "failed" else None)
+        if root_state == "completed":
+            assert store.finish_job(child, "completed", result="synthetic")
+            store.advance_goal_after_completed_job(root)
+        def fail(_goal):
+            raise RuntimeError("private synthetic failure")
+        monkeypatch.setattr(service, "_recover_one_goal", fail)
+        service._recover_goal_execution()
+        current = store.get_goal(goal_id)
+        assert current["state"] == ("active" if root_state == "running" else "paused")
+        assert store.job(root)["state"] == root_state
+        if root_state == "failed":
+            assert store.job(child)["state"] == "cancelled"
+        assert len(store.jobs()) == 2
+    finally:
+        service.close(); store.db.close()

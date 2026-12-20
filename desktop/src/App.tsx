@@ -22,6 +22,7 @@ import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery }
 import { screenRedactionQueueMatches, screenCropFromDrag, screenCropOverlay, screenCropPixels, screenCropReviewMatches } from "./screen-crop";
 import { screenResizeDimensions, screenResizeReviewMatches, ScreenResizePercent } from "./screen-resize";
 import { ScreenImageHistory } from "./screen-image-history";
+import { makeScreenImageCheckpoint, matchesScreenImageCheckpoint, type ScreenImageCheckpoint } from "./screen-image-checkpoint";
 import { newScreenImageLineage, recordScreenImageOperation, restoreScreenImageLineage, type ScreenImageLineage } from "./screen-image-lineage";
 import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 
@@ -124,6 +125,7 @@ const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenPngReadback = lazy(() => import("./ScreenPngReadback"));
 const ScreenOriginalComparison = lazy(() => import("./ScreenOriginalComparison"));
+const ScreenImageCheckpointReview = lazy(() => import("./ScreenImageCheckpointReview"));
 const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
@@ -632,6 +634,10 @@ export function App() {
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
   const screenImageHistoryRef = useRef(new ScreenImageHistory());
+  const [screenCheckpointEnabled, setScreenCheckpointEnabled] = useState(false);
+  const screenCheckpointEnabledRef = useRef(false);
+  const [screenImageCheckpoint, setScreenImageCheckpoint] = useState<ScreenImageCheckpoint | null>(null);
+  const screenImageCheckpointRef = useRef<ScreenImageCheckpoint | null>(null);
   const screenCropReviewRef = useRef<typeof screenCropReview>(null);
   const screenResizeReviewRef = useRef<typeof screenResizeReview>(null);
   const screenRedactReviewRef = useRef<typeof screenRedactReview>(null);
@@ -1355,6 +1361,51 @@ export function App() {
     navigateTo("Chat");
   }
 
+  function forgetScreenImageCheckpoint(disable = false) {
+    screenImageCheckpointRef.current = null;
+    setScreenImageCheckpoint(null);
+    if (disable) { screenCheckpointEnabledRef.current = false; setScreenCheckpointEnabled(false); }
+  }
+
+  function enableScreenImageCheckpoint(enabled: boolean) {
+    screenCheckpointEnabledRef.current = enabled;
+    setScreenCheckpointEnabled(enabled);
+    if (!enabled) forgetScreenImageCheckpoint();
+  }
+
+  function rememberScreenImageCheckpoint(before: Blob, after: Blob, dimensions: { width: number; height: number }) {
+    const checkpoint = makeScreenImageCheckpoint(screenCheckpointEnabledRef.current, before, after,
+      dimensions.width, dimensions.height, screenImageLineage);
+    screenImageCheckpointRef.current = checkpoint;
+    setScreenImageCheckpoint(checkpoint);
+  }
+
+  function restoreScreenImageCheckpoint(checkpoint: ScreenImageCheckpoint): boolean {
+    if (screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving ||
+        screenImageCheckpointRef.current !== checkpoint || !matchesScreenImageCheckpoint(checkpoint, clipboardImageBlobRef.current)) return false;
+    if (!window.confirm("Restore this previous image and clear the current screenshot text? Removed private pixels may return. Saved notes and the OS clipboard remain unchanged.")) return false;
+    const url = URL.createObjectURL(checkpoint.before);
+    const currentUrl = clipboardImageUrlRef.current;
+    const originalUrl = screenImageHistoryRef.current.getOriginal()?.url;
+    if (currentUrl && currentUrl !== originalUrl) URL.revokeObjectURL(currentUrl);
+    ++clipboardImageRevisionRef.current;
+    ++screenOcrRevisionRef.current;
+    screenCropDragRef.current = null;
+    clearScreenCropReview(); clearScreenResizeReview(); clearScreenRedactReview();
+    updateScreenRedactionQueue([]);
+    clipboardImageUrlRef.current = url;
+    clipboardImageBlobRef.current = checkpoint.before;
+    setClipboardImageUrl(url);
+    setScreenImageSize({ width: checkpoint.width, height: checkpoint.height });
+    setScreenImageLineage(checkpoint.lineage);
+    setScreenCrop({ left: 0, top: 0, width: 100, height: 100 });
+    setScreenTextHistory(null); setScreenOcrText("");
+    setScreenNoteSavedPath(""); setScreenNoteVerifiedContent("");
+    forgetScreenImageCheckpoint();
+    setClipboardImageStatus("Previous image restored locally. The current text review was cleared. Saved notes and the OS clipboard are unchanged.");
+    return true;
+  }
+
   function clearClipboardImage() {
     // A create-only write may have succeeded despite a lost response. Clearing
     // sensitive image data must not unlock or hide its exact destination.
@@ -1369,6 +1420,7 @@ export function App() {
     clearScreenCropReview();
     clearScreenResizeReview();
     clearScreenRedactReview();
+    forgetScreenImageCheckpoint(true);
     screenImageHistoryRef.current.clear(clipboardImageUrlRef.current);
     clipboardImageUrlRef.current = "";
     clipboardImageBlobRef.current = null;
@@ -1579,6 +1631,7 @@ export function App() {
       return;
     }
     if (screenOcrText.trim() && !window.confirm("Apply this reviewed crop and clear the current screenshot text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    rememberScreenImageCheckpoint(original, review.blob, dimensions);
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -1685,6 +1738,7 @@ export function App() {
       return;
     }
     if (screenOcrText.trim() && !window.confirm("Apply this opaque image redaction and clear current screenshot text? Existing Brain notes and the OS clipboard will remain unchanged.")) return;
+    rememberScreenImageCheckpoint(original, review.blob, dimensions);
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -1713,6 +1767,7 @@ export function App() {
     clearScreenCropReview();
     clearScreenResizeReview();
     clearScreenRedactReview();
+    forgetScreenImageCheckpoint(true);
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -1735,6 +1790,7 @@ export function App() {
     if (!screenImageHistoryRef.current.canRestore || screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving) return;
     if (!window.confirm("Forget the original screenshot in this window? You will keep the current reviewed image, but cannot restore the original here. The OS clipboard is unchanged.")) return;
     if (!screenImageHistoryRef.current.discardOriginal(clipboardImageUrlRef.current)) return;
+    forgetScreenImageCheckpoint(true);
     setScreenOriginalAvailable(false);
     setClipboardImageStatus("The restorable original was released from this window. The current reviewed image and text were kept. The OS clipboard was not changed.");
   }
@@ -1795,6 +1851,7 @@ export function App() {
       return;
     }
     if (screenOcrText.trim() && !window.confirm("Apply this reviewed smaller image and clear the current screenshot text? Saved Brain notes and the OS clipboard will remain unchanged.")) return;
+    rememberScreenImageCheckpoint(original, review.blob, dimensions);
     ++clipboardImageRevisionRef.current;
     ++screenOcrRevisionRef.current;
     screenCropDragRef.current = null;
@@ -8489,6 +8546,11 @@ export function App() {
                   <button type="button" onClick={() => updateScreenRedactionQueue([])}>Clear redaction queue</button>
                 </div>}
                 {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">{screenRedactReview.regions ? `All ${screenRedactReview.regions.length} queued regions are` : `The selected ${screenRedactReview.bounds.width} × ${screenRedactReview.bounds.height} pixel area is`} opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged. A source remains restorable only until you choose Forget original.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
+                <FeatureLoadBoundary feature="Previous screenshot edit"><Suspense fallback={<p role="status">Loading image recovery…</p>}><ScreenImageCheckpointReview
+                  enabled={screenCheckpointEnabled} checkpoint={screenImageCheckpoint} current={clipboardImageBlobRef.current}
+                  disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}
+                  onEnable={enableScreenImageCheckpoint} onForget={() => forgetScreenImageCheckpoint()} onRestore={restoreScreenImageCheckpoint}
+                /></Suspense></FeatureLoadBoundary>
                 {screenOriginalAvailable && screenImageHistoryRef.current.getOriginal() && clipboardImageBlobRef.current &&
                   <Suspense fallback={<p role="status">Loading original review…</p>}><ScreenOriginalComparison
                     key={clipboardImageRevisionRef.current} original={screenImageHistoryRef.current.getOriginal()!}

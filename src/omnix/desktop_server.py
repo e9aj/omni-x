@@ -484,11 +484,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision", "restored-decision", "matched-page", "reconsider"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision", "restored-decision", "matched-page", "reconsider", "monitor-rebaseline"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if parts[6] == "monitor-rebaseline":
+                        if query:
+                            raise ValueError("monitoring rebaseline does not accept parameters")
+                        from .workforce_monitor_rebaseline import monitor_rebaseline
+                        self._json(200, monitor_rebaseline(self._store(), parts[5]))
+                        return
                     if parts[6] == "reconsider":
                         if query:
                             raise ValueError("reconsideration does not accept parameters")
@@ -1833,6 +1839,12 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": "one_dns_pinned_https_head_no_credentials_no_redirect_no_body_retention"})
                 else:
                     raise ValueError("security assessment action is invalid")
+            elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/monitor-rebaseline"):
+                from .workforce_monitor_rebaseline import monitor_rebaseline
+                parts = self.path.split("/")
+                if len(parts) != 7:
+                    raise ValueError("monitoring rebaseline route is invalid")
+                self._json(200, monitor_rebaseline(self._store(), parts[5], self._body()))
             elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/reconsider"):
                 from .workforce_reconsideration import reconsider_workforce_proposal
                 parts = self.path.split("/")

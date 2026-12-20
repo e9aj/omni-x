@@ -19,7 +19,9 @@ export type CandidateComparison = {
 };
 export type WorkforceOutcomeReview = { baseline: OutcomeCohort | null; follow_up: OutcomeCohort | null;
   proposal_id: string; baseline_expected_sha256: string | null; applied_revision: string | null; provenance: string;
-  candidate_comparison: CandidateComparison; applied_monitor: AppliedMonitor | null; restored_monitor: RestoredMonitor | null };
+  candidate_comparison: CandidateComparison; applied_monitor: AppliedMonitor | null; restored_monitor: RestoredMonitor | null;
+  monitor_rebaseline?: { event_id: number; original_evidence_sha256: string; reviewed_evidence_sha256: string;
+    review_sha256: string; signal_still_qualifies: boolean; current: boolean } | null };
 
 function validCandidateComparison(value: unknown): value is CandidateComparison {
   if (!value || typeof value !== "object") return false;
@@ -76,6 +78,10 @@ export function requireWorkforceOutcomeReview(value: unknown, appliedRevision: s
   const r = value as WorkforceOutcomeReview;
   const applied = requireAppliedMonitor(r.applied_monitor, appliedRevision);
   requireRestoredMonitor(r.restored_monitor, applied);
+  const b = r.monitor_rebaseline;
+  if (b != null && (!appliedRevision || !Number.isSafeInteger(b.event_id) || b.event_id < 1 ||
+      !hash(b.original_evidence_sha256) || !hash(b.reviewed_evidence_sha256) || !hash(b.review_sha256) ||
+      typeof b.signal_still_qualifies !== "boolean" || typeof b.current !== "boolean")) throw new Error("Monitoring baseline is invalid.");
   if (!/^[a-f0-9-]{36}$/.test(proposalId) || r.proposal_id !== proposalId ||
       r.provenance !== "bounded_local_outcome_metadata_no_task_content_or_execution" || r.applied_revision !== appliedRevision ||
       !validCandidateComparison(r.candidate_comparison) ||

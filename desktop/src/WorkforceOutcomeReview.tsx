@@ -5,6 +5,7 @@ import { WorkforceAppliedMonitor, WorkforceRestoredMonitor } from "./WorkforceAp
 import { WorkforceMatchedEvidence } from "./WorkforceMatchedEvidence";
 import { WorkforceReconsideration } from "./WorkforceReconsideration";
 import { WorkforceRestoredDecision } from "./WorkforceRestoredDecision";
+import { WorkforceMonitorRebaseline } from "./WorkforceMonitorRebaseline";
 
 function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }: {
   comparison: CandidateComparison; proposalId: string; sourceRevision: string;
@@ -88,7 +89,13 @@ export function WorkforceOutcomeReviewView({ review, sourceRevision, canReconsid
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
     <HistoricalCandidateReview comparison={review.candidate_comparison} proposalId={review.proposal_id} sourceRevision={sourceRevision} />
+    {review.monitor_rebaseline && <p role="note">Monitoring baseline reviewed in event {review.monitor_rebaseline.event_id} ·
+      {review.monitor_rebaseline.current ? " current" : " superseded by newer evidence"}. Original approval evidence remains preserved.
+      {!review.monitor_rebaseline.signal_still_qualifies && " The original signal no longer qualifies."}</p>}
     {canReconsider && <WorkforceReconsideration proposalId={review.proposal_id} onReopened={onReopened} />}
+    {review.applied_monitor?.status === "unverifiable" && !review.restored_monitor && review.applied_revision &&
+      <WorkforceMonitorRebaseline proposalId={review.proposal_id} sourceRevision={sourceRevision}
+        appliedRevision={review.applied_revision} onSaved={onReopened} />}
     {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} proposalId={review.proposal_id} />}
     {review.applied_monitor?.status === "observational" && review.applied_monitor.matched?.status === "matched" &&
       review.applied_monitor.source_revision && review.applied_monitor.revision && <WorkforceMatchedEvidence

@@ -135,3 +135,12 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Exercise Goal dispatch-window expiry, Screen selective recovery, Guardian passing retest review, Workforce post-rollback decisions, Studio threshold preview and Voice action import. Confirm each requires the documented review.
 - [ ] Capture comparable fresh-profile, reused-profile and OS-cold input timings. Retain outliers and separate WebView creation from application work.
 - [ ] Require actual packaged worker filesystem, network, process and credential denial evidence. Keep restricted execution disabled while any boundary remains unverified.
+
+### 20 December 2026 — current candidate checks
+
+- [ ] On an isolated Windows runner, record the exact source SHA and installer hash. Verify Brain Save, selective import, profile restore/import/export, Markdown import, shutdown and restart using synthetic data.
+- [ ] Verify restoring an unchanged profile with its gateway offline. Verify changed routes still require validation and Strict Free remains enforced.
+- [ ] Review a paused future Goal revision, including dependencies and automatic-check removal. Confirm saving leaves it paused and starts no work.
+- [ ] Review and restart a queue with two or three protected local text files. Confirm order and exact content before sending. Check a reviewed cross-page migration draft remains unsaved in Studio.
+- [ ] Save a Screen PNG and its optional receipt. Reopen both after restart, then alter a synthetic copy and confirm the comparison rejects it.
+- [ ] Record fresh and reused profile timings and OS-cold conditions separately. Require actual packaged worker filesystem, network, process and credential denial evidence before enabling restricted execution.

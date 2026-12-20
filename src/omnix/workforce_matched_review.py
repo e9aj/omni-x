@@ -39,7 +39,8 @@ def matched_review_page(store, ident, comparison, offset, expected_sha256):
         proposal = store.workforce_improvement_proposal(ident)
         if not proposal:
             raise ValueError("The proposal is unavailable.")
-        current = store._exact_improvement_evidence(proposal) == proposal["evidence"]
+        from .workforce_monitor_rebaseline import monitoring_baseline_current
+        current = monitoring_baseline_current(store, proposal)
         if comparison == "candidate":
             monitor = historical_candidate_comparison(store.db, proposal, current)
         else:

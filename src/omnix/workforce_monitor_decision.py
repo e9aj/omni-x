@@ -26,8 +26,9 @@ def requested_rollback_review(store, ident):
     if not proposal or proposal["state"] != "applied":
         return None
     team = db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
+    from .workforce_monitor_rebaseline import monitoring_baseline_current
     if (not team or store._workforce_revision(team["name"], team["definition_json"]) != proposal["applied_revision"]
-            or store._exact_improvement_evidence(proposal) != proposal["evidence"]):
+            or not monitoring_baseline_current(store, proposal)):
         return None
     event = db.execute("SELECT id,detail FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1",
                        (ident, KIND)).fetchone()
@@ -151,7 +152,8 @@ def monitor_decision(store, ident, body=None, *, before=None):
                         "history_truncated": cursor is not None, "older_cursor": cursor, "policy_changed": False}
             current = (proposal["state"] == "applied" and team and
                        store._workforce_revision(team["name"], team["definition_json"]) == proposal["applied_revision"])
-            baseline_current = current and store._exact_improvement_evidence(proposal) == proposal["evidence"]
+            from .workforce_monitor_rebaseline import monitoring_baseline_current
+            baseline_current = current and monitoring_baseline_current(store, proposal)
             monitor = applied_monitor_comparison(db, proposal, baseline_current) if current else None
             if not monitor or monitor["status"] != "observational" or not monitor["matched"] or monitor["matched"]["status"] != "matched":
                 if body is not None or not history:

@@ -67,7 +67,8 @@ def restored_monitor_decision(store, ident, body=None, *, before=None):
             if before is None:
                 team = db.execute("SELECT name,definition_json FROM workforce WHERE id=?",
                                   (proposal["workforce_id"],)).fetchone()
-                baseline_current = store._exact_improvement_evidence(proposal) == proposal["evidence"]
+                from .workforce_monitor_rebaseline import monitoring_baseline_current
+                baseline_current = monitoring_baseline_current(store, proposal)
                 applied = applied_monitor_comparison(db, proposal, baseline_current)
                 restored = restored_monitor_comparison(db, proposal, applied)
                 if (team and restored and restored["status"] == "observational"

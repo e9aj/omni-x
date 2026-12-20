@@ -4053,7 +4053,7 @@ class Store:
         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                         (ident, f"workforce_improvement_{kind}", json.dumps(detail, sort_keys=True), created))
 
-    def _exact_improvement_evidence(self, proposal: dict) -> dict | None:
+    def _exact_improvement_evidence(self, proposal: dict, *, require_signal: bool = True) -> dict | None:
         """Measure one saved specialist revision without unrelated dashboard rows."""
         rows = self.db.execute(
             """SELECT j.id,j.state,j.attempts,j.started,j.finished
@@ -4096,7 +4096,7 @@ class Store:
                      if row["started"] is not None and row["finished"] is not None]
         count = len(settled)
         signal = proposal["signal"]
-        if not ((signal == "repeated_failures" and count >= 3 and failed >= 2)
+        if require_signal and not ((signal == "repeated_failures" and count >= 3 and failed >= 2)
                 or (signal == "retry_pressure" and count >= 3 and attempts / count >= 1.5)
                 or (signal == "low_user_ratings" and len(ratings) >= 3
                     and sum(ratings) / len(ratings) <= 2.5)):
@@ -4333,13 +4333,19 @@ class Store:
             proposal["restored_revision"] = restored_revision
             proposal["rollback_follow_up"] = exact_followups.get((proposal["workforce_id"], proposal["agent_id"], restored_revision)) if restored_revision else None
             baseline = proposal["evidence"]
-            enough = bool(after and after["settled_tasks"] >= 3)
+            baseline_stale = False
+            if proposal["active_on_current_revision"] and after and after["settled_tasks"] >= 3:
+                from .workforce_monitor_rebaseline import monitoring_baseline_evidence
+                reviewed_baseline = monitoring_baseline_evidence(self, proposal)
+                baseline_stale = reviewed_baseline is None
+                baseline = reviewed_baseline or {}
+            enough = bool(not baseline_stale and after and after["settled_tasks"] >= 3)
             def comparable_delta(before: object, later: object, before_count: int, later_count: int) -> float | None:
                 if before_count < 3 or later_count < 3 or not isinstance(before, (int, float)) or not isinstance(later, (int, float)):
                     return None
                 return round(float(later) - float(before), 2)
             comparison = {
-                "status": "observational" if enough else "insufficient_follow_up",
+                "status": "stale_baseline" if baseline_stale else "observational" if enough else "insufficient_follow_up",
                 "baseline_settled_tasks": baseline.get("settled_tasks", 0),
                 "follow_up_settled_tasks": after["settled_tasks"] if after else 0,
                 "failed_rate_delta": round(after["failed"] / after["settled_tasks"] - baseline["failed_rate"], 4) if enough else None,
@@ -4561,6 +4567,7 @@ class Store:
     def workforce_improvement_comparison(self, ident: str) -> dict:
         """Compare the exact saved instruction and generated proposal without applying it."""
         from .workforce_outcome_review import proposal_outcome_review
+        from .workforce_monitor_rebaseline import monitoring_baseline_current, monitoring_baseline_summary
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
             raise ValueError("improvement proposal identifier is invalid")
         proposal = self.workforce_improvement_proposal(ident)
@@ -4581,24 +4588,27 @@ class Store:
             raise ValueError("the proposal does not match the verified bounded instruction change")
         current = self.db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
         current_revision = self._workforce_revision(current["name"], current["definition_json"]) if current else None
+        baseline_current = monitoring_baseline_current(self, proposal)
+        outcome_review = proposal_outcome_review(self.db, proposal, baseline_current)
+        outcome_review["monitor_rebaseline"] = monitoring_baseline_summary(self, proposal, baseline_current)
         return {"proposal_id": ident, "workforce_id": proposal["workforce_id"], "agent_id": proposal["agent_id"],
                 "source_revision": proposal["source_revision"], "source_is_current": current_revision == proposal["source_revision"],
                 "evidence_sha256": proposal["evidence_sha256"], "source_instruction": original,
                 "proposed_instruction": expected, "added_instruction": expected[len(original):].strip(),
-                "outcome_review": proposal_outcome_review(
-                    self.db, proposal, self._exact_improvement_evidence(proposal) == proposal["evidence"]),
+                "outcome_review": outcome_review,
                 "policy_changed": False, "provenance": "exact_saved_revision_and_deterministic_proposal_no_execution"}
 
     @_locked
     def workforce_outcome_page(self, ident: str, cohort: str, offset: int, expected_sha256: str) -> dict:
         """Read a bounded page of the exact reviewed outcome metadata."""
         from .workforce_outcome_review import proposal_outcome_page
+        from .workforce_monitor_rebaseline import monitoring_baseline_current
         if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
             raise ValueError("improvement proposal identifier is invalid")
         proposal = self.workforce_improvement_proposal(ident)
         if not proposal:
             raise KeyError("improvement proposal not found")
-        current = self._exact_improvement_evidence(proposal) == proposal["evidence"]
+        current = monitoring_baseline_current(self, proposal)
         return proposal_outcome_page(self.db, proposal, current, cohort, offset, expected_sha256)
 
     @_locked

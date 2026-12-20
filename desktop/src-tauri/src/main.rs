@@ -2495,6 +2495,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_monitor_rebaseline(id: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid monitoring proposal identifier".into());
+        }
+        let path = format!("/v1/workforce/learning/proposals/{id}/monitor-rebaseline");
+        if review_sha256.is_none() && confirmed.is_none() {
+            return request(&state, "GET", &path, None);
+        }
+        let digest = review_sha256.ok_or("monitoring review is required")?;
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || confirmed != Some(true) { return Err("invalid monitoring rebaseline".into()); }
+        request(&state, "POST", &path, Some(json!({"review_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_monitor_decision(id: String, decision: Option<String>, reason: Option<String>,
         snapshot_sha256: Option<String>, confirmed: Option<bool>, before_id: Option<u64>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -4018,6 +4034,7 @@ fn main() {
             backend_workforce_proposal_comparison,
             backend_workforce_restored_decision,
             backend_workforce_monitor_decision,
+            backend_workforce_monitor_rebaseline,
             backend_workforce_outcome_page,
             backend_workforce_matched_page,
             backend_workforce_reconsider,

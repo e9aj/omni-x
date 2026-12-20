@@ -133,6 +133,7 @@ const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction")
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
 const MigrationRecoveryComparison = lazy(() => import("./MigrationRecoveryComparison"));
+const MigrationWindowRecovery = lazy(() => import("./MigrationWindowRecovery"));
 const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MigrationImportPreflight = lazy(() => import("./MigrationImportPreflight"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
@@ -4521,14 +4522,21 @@ export function App() {
     let writeStarted = false;
     try {
       const { recheckWindowDraft } = await import("./migration-message-window");
+      const { recordWindowRecovery, forgetWindowRecovery } = await import("./migration-window-recovery");
       const checked = recheckWindowDraft(draft, draft.window);
       const digest = await noteDigest(checked.note);
       await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: checked.window.conversation_id,
         source_sha256: checked.window.source_sha256, content_sha256: digest };
+      try { recordWindowRecovery(localStorage, pending, checked, migrationUnconfirmedNotes); }
+      catch { throw new Error("Paged comparison metadata could not be saved. No import was attempted."); }
       try { journalMigrationNotes([pending]); }
-      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      catch {
+        try { forgetWindowRecovery(localStorage, pending); } catch { /* Keep the ordinary recovery journal authoritative. */ }
+        setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+        throw new Error("Recovery could not be saved. No import was attempted.");
+      }
       writeStarted = true;
       const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>("backend_brain_import_message_window", {
         path: context.path, conversationId: checked.window.conversation_id, sourceSha256: checked.window.source_sha256,
@@ -4539,6 +4547,7 @@ export function App() {
       await verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
       try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      try { forgetWindowRecovery(localStorage, pending); } catch { /* An orphaned comparison record cannot unlock a note. */ }
       setMigrationImportedPath(destination);
       if (current()) setMigrationFullReview(undefined);
       setMigrationStatus(`Created and verified the exact selected messages at ${destination}. No provider was called.`);
@@ -7786,11 +7795,15 @@ export function App() {
                 <h4>Existing note at {migrationRecoveryReview.note.path}</h4>
                 <p>Keeping this note releases only the recovery lock. The note stays unchanged and future imports cannot overwrite it.</p>
                 <textarea className="document-preview" aria-label="Exact existing Brain note" readOnly value={migrationRecoveryReview.content} />
-                <Suspense fallback={<p role="status">Loading recovery comparison…</p>}><MigrationRecoveryComparison
+                <Suspense fallback={<p role="status">Loading recovery comparison…</p>}><MigrationWindowRecovery
+                  note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
+                  sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
+                  disabled={!status.connected || migrationBusy || !migrationSourceVerified}
+                ><MigrationRecoveryComparison
                   note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
                   sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
                   conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
-                /></Suspense>
+                /></MigrationWindowRecovery></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
               </section>}

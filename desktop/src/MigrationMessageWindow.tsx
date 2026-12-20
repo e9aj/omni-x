@@ -18,6 +18,7 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   const [notice, setNotice] = useState("");
   const [destination, setDestination] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [metadataIssue, setMetadataIssue] = useState(false);
   const request = useRef(0);
   const live = useRef({ path, id: source.conversation_id, sha: source.source_sha256, disabled });
   live.current = { path, id: source.conversation_id, sha: source.source_sha256, disabled };
@@ -26,7 +27,7 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   useEffect(() => {
     request.current++;
     setWindowPage(null); setPassages([]); setDraft(null); setReviewed(false);
-    setReviewPage(0); setHighestPage(0); setBusy(false); setNotice(""); setDestination(""); setConfirming(false);
+    setReviewPage(0); setHighestPage(0); setBusy(false); setNotice(""); setDestination(""); setConfirming(false); setMetadataIssue(false);
     return () => { request.current++; };
   }, [key]);
   function clearDraft() {
@@ -112,6 +113,20 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
     <p className="muted">Review four messages at a time, including messages beyond the full-note import limit. Select passages totalling up to 8,000 characters. Changing pages clears selections. Only the reviewed passages enter an unsaved Studio draft.</p>
     <fieldset disabled={disabled || busy}>
       <legend>Local message review</legend>
+      <button type="button" onClick={() => { void (async () => {
+        try {
+          const { readWindowRecovery } = await import("./migration-window-recovery");
+          readWindowRecovery(localStorage); setMetadataIssue(false); setNotice("Paged comparison metadata is readable.");
+        } catch { setMetadataIssue(true); setNotice("Paged comparison metadata could not be read."); }
+      })(); }}>Check paged recovery metadata</button>
+      {metadataIssue && <button type="button" onClick={() => { void (async () => {
+        if (!window.confirm("Discard only unreadable paged comparison metadata? Brain notes and ordinary recovery locks remain unchanged.")) return;
+        try {
+          const { discardUnreadableWindowRecovery } = await import("./migration-window-recovery");
+          discardUnreadableWindowRecovery(localStorage); setMetadataIssue(false);
+          setNotice("Unreadable comparison metadata removed. Brain notes and recovery locks are unchanged.");
+        } catch { setNotice("Comparison metadata was preserved. Check local storage and try again."); }
+      })(); }}>Discard unreadable comparison metadata</button>}
       {!windowPage && <button type="button" onClick={() => void navigate(0)}>Load visible messages</button>}
       {windowPage && <>
         <p>Messages {windowPage.offset + 1}–{windowPage.offset + windowPage.messages.length} of {windowPage.total}</p>

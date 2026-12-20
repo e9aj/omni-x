@@ -6,6 +6,7 @@ import type { VoiceTranscriptionReview } from "./voice-transcription-review";
 const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((module) => ({ default: module.MeetingMinutesReview })));
 const VoiceTranscriptMergeReview = lazy(() => import("./VoiceTranscriptMergeReview").then((module) => ({ default: module.VoiceTranscriptMergeReview })));
 const VoiceTranscriptFileReview = lazy(() => import("./VoiceTranscriptFileReview").then((module) => ({ default: module.VoiceTranscriptFileReview })));
+const VoiceTranscriptCorrections = lazy(() => import("./VoiceTranscriptCorrections").then((module) => ({ default: module.VoiceTranscriptCorrections })));
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 
 type VoicePanelProps = {
@@ -225,6 +226,10 @@ export default function VoicePanel(props: VoicePanelProps) {
                 onDiscard={() => setVoiceTranscriptReview(null)} />
             </Suspense>
             <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving || voiceBusy} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
+            <Suspense fallback={<p role="status">Loading local transcript corrections…</p>}>
+              <VoiceTranscriptCorrections transcript={voiceText} disabled={voiceBusy || voiceMeetingSaving || !!voiceTranscriptReview}
+                onApply={text => { updateVoiceTranscript(text); setVoiceTranscriptStatus("Transcript updated locally. Nothing was sent or saved."); }} />
+            </Suspense>
             <Suspense fallback={<p role="status">Loading local transcript file review…</p>}>
               <VoiceTranscriptFileReview title={voiceMeetingTitle} transcript={voiceText} disabled={voiceBusy || voiceMeetingSaving || !!voiceTranscriptReview}
                 onRestore={value => { setVoiceMeetingTitle(value.title); updateVoiceTranscript(value.transcript); setVoiceTranscriptStatus("Local transcript updated. Nothing was sent or saved."); }} />

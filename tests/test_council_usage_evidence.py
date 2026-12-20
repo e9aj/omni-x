@@ -5,6 +5,7 @@ import pytest
 
 from omnix.config import Settings
 from omnix.council import CouncilConfig, CouncilService, ModelRef, record_council_usage
+from omnix.providers import ProviderError
 from omnix.routing import Route
 
 
@@ -76,3 +77,17 @@ def test_timeout_keeps_every_route_including_completed_but_unconsumed(monkeypatc
         assert result.candidates[2].error == "CouncilTimeout"
     finally:
         release.set()
+
+
+def test_provider_error_text_never_reaches_council_results():
+    class Client:
+        def __init__(self, _settings):
+            pass
+
+        def complete(self, *_args, **_kwargs):
+            raise ProviderError("synthetic sensitive response text")
+
+    settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1"])
+    result = CouncilService(settings, Client).run([])
+    assert result.candidates[0].error == "Council provider request failed"
+    assert result.errors == ["Council provider request failed"]

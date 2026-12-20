@@ -14,7 +14,7 @@ from typing import Any, Callable, Literal
 
 from .config import Settings
 from .routing import Route, Router
-from .providers import PROVIDERS, verified_zero_price_route
+from .providers import PROVIDERS, ProviderError, verified_zero_price_route
 from .model_ranking import evidence_rank
 from .usage_evidence import reported_usage
 
@@ -71,6 +71,15 @@ def record_council_usage(store, task_id: str, candidate: Candidate) -> None:
         store.record_usage(task_id, candidate.provider, candidate.model, candidate.input_tokens, candidate.output_tokens, 0.0)
     else:
         store.event(task_id, "provider_usage_unavailable", "Council request did not report a complete token count")
+
+
+def council_error_category(error: Exception) -> str:
+    """Expose fixed diagnostics without persisting provider exception text."""
+    if isinstance(error, ProviderError) and str(error) == "Task provider policy changed; queue the task again":
+        return "Provider policy changed; review the route again"
+    if isinstance(error, ValueError) and str(error) == "Council provider returned a different model route":
+        return "Provider returned a different model route"
+    return "Council provider request failed"
 
 
 class CouncilService:
@@ -240,7 +249,7 @@ class CouncilService:
                 candidate.usage_reported = True
             candidate.provider, candidate.model = route.provider, route.model
         except Exception as exc:  # isolate one model failure from the Council
-            candidate.error = type(exc).__name__ + ": " + str(exc)[:300]
+            candidate.error = council_error_category(exc)
         candidate.latency_ms = (perf_counter() - started) * 1000
         return candidate
 

@@ -58,15 +58,19 @@ def _review_locked(service, goal_id, request_limit, token_limit, reason):
         if not isinstance(prior, list) or len(prior) > 3 or any(not isinstance(item, str) for item in prior):
             raise ValueError("The saved goal task history is invalid.")
         roots.update(prior)
+    task_binding = []
     if roots:
         jobs = store.db.execute(
             "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id IN (SELECT value FROM json_each(?)) "
-            "UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
-            "SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id", (json.dumps(sorted(roots)),)).fetchall()
+            "UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id LIMIT 129) "
+            "SELECT jobs.id,jobs.state,jobs.updated,jobs.parent_job_id FROM jobs JOIN tree ON jobs.id=tree.id ORDER BY jobs.id", (json.dumps(sorted(roots)),)).fetchall()
+        if len(jobs) > 128:
+            raise ValueError("The goal task tree exceeds the allowance review limit.")
         if not roots.issubset({job["id"] for job in jobs}):
             raise ValueError("The saved goal task history is incomplete.")
-        if any(job["state"] in {"queued", "running"} or job["id"] in service._inflight for job in jobs):
+        if any(job["state"] not in {"completed", "failed", "cancelled"} or job["id"] in service._inflight for job in jobs):
             raise ValueError("Wait for the goal task tree to settle before reviewing an allowance.")
+        task_binding = [dict(job) for job in jobs]
     request = store.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (goal_id,)).fetchone()
     token = store.db.execute("SELECT limit_count,reserved,reported,unreported FROM token_budgets WHERE id=?", (goal_id,)).fetchone()
     if not request or not token or any(type(v) is not int or v < 0 for v in (*request, *token)):
@@ -78,7 +82,7 @@ def _review_locked(service, goal_id, request_limit, token_limit, reason):
     current = {"request": dict(request), "token": dict(token)}
     review = {"goal_id": goal_id, "step_index": goal["current_step"], "step_id": steps[goal["current_step"]]["id"],
               "current": current, "proposed": {"request_limit": request_limit, "token_limit": token_limit}, "reason": reason.strip()}
-    binding = {"review": review, "goal": dict(goal)}
+    binding = {"review": review, "goal": dict(goal), "tasks": task_binding}
     review["review_sha256"] = hashlib.sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return review
 

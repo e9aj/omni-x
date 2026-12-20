@@ -3,6 +3,7 @@ import { compareScreenPngs, type ScreenPixelComparison } from "./screen-png-comp
 import { parseScreenPixelFields } from "./screen-png-region-check";
 import ScreenPixelChangeMap from "./ScreenPixelChangeMap";
 import { currentScreenComparisonPng, selectScreenComparisonPng, type ScreenPngComparisonSelection } from "./screen-png-comparison-selection";
+import { screenComparisonBoundsFields } from "./screen-comparison-bounds";
 
 type Fields = { left: string; top: string; width: string; height: string };
 const INITIAL: Fields = { left: "0", top: "0", width: "1", height: "1" };
@@ -85,6 +86,14 @@ export default function ScreenPngComparison({ reference, disabled }: { reference
       {result && <div aria-label="Pixel comparison result">
         <p>{result.width} × {result.height} · {result.changed.toLocaleString()} of {result.total.toLocaleString()} pixels changed.</p>
         <p>{result.bounds ? `Changed bounds · left ${result.bounds.left}, top ${result.bounds.top}, width ${result.bounds.width}, height ${result.bounds.height}` : "No changed pixels."}</p>
+        {result.bounds && <button type="button" onClick={() => {
+          try {
+            const next = screenComparisonBoundsFields(result);
+            if (!next) return;
+            setFields(next); setUseRegion(true); reset();
+            setNotice("Changed bounds copied to the region fields. Review or edit them, then compare again for inside and outside counts.");
+          } catch { setNotice("The changed bounds could not be used as a region."); }
+        }}>Use changed bounds as comparison region</button>}
         {result.map && <ScreenPixelChangeMap map={result.map} width={result.width} height={result.height} changed={result.changed} />}
         {result.region && <p>Inside region · {result.inside?.toLocaleString()} changed. Outside region · {result.outside?.toLocaleString()} changed.</p>}
       </div>}

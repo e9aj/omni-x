@@ -40,6 +40,7 @@ import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreen
 import { moveScreenTextHistory, recordScreenManualTextChange, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
 import { restoreReviewedScreenTextHistory, type ScreenTextHistoryReview } from "./screen-text-history-review";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
+import { recoveredScreenChatMatches, stageRecoveredScreenChat, type RecoveredScreenChatBinding, type RecoveredScreenChatReview } from "./screen-recovered-chat";
 import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
@@ -160,6 +161,7 @@ const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
+const SkillSelectionReview = lazy(() => import("./SkillSelectionReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 
 
@@ -564,6 +566,7 @@ export function App() {
   const latestSensitiveCategories = useRef(screenSensitiveCategories);
   latestSensitiveCategories.current = screenSensitiveCategories;
   const [screenChatDraftBlock, setScreenChatDraftBlock] = useState("");
+  const [screenRecoveredChatBinding, setScreenRecoveredChatBinding] = useState<RecoveredScreenChatBinding | null>(null);
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
   const [screenOcrBusy, setScreenOcrBusy] = useState(false);
@@ -641,6 +644,7 @@ export function App() {
   }, [clipboardImageUrl]);
   useEffect(() => () => { if (screenCropReviewRef.current) URL.revokeObjectURL(screenCropReviewRef.current.url); if (screenResizeReviewRef.current) URL.revokeObjectURL(screenResizeReviewRef.current.url); if (screenRedactReviewRef.current) URL.revokeObjectURL(screenRedactReviewRef.current.url); screenImageHistoryRef.current.clear(clipboardImageUrlRef.current); }, []);
   useEffect(() => { if (!prompt && screenChatDraftBlock) { setScreenChatDraftBlock(""); setScreenChatDraftError(""); } }, [prompt, screenChatDraftBlock]);
+  useEffect(() => { if (!prompt && screenRecoveredChatBinding) setScreenRecoveredChatBinding(null); }, [prompt, screenRecoveredChatBinding]);
   const [securityAssessments, setSecurityAssessments] = useState<SecurityAssessment[]>([]);
   const [securityAssessmentId, setSecurityAssessmentId] = useState("");
   const [securityTitle, setSecurityTitle] = useState("");
@@ -1870,6 +1874,29 @@ export function App() {
     } catch (error) { setClipboardImageStatus(String(error)); }
   }
 
+  function addRecoveredScreenshotTextToChat(review: RecoveredScreenChatReview): boolean {
+    if (running || queuedDraftId || screenResizeBusy) return false;
+    try {
+      const staged = stageRecoveredScreenChat(prompt, review, screenRecoveredChatBinding);
+      setPrompt(staged.draft);
+      setScreenRecoveredChatBinding(staged.binding);
+      setScreenChatDraftError("");
+      setClipboardImageStatus("Reviewed recovered text added to the unsent Chat draft. Nothing was sent.");
+      navigateTo("Chat");
+      return true;
+    } catch (error) { setClipboardImageStatus(String(error)); return false; }
+  }
+
+  function removeRecoveredScreenshotTextFromChat() {
+    if (!screenRecoveredChatBinding || running || queuedDraftId) return;
+    try {
+      setPrompt(removeScreenChatBlock(prompt, screenRecoveredChatBinding.block));
+      setScreenRecoveredChatBinding(null);
+      setScreenChatDraftError("");
+      setClipboardImageStatus("Removed the exact recovered text block from the unsent Chat draft.");
+    } catch (error) { setClipboardImageStatus(String(error)); }
+  }
+
   function removeScreenshotTextFromChat() {
     if (!screenChatDraftBlock || running || queuedDraftId) return;
     try {
@@ -2820,7 +2847,7 @@ export function App() {
     if (!queuedTextFiles.length || !sessionId || temporarySession || runningRef.current || queuedDraftId ||
         !status.connected || queueRevisionSavingRef.current || sessionLoading || sessionLoadError) return;
     const visible = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
-    if (!visible.trim() || !screenChatDraftMatchesReview(visible, screenChatDraftBlock, screenOcrText)) {
+    if (!visible.trim() || !screenChatDraftMatchesReview(visible, screenChatDraftBlock, screenOcrText) || !recoveredScreenChatMatches(visible, screenRecoveredChatBinding)) {
       setQueueDraftError("Review the draft and any staged screenshot text before saving. Nothing was queued."); return;
     }
     queueRevisionSavingRef.current = true; setQueueRevisionSaving(true); setQueueDraftError("");
@@ -3047,7 +3074,7 @@ export function App() {
         return;
       }
     }
-    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText)) {
+    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText) || !recoveredScreenChatMatches(visibleDraft, screenRecoveredChatBinding)) {
       setScreenChatDraftError("The reviewed screenshot text or its Chat draft changed. Update or remove the exact staged block in Screen Awareness, or clear the Chat draft before sending. Nothing was sent or queued.");
       return;
     }
@@ -3360,7 +3387,7 @@ export function App() {
       setQueueDraftError(error instanceof Error ? error.message : "The revised request could not be queued.");
       return;
     }
-    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText)) {
+    if (!screenChatDraftMatchesReview(visibleDraft, screenChatDraftBlock, screenOcrText) || !recoveredScreenChatMatches(visibleDraft, screenRecoveredChatBinding)) {
       setScreenChatDraftError("The reviewed screenshot text or its Chat draft changed. Update or remove the exact staged block before saving this revision.");
       return;
     }
@@ -7692,6 +7719,16 @@ export function App() {
                 rows={2}
               />
               {(screenChatDraftError || (screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText))) && <p className="error-notice" role="alert">{screenChatDraftError || "The reviewed screenshot text or its staged Chat block changed. Update or remove it before sending."} <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review screenshot text</button></p>}
+              {screenRecoveredChatBinding && <div className="candidate">
+                {recoveredScreenChatMatches(prompt, screenRecoveredChatBinding) ?
+                  <button type="button" disabled={running || !!queuedDraftId} onClick={removeRecoveredScreenshotTextFromChat}>Remove exact recovered screenshot block</button> :
+                  <><p role="alert">The reviewed recovered screenshot block changed or was duplicated. Sending and queueing are blocked.</p>
+                    <button type="button" disabled={running || !!queuedDraftId} onClick={() => {
+                      if (!window.confirm("Discard the entire unsent Chat draft, including other text?")) return;
+                      setPrompt(""); setScreenRecoveredChatBinding(null); setScreenChatDraftBlock(""); setScreenChatDraftError("");
+                      setClipboardImageStatus("The unsent Chat draft was discarded. Nothing was sent.");
+                    }}>Discard entire unsent Chat draft</button></>}
+              </div>}
               {!temporarySession && sessionId && !queuedDraftId && <div>
                 <button type="button" disabled={!status.connected || queueRevisionSaving} aria-expanded={showQueueFileImport} onClick={() => setShowQueueFileImport(open => !open)}>
                   {queuedTextFiles.length ? `Review queued file selection: ${queuedTextFiles.length} selected` : "Import local text for a queued follow-up"}
@@ -8471,7 +8508,7 @@ export function App() {
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               {screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText) && <button type="button" disabled={running || !!queuedDraftId} onClick={() => { if (!window.confirm("Discard the entire unsent Chat draft, including any other text in it? This does not affect saved notes or an already submitted request.")) return; setPrompt(""); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setClipboardImageStatus("The entire unsent Chat draft was discarded. No provider was called."); navigateTo("Chat"); }}>Discard entire unsent Chat draft</button>}
-              <FeatureLoadBoundary feature="Screenshot text checkpoint"><Suspense fallback={<p role="status">Loading text checkpoint review…</p>}><ScreenTextCheckpoint text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} saveDisabled={!status.connected || !!screenNoteRecoveryIssue} onStage={stageReviewedLocalDraft}
+              <FeatureLoadBoundary feature="Screenshot text checkpoint"><Suspense fallback={<p role="status">Loading text checkpoint review…</p>}><ScreenTextCheckpoint text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} saveDisabled={!status.connected || !!screenNoteRecoveryIssue} chatDisabled={running || !!queuedDraftId} onChat={addRecoveredScreenshotTextToChat} onStage={stageReviewedLocalDraft}
                 onSave={(path, content, isCurrent) => saveReviewedScreenshotText({ path, content, isCurrent })} /></Suspense></FeatureLoadBoundary>
               <FeatureLoadBoundary feature="Screenshot text comparison"><Suspense fallback={<p role="status">Loading local comparison…</p>}><ScreenTextComparison key={screenComparisonEpoch} text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { setScreenComparisonEpoch((value) => value + 1); clearClipboardImage(); }}>Clear screenshot review</button>
@@ -8627,6 +8664,10 @@ export function App() {
                       : "no declared permissions"}
                   </span>
                   <small>{skill.description || "No description"}</small>
+                  {/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(skill.name) && skill.name.length <= 64 &&
+                    <FeatureLoadBoundary feature="Skill selection review"><Suspense fallback={<p role="status">Loading selection review…</p>}>
+                      <SkillSelectionReview name={skill.name} connected={status.connected} />
+                    </Suspense></FeatureLoadBoundary>}
                   <button
                     disabled={!status.connected}
                     onClick={() => skill.enabled ? void setSkill(skill.name, "disable") : void invoke<NonNullable<typeof skillReview>>("backend_skill_inspect", { name: skill.name }).then(setSkillReview).catch((error) => setModelsError(String(error)))}

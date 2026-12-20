@@ -9,9 +9,12 @@ import ScreenTextHistoryReview from "./ScreenTextHistoryReview";
 import ScreenCheckpointComparison from "./ScreenCheckpointComparison";
 import ScreenRecoveredCheckpointExport from "./ScreenRecoveredCheckpointExport";
 import ScreenRecoveredBrainSave from "./ScreenRecoveredBrainSave";
+import ScreenRecoveredChatReview from "./ScreenRecoveredChatReview";
+import type { RecoveredScreenChatReview } from "./screen-recovered-chat";
 
-export default function ScreenRecoveredTextReview({ checkpoint, revision, currentText, disabled, saveDisabled, onStage, onClear, onSave }: {
+export default function ScreenRecoveredTextReview({ checkpoint, revision, currentText, disabled, saveDisabled, chatDisabled, onStage, onClear, onSave, onChat }: {
   checkpoint: ScreenTextCheckpoint; revision: number; currentText: string; disabled: boolean; saveDisabled: boolean;
+  chatDisabled: boolean; onChat: (review: RecoveredScreenChatReview) => boolean;
   onStage: (content: string, title: string) => boolean; onClear: () => void;
   onSave: (path: string, content: string, isCurrent: () => boolean) => Promise<boolean>;
 }) {
@@ -61,6 +64,7 @@ export default function ScreenRecoveredTextReview({ checkpoint, revision, curren
     }}>Clear temporary edit history</button>}
     <ScreenRecoveredCheckpointExport draft={draft} disabled={disabled} />
     <ScreenRecoveredBrainSave draft={draft} disabled={disabled || saveDisabled} onSave={onSave} />
+    <ScreenRecoveredChatReview draft={draft} disabled={disabled || chatDisabled} onChat={onChat} />
     <button type="button" disabled={disabled || !draft.text.trim()} onClick={preview}>Preview recovered Studio draft</button>
     {current && <section aria-label="Exact recovered Studio draft">
       <label>Exact Studio draft<textarea className="document-preview" readOnly value={current.payload} /></label>

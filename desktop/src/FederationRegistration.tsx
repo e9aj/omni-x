@@ -40,7 +40,7 @@ export default function FederationRegistration({ connected, onRegistered }: {
       if (!current.connected) throw new Error("The local runtime is disconnected.");
       const body = confirmAgentRegistration(review, current.name, current.endpoint, current.auth, entries);
       setAttempt(body); requested = true;
-      const result = await invoke<{ id: string }>("backend_connection_save", { connection: body });
+      const result = await invoke<{ id: string }>("backend_connection_save", { connection: { reviewed_agent_registration: body } });
       if (!result || typeof result.id !== "string" || !/^[a-f0-9-]{36}$/.test(result.id)) throw new Error("Registration response was invalid.");
       const matches = matchingAgentRegistrations(body, await catalogue());
       if (!matches.some(item => item.id === result.id)) throw new Error("Saved registration could not be verified.");

@@ -6,6 +6,8 @@ network or SSRF policy; any future transport must apply its own policy.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from urllib.parse import urlsplit
 
 
@@ -43,3 +45,43 @@ def validate_connection(value: object) -> tuple[str, dict]:
     metadata = {key: value[key] for key in ("kind", "protocol", "endpoint", "auth", "billing", "permissions")}
     metadata["execution_policy"] = policy
     return name.strip(), metadata
+
+
+_SECRET_MARKER = re.compile(
+    r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)\s*[:=]\s*\S+"
+    r"|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})"
+)
+
+
+def agent_registration_endpoint(endpoint: str) -> str:
+    """Canonicalise inert HTTPS metadata for collision checks. Never connect."""
+    if (not isinstance(endpoint, str) or not 1 <= len(endpoint) <= 2048
+            or any(char.isspace() or unicodedata.category(char) in {"Cc", "Cf"} for char in endpoint)
+            or "\\" in endpoint or _SECRET_MARKER.search(endpoint)):
+        raise ValueError("invalid agent card URL")
+    try:
+        parts = urlsplit(endpoint)
+        host, port = parts.hostname, parts.port
+        if (parts.scheme != "https" or not host or parts.username is not None
+                or parts.password is not None or parts.query or parts.fragment
+                or port is not None and not 1 <= port <= 65535):
+            raise ValueError
+        host = host.encode("idna").decode("ascii").lower()
+    except (ValueError, UnicodeError):
+        raise ValueError("invalid agent card URL") from None
+    authority = ("[" + host + "]") if ":" in host else host
+    if port is not None and port != 443:
+        authority += ":" + str(port)
+    return "https://" + authority + (parts.path or "/")
+
+
+def validate_reviewed_agent_registration(value: object) -> tuple[str, dict]:
+    name, metadata = validate_connection(value)
+    if (metadata["kind"] != "agent" or metadata["protocol"] != "a2a"
+            or metadata["auth"] not in {"none", "bearer"} or metadata["billing"] != "unknown"
+            or metadata["execution_policy"] != "discovery-only" or metadata["permissions"] != ["discover"]
+            or any(unicodedata.category(char) in {"Cc", "Cf"} for char in name)
+            or _SECRET_MARKER.search(name)):
+        raise ValueError("invalid reviewed agent registration")
+    metadata["endpoint"] = agent_registration_endpoint(metadata["endpoint"])
+    return name, metadata

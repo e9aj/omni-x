@@ -1569,8 +1569,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"run_id": run_id, "state": "cancelled"})
             elif self.path == "/v1/connections":
                 from .connection_catalog import validate_connection
-                name, metadata = validate_connection(self._body())
-                ident = self.server.tasks.store.save_connection(name, metadata)
+                body = self._body()
+                if set(body) == {"reviewed_agent_registration"}:
+                    from .agent_registration import register_reviewed_agent
+                    ident = register_reviewed_agent(self.server.tasks.store, body["reviewed_agent_registration"])
+                else:
+                    name, metadata = validate_connection(body)
+                    ident = self.server.tasks.store.save_connection(name, metadata)
                 self._json(200, {"id": ident})
             elif self.path == "/v1/chatgpt/auth/start":
                 body = self._body()

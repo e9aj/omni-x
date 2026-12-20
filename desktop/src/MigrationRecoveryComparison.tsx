@@ -5,6 +5,7 @@ import type { UnconfirmedMigrationNote } from "./migration-recovery";
 import MigrationDifferenceReview from "./MigrationDifferenceReview";
 import { parseLocatedConversation, type MigrationLocatedConversation } from "./migration-recovery-locator";
 import { compareMigrationExcerptRecovery } from "./migration-excerpt-recovery";
+import MigrationRedactedRecovery from "./MigrationRedactedRecovery";
 
 export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
@@ -57,10 +58,8 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       if (generation.current === ticket) setNotice(error instanceof Error ? error.message : "Comparison could not be verified.");
     } finally { if (generation.current === ticket) setBusy(false); }
   }
-  if (note.redacted) return <section className="candidate">
-    <h5>Redacted import recovery</h5>
-    <p>The redaction phrases were not stored, so the original redacted text cannot be reconstructed here. Check the exact Brain note using the recovery control above. If it differs, inspect it manually before releasing the lock. No note is changed by this review.</p>
-  </section>;
+  if (note.redacted) return <MigrationRedactedRecovery note={note} existingSha256={existingSha256}
+    sourcePath={sourcePath} sourceSha256={sourceSha256} conversationId={conversationId} disabled={disabled} />;
   return <section className="candidate" aria-label="Compare original import with existing note">
     <h5>Compare original import</h5>
     <p className="muted">{note.excerpt

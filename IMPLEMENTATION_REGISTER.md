@@ -1372,3 +1372,7 @@ Screen Awareness now opens the existing PNG region verification and portable rec
 ### 20 December 2026 - Meeting follow-up triage
 
 The meeting follow-up review now summarises explicit status choices by due-date bucket and reports actions awaiting a status. Invalid or duplicate choices cannot produce the summary. Focused tests and TypeScript checks passed. No tasks are created or sent by the summary.
+
+### 20 December 2026 - Media type normalisation
+
+Migration omission counts now recognise supported visible media types in either type field, including case and surrounding whitespace differences. Hidden blocks and payloads remain excluded. The focused migration suite passed 55 tests.

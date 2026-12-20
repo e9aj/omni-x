@@ -14,6 +14,6 @@ def recognised_media_blocks(parts: object) -> int:
         if isinstance(part, dict)
         and part.get("is_hidden", False) is False
         and part.get("is_visually_hidden_from_conversation", False) is False
-        and isinstance(part.get("type", part.get("content_type")), str)
-        and part.get("type", part.get("content_type")) in _MEDIA_TYPES
+        and any(isinstance(value, str) and value.strip().casefold() in _MEDIA_TYPES
+                for value in (part.get("type"), part.get("content_type")))
     )

@@ -11,8 +11,11 @@ def test_recognised_media_is_counted_without_exposing_hidden_or_unknown_blocks()
         {"content_type": "audio_asset_pointer"},
         {"type": "image", "is_hidden": True},
         {"type": "document", "is_visually_hidden_from_conversation": True},
+        {"type": " Image "},
+        {"type": None, "content_type": " AUDIO_ASSET_POINTER "},
+        {"type": "text", "content_type": "file_reference"},
         {"type": "thinking"}, {"type": []}, "text",
-    ]) == 2
+    ]) == 5
     assert recognised_media_blocks(None) == 0
 
 
@@ -22,7 +25,8 @@ def test_export_warning_counts_only_visible_active_branch_and_keeps_text_unchang
     def message(role, parts, **metadata):
         return {"author": {"role": role}, "content": {"parts": parts}, "metadata": metadata}
     rows = [{"id": "chat", "title": "Synthetic", "current_node": "answer", "mapping": {
-        "root": {"parent": None, "message": message("user", ["Question", {"content_type": "image_asset_pointer", "asset_pointer": "PRIVATE"}])},
+        "root": {"parent": None, "message": message("user", ["Question", {"content_type": "image_asset_pointer", "asset_pointer": "PRIVATE"},
+                                                       {"type": " IMAGE ", "asset_pointer": "SECRET2"}])},
         "hidden": {"parent": "root", "message": message("assistant", [{"type": "image"}], channel="analysis")},
         "middle": {"parent": "root", "message": {**message("assistant", [{"type": "image"}]), "is_hidden": True}},
         "answer": {"parent": "middle", "message": message("assistant", ["Answer", {"type": "file", "is_hidden": True}])},
@@ -31,11 +35,12 @@ def test_export_warning_counts_only_visible_active_branch_and_keeps_text_unchang
     extractor = DocumentExtractor(root)
     page = inspect_export(extractor, "export.json")
     selected = page["conversations"][0]
-    assert selected["omitted_media_blocks"] == 1
+    assert selected["omitted_media_blocks"] == 2
     review = inspect_conversation(extractor, "export.json", selected["id"], page["source_sha256"])
     assert "Question" in review["content"] and "Answer" in review["content"]
-    assert "[Media omitted: 1 recognised visible block(s) were not imported." in review["content"]
+    assert "[Media omitted: 2 recognised visible block(s) were not imported." in review["content"]
     assert "PRIVATE" not in str(page) + review["content"]
+    assert "SECRET2" not in str(page) + review["content"]
 
 
 def test_claude_media_only_messages_are_counted_but_hidden_blocks_are_excluded(tmp_path):

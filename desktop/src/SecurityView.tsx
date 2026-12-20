@@ -15,6 +15,7 @@ import { GuardianScopeCoverageReview } from "./GuardianScopeCoverage";
 import { GuardianCoverageComparison } from "./GuardianCoverageComparison";
 import { GuardianFindingComparison } from "./GuardianFindingComparison";
 import { GuardianCarryForward } from "./GuardianCarryForward";
+import { GuardianDraftScopeCopy } from "./GuardianDraftScopeCopy";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianReportHistory from "./GuardianReportHistory";
 import GuardianFindingHistory from "./GuardianFindingHistory";
@@ -290,6 +291,8 @@ export default function SecurityView({
                   <p>Exact allowlist: {selectedSecurityAssessment.targets.join(", ")}</p>
                   <p>Permitted methods: {selectedSecurityAssessment.methods.join(", ")}</p>
                   <p className="muted">No assessment is running in the background. Any local authorisation attestation is not independently verified.</p>
+                  <GuardianDraftScopeCopy key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} source={selectedSecurityAssessment}
+                    disabled={!status.connected || securityBusy} onCreated={(id) => refreshSecurityAssessments(id)} />
                   {selectedSecurityAssessment.state !== "closed" && <form className="council-form" aria-label={selectedSecurityAssessment.state === "draft" ? "Authorise draft assessment" : "Renew assessment authorisation"} onSubmit={(event) => void renewSecurityAuthorization(event, selectedSecurityAssessment)}>
                     <h4>{selectedSecurityAssessment.state === "draft" ? "Authorise this saved draft scope" : "Renew authorisation for this exact scope"}</h4>
                     <p>Current expiry: {selectedSecurityAssessment.authorization_expires ? new Date(selectedSecurityAssessment.authorization_expires * 1000).toLocaleString() : "not recorded"}. The saved targets and methods will stay the same; an approved draft becomes authorised but does not start an assessment.</p>

@@ -991,6 +991,12 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
+    def review_security_draft_scope(self, ident: str, body: dict) -> dict:
+        from .guardian_draft_scope import review_draft_scope
+
+        return review_draft_scope(self.db, ident, body)
+
+    @_locked
     def create_security_assessment(self, item: dict) -> dict:
         from .security_assessments import validate_saved_assessment_create
 

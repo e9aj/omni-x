@@ -3906,8 +3906,9 @@ class Store:
             raise ValueError("invalid queue selection")
         scan_limit = limit + len(excluded)
         rows = self.db.execute(
-            f"SELECT id FROM jobs WHERE state='queued' ORDER BY priority DESC,created ASC,id ASC LIMIT {scan_limit}"
-        )  # nosec B608 - limit is derived solely from validated integer and set length
+            "SELECT id FROM jobs WHERE state='queued' ORDER BY priority DESC,created ASC,id ASC LIMIT ?",
+            (scan_limit,)
+        )
         selected = []
         for row in rows:
             if row["id"] not in excluded:

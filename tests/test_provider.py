@@ -63,7 +63,7 @@ def test_nemotron_nim_preset_uses_official_openai_compatible_endpoint_and_is_not
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
-    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": []})
+    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": [{"message": {"role": "assistant", "content": "Synthetic response"}}]})
     client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
     client.complete([{"role": "user", "content": "synthetic"}])
     assert captured[0][0] == "https://integrate.api.nvidia.com/v1/chat/completions"
@@ -102,7 +102,7 @@ def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_sou
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
-    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": []})
+    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": [{"message": {"role": "assistant", "content": "Synthetic response"}}]})
     client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
     runtime = [{"role": "system", "content": "Policy"}, {"role": "system", "content": "Style"},
                {"role": "system", "content": "Reviewed skill"}, {"role": "user", "content": "First"},
@@ -241,7 +241,7 @@ def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
-    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": []})
+    monkeypatch.setattr(ModelClient, "_post", lambda self, url, body, _headers: captured.append((url, body)) or {"choices": [{"message": {"role": "assistant", "content": "Synthetic response"}}]})
     provider = "nvidia"
     model = "nvidia/nemotron-3-ultra-550b-a55b"
     assert supports_reasoning_effort(provider, model)
@@ -271,7 +271,7 @@ def test_nemotron_accepts_documented_sampling_bounds_without_changing_values(mon
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     captured = []
-    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": []})
+    monkeypatch.setattr(ModelClient, "_post", lambda _self, _url, body, _headers: captured.append(body) or {"choices": [{"message": {"role": "assistant", "content": "Synthetic response"}}]})
     client = ModelClient(Settings(provider="nvidia", model="nvidia/nemotron-3-ultra-550b-a55b", mode="SMART", allow_paid=True))
     client.complete([{"role": "user", "content": "synthetic"}], parameters={"temperature": 1, "top_p": 0.1})
     assert captured[0]["temperature"] == 1 and captured[0]["top_p"] == 0.1

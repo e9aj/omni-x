@@ -231,6 +231,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"credentials": credentials})
         elif self.path == "/v1/openrouter/oauth/status":
             self._json(200, self.server.openrouter_oauth.status())
+        elif self.path == "/v1/models/routing-preview":
+            from .model_route_preview import preview_model_routes
+            settings = load_settings()
+            if not config_path().exists() and settings.provider == "openai":
+                settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+            health = self._store().model_health() if settings.provider == "omniroute" else {}
+            self._json(200, {"preview": preview_model_routes(settings, health)})
         elif self.path == "/v1/models":
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":

@@ -1418,6 +1418,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_model_routing_preview() state {
+        request(&state, "GET", "/v1/models/routing-preview", None)
+    }
+}
+
+blocking_backend_command! {
     backend_set_model(
         model: String,
     ) state {
@@ -3889,6 +3895,7 @@ fn main() {
             backend_settings,
             backend_diagnostics,
             backend_models,
+            backend_model_routing_preview,
             backend_set_model,
             backend_set_provider,
             backend_set_nemotron_local_endpoint,

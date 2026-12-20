@@ -4,6 +4,7 @@ import type { ModelInfo } from "./model-view-types";
 
 const ModelProbeEvidence = lazy(() => import("./ModelProbeEvidence").then((module) => ({ default: module.ModelProbeEvidence })));
 const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
+const ModelRoutingPreview = lazy(() => import("./ModelRoutingPreview"));
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type ModelsViewProps = {
@@ -86,6 +87,9 @@ export default function ModelsView({
             </p>
             {provider === "omniroute" && <p className="muted">Select a free catalogue entry to refresh the gateway's saved free-model list for routing. Saved probe evidence comes from the explicit <code>omnix models probe</code> command. Probing sends synthetic requests through the configured gateway. Refreshing this list does not run probes.</p>}
             <button disabled={!status.connected || modelsLoading} onClick={() => setModelsRefresh((value) => value + 1)}>Refresh models</button>
+            <Suspense fallback={<p role="status">Loading routing review…</p>}>
+              <ModelRoutingPreview key={JSON.stringify([provider, model, routingMode])} connected={status.connected} />
+            </Suspense>
             {modelsError && (
               <div className="model-error" role="alert">
                 <p>{status.connected ? "Models could not be updated. Check the configured gateway and try again." : "Connect the local runtime to load models."}</p>

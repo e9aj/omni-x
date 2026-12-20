@@ -674,3 +674,7 @@ The Workforce review index migration creates a private verified database backup 
 High, open. The f7212b9 hosted Windows run failed original-runtime protected worker boot. Source-built narrow candidate protocols and native access passed, but instrumented boundaries did not complete. Signed inventory preparation and verification do not prove LPAC isolation. No production pin or trusted signed runtime has been provisioned. Require exact packaged worker boundary evidence and a reviewed signing process before any enablement.
 
 Medium, open. Deferred Brain recovery fails closed if its code or local storage is unavailable. Verify packaged recovery and retry behaviour on Windows. The measured asset reduction provides no guarantee about WebView creation or accessible-input latency.
+
+### 20 December 2026 — hosted isolation follow-up
+
+High, open. [Windows run 50601060373](https://github.com/e9aj/omni-x/actions/runs/50601060373) at 2296e8d failed protected worker boot and packaged acceptance. The experimental legacy bootstrap reported a standard-library socket Winsock initialisation failure with an unclassified status. This does not establish the cause for the narrow production worker. Hosted-only narrow import and fixed-version Winsock controls remain diagnostic. Restricted execution stays disabled.

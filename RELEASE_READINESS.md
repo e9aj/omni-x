@@ -827,3 +827,9 @@ Workforce review indexes are additive and use the existing verified pre-migratio
 Clean builds at cf8da6a and dcf3f17 measured 4,924 fewer initial JavaScript bytes and 1,212 fewer gzip-9 bytes after deferring conversation recovery. This is an asset measurement, not an OS-cold startup result. Exact 7e38af1 passed 2,206 Python tests with 50 skipped and one native test deselected, 399 frontend tests and the production build. Later commits require their own validation.
 
 Production worker signing, isolation, full packaged acceptance and the three-second OS-cold target remain open. No release or deployment is authorised. Revert individual source commits for rollback and retain verified database backups.
+
+### 20 December 2026 — hosted and startup follow-up
+
+**Not release-ready.** [Security run 50601060329](https://github.com/e9aj/omni-x/actions/runs/50601060329) passed at 2296e8d. [Windows run 50601060373](https://github.com/e9aj/omni-x/actions/runs/50601060373) failed packaged smoke, startup and isolation checks. The hidden builder returned at 9,846 ms, with browser and renderer start offsets of 904 and 8,620 ms. Shutdown now requests closure of the verified visible window and awaits hosted validation.
+
+Clean 261066d and 9a22980 builds measured 744,612 and 732,927 initial JavaScript bytes, or 206,843 and 204,232 gzip-9 bytes. This measures assets only. Exact 9a22980 passed 2,246 Python tests with 50 skipped and one native test reserved for hosted validation. Production worker isolation and OS-cold input latency remain unverified.

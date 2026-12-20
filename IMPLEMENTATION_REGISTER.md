@@ -1266,3 +1266,7 @@ The [paired preflight benchmark](scripts/benchmark_worker_staging_preflight.py) 
 ### Restricted execution admission
 
 Command and Hermes browser execution now fail closed on every platform until product isolation is verified. Existing lifecycle tests use an explicit simulated proof in unit tests; a separate regression checks the real default denies execution even with approval. Focused tool, browser and LPAC staging tests pass. Local HTML inspection remains available within the existing workspace controls.
+
+### Paired backend startup comparison
+
+The [paired benchmark](scripts/compare_backend_startup.py) compares two trusted source trees with alternating fresh-data processes and bytecode disabled. Nine pairs of e940280 and 17c2de0 measured median health-ready time of 426.505 ms and 362.146 ms respectively on this host during concurrent validation. Host load and OS caches were uncontrolled. The measurement excludes the packaged executable and WebView2.

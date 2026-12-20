@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 from jsonschema import Draft202012Validator, SchemaError
 from .pinned_http import PinnedHTTP, PinnedTransportError
+from . import restricted_execution
 
 
 class MCPError(RuntimeError):
@@ -62,8 +63,8 @@ class MCPConnection:
 
     def connect(self) -> dict[str, Any]:
         if self.transport == "stdio":
-            if os.name == "nt":
-                raise PermissionError("MCP executable launch is unavailable on Windows pending verified isolation")
+            if os.name == "nt" or not restricted_execution.restricted_execution_verified():
+                raise PermissionError("MCP executable launch is unavailable pending verified isolation")
             if not self.command_authorised:
                 raise PermissionError("MCP executable requires explicit authorisation")
             if self._process is not None and self._process.poll() is None:

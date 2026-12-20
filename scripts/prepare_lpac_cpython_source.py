@@ -37,6 +37,8 @@ def main() -> None:
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
             os.environ.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"):
         raise SystemExit("hosted experiment required")
+    if os.environ.get("OMNIX_LPAC_MANIFEST_ID3") == "1" and os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") == "1":
+        raise SystemExit("select only one manifest experiment")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if not source.is_relative_to(temp) or source == temp:
         raise SystemExit("source must be inside runner temporary storage")

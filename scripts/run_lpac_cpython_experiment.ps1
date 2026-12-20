@@ -11,7 +11,7 @@ function Invoke-CheckedCommand {
 }
 function Invoke-ExperimentalBuild {
     param([string]$Stage, [string[]]$Arguments)
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -ne '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -ne '1' -and $env:OMNIX_LPAC_NO_DLL_MANIFEST -ne '1') {
         Invoke-CheckedCommand $msbuild $Arguments
         return
     }
@@ -60,7 +60,7 @@ try {
     }
     Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d38154391ff2d2caa1161c298bb7cd8f30'
     Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
         $libffi = Join-Path $source 'externals\libffi-3.4.4'
         Get-PinnedSource $libffi 'https://github.com/python/cpython-bin-deps.git' '94cb9a1c7feb608adf2b9f8fe2dbd6925ffbf90d'
     }
@@ -83,14 +83,19 @@ try {
     if (-not (Test-Path -LiteralPath $core -PathType Leaf) -or
         -not (Test-Path -LiteralPath $socket -PathType Leaf)) { throw 'Experimental runtime was not built.' }
     $bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
         $ctypesProject = Join-Path $source 'PCbuild\_ctypes.vcxproj'
         Invoke-ExperimentalBuild 'ctypes' (@($ctypesProject) + $common + @('/p:BuildProjectReferences=false'))
         $ctypes = Join-Path $out 'amd64\_ctypes.pyd'
         if (-not (Test-Path -LiteralPath $ctypes -PathType Leaf)) { throw 'Experimental ctypes extension was not built.' }
-        Invoke-CheckedCommand $python @('scripts/check_lpac_manifest_id3.py', '--bundle', $bundle, '--core', $core,
-            '--socket', $socket, '--ctypes', $ctypes, '--manifest', (Join-Path $source 'PC\python.manifest'),
-            '--destination', (Join-Path $work 'experimental-bundle'))
+        if ($env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
+            Invoke-CheckedCommand $python @('scripts/check_lpac_no_dll_manifest.py', '--bundle', $bundle, '--core', $core,
+                '--socket', $socket, '--ctypes', $ctypes, '--destination', (Join-Path $work 'experimental-bundle'))
+        } else {
+            Invoke-CheckedCommand $python @('scripts/check_lpac_manifest_id3.py', '--bundle', $bundle, '--core', $core,
+                '--socket', $socket, '--ctypes', $ctypes, '--manifest', (Join-Path $source 'PC\python.manifest'),
+                '--destination', (Join-Path $work 'experimental-bundle'))
+        }
     } else {
         Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core, '--socket', $socket,
             '--destination', (Join-Path $work 'experimental-bundle'))

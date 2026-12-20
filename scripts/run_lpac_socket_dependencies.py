@@ -30,7 +30,7 @@ def check_manifest_free_workers(bundle: Path, environment: dict[str, str]) -> bo
 def check_host_and_protected_workers(bundle: Path, environment: dict[str, str], label: str,
                                      *, collect_matrix_on_failure: bool = False) -> bool:
     """Run positive host controls and the unchanged actual protected worker checks."""
-    if label not in {"manifest-free", "core-dependencies", "instrumented-importer", "manifest-id3"}:
+    if label not in {"manifest-free", "core-dependencies", "instrumented-importer", "manifest-id3", "no-dll-manifest"}:
         raise ValueError("unknown diagnostic variant")
     root = environment.get("SystemRoot") or environment.get("SYSTEMROOT")
     if not root:
@@ -79,11 +79,13 @@ def check_core_dependency_workers(bundle: Path, environment: dict[str, str]) -> 
     return check_host_and_protected_workers(bundle, environment, "core-dependencies")
 
 
-def copy_bundle(source: Path, destination: Path) -> None:
+def copy_bundle(source: Path, destination: Path, *, executable_name: str = "omnix-backend.exe") -> None:
     """Copy a bounded plain-file build into a new owned directory, verifying bytes."""
     if source.absolute() != source.resolve(strict=True) or not stat.S_ISDIR(_checked(source).st_mode):
         raise ValueError("invalid build directory")
-    if destination.exists() or not (source / "omnix-backend.exe").is_file() or not (source / "_internal").is_dir():
+    if executable_name not in {"omnix-backend.exe", "omnix-isolated-worker.exe"}:
+        raise ValueError("unexpected executable")
+    if destination.exists() or not (source / executable_name).is_file() or not (source / "_internal").is_dir():
         raise ValueError("invalid build directory")
     pending = [(source, Path(), 0)]
     files, directories, total = [], [], 0

@@ -1,0 +1,141 @@
+"""Hosted-only comparison of source-built DLLs without manifest resources.
+
+The executable and all original bundles remain unchanged. These unsigned source
+builds are diagnostic inputs only and must never be shipped as product files.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+try:
+    from .check_lpac_experimental_core import digest, host_load_control
+    from .check_lpac_python_pe import inspect_python_pe
+    from .cleanup_lpac_cpython_experiment import _checked
+    from .run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
+    from .run_lpac_minimal_worker_probe import check_candidate
+    from .verify_packaged_isolated_worker import verify_archive
+except ImportError:
+    from check_lpac_experimental_core import digest, host_load_control
+    from check_lpac_python_pe import inspect_python_pe
+    from cleanup_lpac_cpython_experiment import _checked
+    from run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
+    from run_lpac_minimal_worker_probe import check_candidate
+    from verify_packaged_isolated_worker import verify_archive
+
+
+REQUIRED = {
+    "python313.dll": {"Py_Initialize", "Py_GetVersion", "Py_FinalizeEx", "PyImport_ImportModule"},
+    "_socket.pyd": {"PyInit__socket"},
+    "_ctypes.pyd": {"PyInit__ctypes"},
+}
+
+
+def validate_image(path: Path, name: str) -> None:
+    """Require a bounded x64 DLL with the expected entry points and no manifest."""
+    if name not in REQUIRED:
+        raise ValueError("unexpected image")
+    _checked(path)
+    if not 0 < path.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("invalid image size")
+    image = inspect_python_pe(path, include_exports=True)
+    if (image["machine"] != 0x8664 or not image["pe32_plus"] or not image["dll"]
+            or not REQUIRED[name].issubset(image["exports"]) or image["embedded_manifest_present"]
+            or image["external_manifest_present"]):
+        raise ValueError("source-built image is unverified")
+
+
+def replace_copy(bundle: Path, original: Path, built: Path, name: str) -> None:
+    """Replace only a verified file in the disposable copy, preserving the original."""
+    validate_image(built, name)
+    target = bundle / "_internal" / name
+    for path in (bundle, target.parent, target, original, built):
+        _checked(path)
+        if path.resolve(strict=True) != path.absolute():
+            raise ValueError("redirected diagnostic image")
+    if target.samefile(original) or target.samefile(built):
+        raise ValueError("diagnostic image must be a separate copy")
+    before, after = digest(original), digest(built)
+    if digest(target) != before or before == after:
+        raise ValueError("unexpected diagnostic image")
+    target.unlink()
+    with built.open("rb") as source, target.open("xb") as output:
+        shutil.copyfileobj(source, output)
+    if digest(target) != after or digest(original) != before:
+        raise ValueError("diagnostic image integrity failed")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    for name in ("bundle", "core", "socket", "ctypes", "destination"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    args = parser.parse_args()
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"
+            or os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") != "1"
+            or os.environ.get("OMNIX_LPAC_MANIFEST_ID3") == "1"):
+        raise SystemExit("hosted no-manifest experiment required")
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    for path in (args.core, args.socket, args.ctypes, args.destination):
+        if not path.resolve().is_relative_to(temp) or path.resolve() == temp:
+            raise SystemExit("experiment files must be inside runner temporary storage")
+    images = (("python313.dll", args.core), ("_socket.pyd", args.socket), ("_ctypes.pyd", args.ctypes))
+    for name, path in images:
+        validate_image(path, name)
+    print("Experimental no-DLL-manifest images: resources and exports verified")
+    isolated = Path("desktop/src-tauri/binaries/isolated-worker").absolute()
+    copies = ((args.bundle, args.destination, "omnix-backend.exe"),
+              (isolated, args.destination.with_name("isolated-worker"), "omnix-isolated-worker.exe"))
+    for original, destination, executable in copies:
+        if destination.exists() or destination.resolve().parent != args.destination.resolve().parent:
+            raise ValueError("unexpected diagnostic destination")
+        copy_bundle(original.absolute(), destination.absolute(), executable_name=executable)
+        for name, built in images:
+            if executable == "omnix-isolated-worker.exe" and name != "python313.dll" and not (original / "_internal" / name).exists():
+                # A narrow worker may omit an extension entirely. Do not add it.
+                if (destination / "_internal" / name).exists():
+                    raise ValueError("unexpected diagnostic extension")
+                continue
+            replace_copy(destination, original / "_internal" / name, built, name)
+        if digest(destination / executable) != digest(original / executable):
+            raise ValueError("executable manifest or image changed")
+    isolated_copy = copies[1][1]
+    verify_archive(isolated_copy / "omnix-isolated-worker.exe")
+    host_load_control(args.destination / "_internal" / "python313.dll")
+    env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(args.destination), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
+    env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
+    # Run both even when the legacy full-backend controls fail.
+    try:
+        legacy = check_host_and_protected_workers(args.destination, env, "no-dll-manifest", collect_matrix_on_failure=True)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("Experimental no-DLL-manifest legacy controls: unavailable")
+        legacy = False
+    previous = os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC")
+    try:
+        os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
+        try:
+            isolated_ok = check_candidate(isolated_copy, packaged=True)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            print("Experimental no-DLL-manifest isolated controls: unavailable")
+            isolated_ok = False
+    finally:
+        if previous is None:
+            os.environ.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)
+        else:
+            os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = previous
+    print(f"Experimental no-DLL-manifest workers: legacy={'passed' if legacy else 'failed'} "
+          f"isolated={'passed' if isolated_ok else 'failed'}")
+    if not legacy or not isolated_ok:
+        raise SystemExit("experimental actual worker checks failed")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("Experimental no-DLL-manifest comparison: unavailable")
+        raise SystemExit(1) from None

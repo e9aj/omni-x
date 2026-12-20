@@ -307,7 +307,7 @@ class TaskService:
         step = goal["steps"][index]
         if step.get("automatic_check_retry"):
             from .goal_check_retry import retry_dispatch_policy
-            retry_dispatch_policy(goal, step, settings, policy)
+            retry_dispatch_policy(goal, step, settings, policy, self.store)
         checkpoint = _goal_dispatch_checkpoint(goal)
         from .goal_handoff_preview import goal_step_prompt_parts
         step_prompt, team, specialist_suffixes, _ = goal_step_prompt_parts(self, goal, index)

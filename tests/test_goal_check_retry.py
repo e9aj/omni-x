@@ -136,6 +136,52 @@ def test_restart_between_preparation_and_queue_requires_explicit_resume(setup):
     assert len(store.jobs(10)) == 1
 
 
+@pytest.mark.parametrize("changed", ['{"status":"ready"}', '{"status":"another wrong value"}'])
+def test_changed_corrective_source_cannot_queue_after_preparation(setup, changed):
+    service, store, goal = setup
+    goal = enable(service, goal)
+    first, settled = settle(service, store, goal, '{"status":"wrong"}')
+    assert prepare_corrective_retry(service, settled)
+    with store.db:
+        store.db.execute("UPDATE jobs SET result=? WHERE id=?", (changed, first))
+    with pytest.raises(ValueError, match="corrective retry source"):
+        service._queue_goal_step(store.get_goal(goal["id"]))
+    assert len(store.jobs(10)) == 1
+    assert store.get_goal(goal["id"])["steps"][0]["attempts"] == 1
+
+
+def test_changed_source_after_queue_cannot_dispatch(setup, monkeypatch):
+    import omnix.task_service as module
+    import threading
+
+    service, store, goal = setup
+    goal = enable(service, goal)
+    first, settled = settle(service, store, goal, '{"status":"wrong"}')
+    second = service._queue_goal_cursor_if_ready(settled)
+    assert store.claim_job(second)
+    row = store.job(second)
+    with store.db:
+        store.db.execute("UPDATE jobs SET result=? WHERE id=?", ('{"status":"changed"}', first))
+    monkeypatch.setattr(module, "AgentRuntime", lambda *_a, **_k: pytest.fail("runtime must not start"))
+    with pytest.raises(ValueError, match="corrective retry source"):
+        service._run_omnix_job(row, threading.Event(), second)
+    assert len(store.jobs(10)) == 2
+
+
+def test_legacy_unbound_corrective_preparation_fails_closed(setup):
+    service, store, goal = setup
+    goal = enable(service, goal)
+    _, settled = settle(service, store, goal, "not JSON")
+    assert prepare_corrective_retry(service, settled)
+    current = store.get_goal(goal["id"])
+    current["steps"][0].pop("automatic_check_retry_source")
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(current["steps"]), goal["id"]))
+    with pytest.raises(ValueError, match="source was not bound"):
+        service._queue_goal_step(store.get_goal(goal["id"]))
+    assert len(store.jobs(10)) == 1
+
+
 def test_runtime_is_tool_free_and_rechecks_route_before_dispatch(setup, monkeypatch):
     import omnix.task_service as module
     service, store, goal = setup

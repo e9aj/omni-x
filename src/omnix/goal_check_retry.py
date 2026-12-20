@@ -82,11 +82,57 @@ def goal_check_retry_request(service, body):
     return {"review": review} if body["action"] == "preview" else {"goal": store.get_goal(body["goal_id"]), "task_id": None, "continued": False}
 
 
-def retry_dispatch_policy(goal, step, settings, policy):
+def _corrective_source(store, goal, step, source_id):
+    """Bind a correction to the exact settled, tool-free result that failed its check."""
+    row = store.db.execute("SELECT id,state,parent_job_id,policy_json, "
+                           "CASE WHEN length(result)<=100000 THEN result END AS result "
+                           "FROM jobs WHERE id=?", (source_id,)).fetchone()
+    try:
+        policy = json.loads(row["policy_json"] or "{}") if row else None
+        config = step["automatic_check_retry"]
+        if (not row or row["state"] != "completed" or row["parent_job_id"] is not None
+                or not isinstance(row["result"], str) or not row["result"].strip()
+                or not isinstance(policy, dict) or policy.get("goal_id") != goal["id"]
+                or policy.get("goal_step_id") != step["id"] or policy.get("request_budget_id") != goal["id"]
+                or policy.get("goal_check_retry") != config or policy.get("tool_policy") != "deny"
+                or policy.get("mode") != "FREE" or policy.get("allow_paid") is not False
+                or any(policy.get(k) for k in ("swarm_tasks", "specialist_model", "specialist_connection_id", "external_allowed"))
+                or store.db.execute("SELECT 1 FROM jobs WHERE parent_job_id=? LIMIT 1", (source_id,)).fetchone()):
+            raise ValueError
+        status = configured_goal_json_check(row["result"], step["automatic_json_check"])
+        if status == "matched":
+            raise ValueError
+        return {"source_job_id": source_id, "result_sha256": hashlib.sha256(row["result"].encode()).hexdigest(),
+                "check_sha256": _digest(step["automatic_json_check"]), "status": status}
+    except (ValueError, TypeError, KeyError):
+        raise ValueError("The corrective retry source changed or is unavailable; review the goal.") from None
+
+
+def require_corrective_source(store, goal, step):
+    marker = step.get("automatic_check_retry_source")
+    if marker is None:
+        # Older prepared corrections have no digest. They must never dispatch
+        # using a source whose original result cannot be established.
+        prior = step.get("prior_job_ids", [])
+        if (not isinstance(prior, list) or len(prior) > 3
+                or str(step.get("recovery_instruction", "")).startswith("Corrective attempt for the same milestone")
+                or any(store.db.execute("SELECT 1 FROM jobs WHERE id=? AND state='completed'", (job_id,)).fetchone()
+                       for job_id in prior if isinstance(job_id, str))):
+            raise ValueError("The corrective retry source was not bound; review the goal.")
+        return
+    prior = step.get("prior_job_ids")
+    if (not isinstance(marker, dict) or not isinstance(prior, list) or not prior
+            or marker.get("source_job_id") != prior[0]
+            or marker != _corrective_source(store, goal, step, prior[0])):
+        raise ValueError("The corrective retry source changed; review the goal.")
+
+
+def retry_dispatch_policy(goal, step, settings, policy, store):
     """Restrict both attempts to the reviewed route, no tools and no delegation."""
     config = step.get("automatic_check_retry")
     if not config:
         return
+    require_corrective_source(store, goal, step)
     route = _route(settings)
     if (goal.get("paid_authorized") or goal.get("workforce_id") or goal.get("workforce_revision")
             or config != {"version": 1, "route": route, "check_sha256": _digest(step.get("automatic_json_check"))}):
@@ -109,6 +155,7 @@ def validate_retry_job(service, row, effective):
     if (step.get("id") != policy.get("goal_step_id") or step.get("job_id") != row["id"]
             or step.get("automatic_check_retry") != config or config.get("check_sha256") != _digest(step.get("automatic_json_check"))):
         raise ValueError("Corrective retry task binding changed.")
+    require_corrective_source(service.store, goal, step)
 
 
 def prepare_corrective_retry(service, goal):
@@ -154,6 +201,7 @@ def prepare_corrective_retry(service, goal):
                 or dispatch_expired(steps, now)):
             return False
         step["prior_job_ids"] = [job["id"]]
+        step["automatic_check_retry_source"] = _corrective_source(store, goal, step, job["id"])
         step["replan_count"] = 1
         step["recovery_instruction"] = (f"Corrective attempt for the same milestone after the configured content check returned {status}. "
                                         "Recheck the required output format and exact criterion. Return only the requested result. No tools or delegation.")

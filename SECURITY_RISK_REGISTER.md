@@ -756,3 +756,9 @@ Exact dca6de5 demonstrated that a disposable Python DLL without its embedded man
 ### Actual worker credential boundary follow-up
 
 The hosted comparison at 0349421 demonstrated narrow protocol boot with disposable manifest changes only. The new hosted check tests a fixed synthetic DPAPI value under impersonation of each actual narrow worker token, with host controls before and after. This is supplemental evidence and cannot establish Credential Manager or full worker-process isolation. High risk remains open. No production runtime, signing pin or restricted capability has been enabled.
+
+### 20 December 2026 - isolation and validation checkpoint
+
+High - production Windows worker isolation remains unproven. [Run 50621481356](https://github.com/e9aj/omni-x/actions/runs/50621481356) passed narrow protocol and synthetic DPAPI impersonation checks using disposable modified images, while full packaged workers failed on _socket access denied. Impersonation does not prove primary-token credential isolation. The [hosted signed-candidate test](scripts/check_lpac_signed_candidate.py) uses an ephemeral test key and process-local admission only; it cannot provision a release key or enable product routing. Keep restricted execution disabled until the actual signed product bundle passes all boundary and acceptance checks.
+
+Medium - hosted Windows foreground interference persists. [Run 50620918753](https://github.com/e9aj/omni-x/actions/runs/50620918753) reported an unavailable foreground window in the runner session. Strict exact-window input checks remain in force. Cold WebView2 creation remains variable and OS-cold three-second input is unverified. No security policy or benchmark threshold was relaxed.

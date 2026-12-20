@@ -152,7 +152,9 @@ class TaskService:
         self._stop.set(); self._wake.set()
         for event in list(self._cancel.values()) + list(self._workflow_cancel.values()):
             event.set()
-        if self._thread: self._thread.join(timeout=5)
+        # The caller may close the shared SQLite connection immediately after
+        # close() returns. Never leave the poller using it after a timed join.
+        if self._thread: self._thread.join()
         self._pool.shutdown(wait=True, cancel_futures=True)
         while True:
             with self._child_threads_lock:
@@ -378,12 +380,14 @@ class TaskService:
 
     def _recover_goal_execution_locked(self) -> None:
         after_id = ""
-        while True:
+        while not self._stop.is_set():
             batch = self.store.active_goal_batch(after_id, 100)
             if not batch:
                 break
             after_id = batch[-1]["id"]
             for goal in batch:
+                if self._stop.is_set():
+                    return
                 try:
                     self._recover_one_goal(goal)
                 except Exception:

@@ -79,7 +79,8 @@ class UsageGovernor:
                 total += encoded(item)
         return total
 
-    def prepare(self, messages: list[dict[str, Any]], additional_context: Any = None) -> GovernorDecision:
+    def prepare(self, messages: list[dict[str, Any]], additional_context: Any = None, *,
+                pseudo_tool_results: dict[int, str] | None = None) -> GovernorDecision:
         if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
             raise ValueError("messages must be a list of objects")
         original_chars = self._request_characters(messages, additional_context)
@@ -93,10 +94,36 @@ class UsageGovernor:
         # Dictionary equality checks the complete text. Compute the public
         # SHA-256 marker only for a duplicate, and reuse it within this call.
         seen: dict[tuple[str, str], tuple[str, str | None, int]] = {}
+        pseudo_seen: dict[tuple[str, str], tuple[int, str | None, int]] = {}
         prepared: list[dict[str, Any]] = []
         duplicates = 0
-        for source in messages:
+        for index, source in enumerate(messages):
             item = dict(source)
+            # The execution loop supplies positions of actual pseudo-tool
+            # results. Never infer these from arbitrary user text or prefixes.
+            pseudo_name = (pseudo_tool_results or {}).get(index)
+            content = item.get("content")
+            if (item.get("role") == "user" and isinstance(pseudo_name, str)
+                    and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", pseudo_name)
+                    and isinstance(content, str) and len(content) >= 256
+                    and content.startswith(f"OMNI-X tool result ({pseudo_name}):\n")):
+                key = (pseudo_name, content)
+                prior = pseudo_seen.get(key)
+                if prior is None:
+                    pseudo_seen[key] = (index, None, 0)
+                else:
+                    prior_index, marker, delta = prior
+                    if marker is None:
+                        digest = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
+                        marker = (f"OMNI-X tool result ({pseudo_name}):\n"
+                                  f"[Exact duplicate of tool result in message {prior_index + 1}; "
+                                  f"original remains in this conversation. SHA-256 {digest}.]")
+                        delta = self._content_length(content) - len(json.dumps(marker, ensure_ascii=False))
+                        pseudo_seen[key] = (prior_index, marker, delta)
+                    if delta > 0:
+                        item["content"] = marker
+                        replaced_chars += delta
+                        duplicates += 1
             if item.get("role") == "tool" and isinstance(item.get("name"), str):
                 content = item.get("content")
                 call_id = item.get("tool_call_id")

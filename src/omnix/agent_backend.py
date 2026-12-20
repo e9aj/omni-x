@@ -96,6 +96,9 @@ class AgentExecutionBackend:
         if hasattr(self.tools, "set_deadline"):
             self.tools.set_deadline(deadline)
         saw_tool_result = False
+        # Positions are recorded only after a real tool call. User-supplied
+        # text that resembles a tool result is never eligible for compaction.
+        pseudo_tool_results: dict[int, str] = {}
         unresolved_tool_errors: set[bytes] = set()
         saw_assistant_turn = False
         complete = self.router.complete
@@ -114,7 +117,8 @@ class AgentExecutionBackend:
             if on_event:
                 on_event("Thinking")
             schemas = self.tools.schemas()
-            decision = self.governor.prepare(messages, additional_context=schemas)
+            decision = self.governor.prepare(messages, additional_context=schemas,
+                                             **({"pseudo_tool_results": pseudo_tool_results} if pseudo_tool_results else {}))
             messages = decision.messages
             prompt_estimate = decision.estimated_prompt_tokens
             original_estimate = decision.original_prompt_tokens
@@ -221,6 +225,7 @@ class AgentExecutionBackend:
                 if native_tool_calls:
                     messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "name": name, "content": result})
                 else:
+                    pseudo_tool_results[len(messages)] = name
                     messages.append({"role": "user", "content": f"OMNI-X tool result ({name}):\n{result}"})
                 self.store.add_message(session_id, "tool", f"{name}: {result}")
                 self.store.event(task_id, "tool_result", name)

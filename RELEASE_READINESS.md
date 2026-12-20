@@ -833,3 +833,9 @@ Production worker signing, isolation, full packaged acceptance and the three-sec
 **Not release-ready.** [Security run 50601060329](https://github.com/e9aj/omni-x/actions/runs/50601060329) passed at 2296e8d. [Windows run 50601060373](https://github.com/e9aj/omni-x/actions/runs/50601060373) failed packaged smoke, startup and isolation checks. The hidden builder returned at 9,846 ms, with browser and renderer start offsets of 904 and 8,620 ms. Shutdown now requests closure of the verified visible window and awaits hosted validation.
 
 Clean 261066d and 9a22980 builds measured 744,612 and 732,927 initial JavaScript bytes, or 206,843 and 204,232 gzip-9 bytes. This measures assets only. Exact 9a22980 passed 2,246 Python tests with 50 skipped and one native test reserved for hosted validation. Production worker isolation and OS-cold input latency remain unverified.
+
+### 20 December 2026 — isolation and shutdown correction
+
+**Not release-ready.** The hosted source-built narrow candidate passed broker and Guardian protocols, while native Winsock initialisation returned 10107 inside LPAC. This does not prove network denial. The shipping worker remains disabled pending complete boundary evidence and signing. The read-only loopback exemption check and exact packaged protocol checks await hosted validation.
+
+Exact 5bb8c5c passed 2,271 Python tests with 50 skipped and one native test reserved for hosted validation. The shutdown correction passed 35 Rust tests and Clippy locally. Hosted shutdown, packaged journeys and OS-cold startup remain open. No release or deployment is authorised. Revert the relevant source commits to roll back without altering user data.

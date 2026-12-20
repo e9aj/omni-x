@@ -1152,3 +1152,9 @@ The [f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/5059858746
 ### 20 December 2026 — workflow startup and governed review
 
 The [workflow builder](desktop/src/WorkflowPanel.tsx) loads on entry. Clean builds at 261066d and 9a22980 measured 744,612 and 732,927 initial JavaScript bytes, or 206,843 and 204,232 gzip-9 bytes. These are asset measurements only. Exact 9a22980 passed 2,246 Python tests with 50 skipped and one Windows-native test reserved for hosted validation. The detached CLI test now binds its children to the checkout. [Guardian retest comparison](desktop/src/GuardianRetestComparison.tsx) is read-only, and [Goal corrective retry](src/omnix/goal_check_retry.py) requires separate review and retains existing budgets and tool restrictions.
+
+### 20 December 2026 — exact worker and reviewed journeys
+
+The hosted source-built narrow candidate passed broker and Guardian protocols. Native Winsock initialisation succeeded on the host and returned 10107 inside LPAC. This does not prove a blocked connection. Exact packaged protocol checks reject duplicate or incorrectly typed responses. A read-only Windows policy check now rejects an exact worker SID with a loopback exemption before resume. Restricted execution remains disabled pending live boundary proof and signing.
+
+Local changes add reviewed migration batch receipts, paused Goal dependency removal with evidence handoff review, and explicit screenshot file preview before replacing a review. The Windows shutdown correction closes only the owned main window after backend cleanup and exit authorisation. Hosted acceptance remains pending. Exact 5bb8c5c passed 2,271 Python tests with 50 skipped and one native test reserved for hosted validation. Rust passed 35 tests with one ignored and Clippy passed. The existing workspace has unrelated formatting differences under `cargo fmt --check`.

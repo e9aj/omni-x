@@ -678,3 +678,9 @@ Medium, open. Deferred Brain recovery fails closed if its code or local storage 
 ### 20 December 2026 — hosted isolation follow-up
 
 High, open. [Windows run 50601060373](https://github.com/e9aj/omni-x/actions/runs/50601060373) at 2296e8d failed protected worker boot and packaged acceptance. The experimental legacy bootstrap reported a standard-library socket Winsock initialisation failure with an unclassified status. This does not establish the cause for the narrow production worker. Hosted-only narrow import and fixed-version Winsock controls remain diagnostic. Restricted execution stays disabled.
+
+### 20 December 2026 — production isolation and acceptance follow-up
+
+High, open. The hosted no-manifest candidate passed narrow worker protocols, while Winsock returned 10107 inside LPAC. Network denial and credential isolation for the shipping worker remain unproven. The new read-only exact-SID loopback exemption check fails closed on unavailable policy; it cannot establish all network boundaries. Restricted execution stays disabled. [Microsoft documents the query](https://learn.microsoft.com/en-us/windows/win32/api/networkisolation/nf-networkisolation-networkisolationgetappcontainerconfig).
+
+High, open. Packaged shutdown previously accepted the exact window close and completed backend cleanup without an observed Tauri exit. The new fallback requires an authorised exit and a live main HWND owned by the current process. Hosted shutdown and full packaged acceptance remain unverified. The three-second OS-cold input target remains unproven.

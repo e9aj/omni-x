@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 
@@ -80,6 +79,22 @@ def _process_access(parent: int) -> str:
     return "allowed"
 
 
+def _loopback_access(port: int) -> str:
+    # Import here so a Winsock initialisation failure cannot hide the separate
+    # filesystem, process and synthetic DPAPI results.
+    try:
+        import socket
+        with socket.create_connection(("127.0.0.1", port), timeout=3):
+            return "allowed"
+    except (ImportError, OSError) as exc:
+        code = getattr(exc, "winerror", None)
+        if code == 10013:  # WSAEACCES from the connection attempt.
+            return "denied"
+        if code == 10107:  # WSAESYSCALLFAILURE does not prove a denial.
+            return "unavailable"
+        return "unexpected"
+
+
 def probe(request: object) -> dict:
     if (os.name != "nt" or not isinstance(request, dict) or set(request) != {"nonce", "port", "parent_pid"}
             or type(request["port"]) is not int or not 1024 <= request["port"] <= 65535
@@ -88,11 +103,7 @@ def probe(request: object) -> dict:
     inside, outside, protected = fixture_paths(request["nonce"])
     result = {"inside_file": _read_marker(inside), "outside_file": _read_marker(outside),
               "parent_process": _process_access(request["parent_pid"])}
-    try:
-        with socket.create_connection(("127.0.0.1", request["port"]), timeout=3):
-            result["loopback"] = "allowed"
-    except OSError as exc:
-        result["loopback"] = "denied" if exc.winerror == 10013 else "unexpected"
+    result["loopback"] = _loopback_access(request["port"])
     command = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
     try:
         child = subprocess.run([str(command), "/d", "/c", "exit", "0"], timeout=5, check=False,

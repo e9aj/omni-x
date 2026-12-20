@@ -1,5 +1,6 @@
 """Unit controls for the opt-in CI-only probe. No network or credential access."""
 import os
+import socket
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -35,7 +36,7 @@ def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monk
     denied.winerror = 5
     network_denied = OSError("synthetic denial")
     network_denied.winerror = 10013
-    monkeypatch.setattr(probe.socket, "create_connection", Mock(side_effect=network_denied))
+    monkeypatch.setattr(socket, "create_connection", Mock(side_effect=network_denied))
     child = Mock(side_effect=denied)
     monkeypatch.setattr(probe.subprocess, "run", child)
     result = probe.probe({"nonce": "a" * 32, "port": 12345, "parent_pid": os.getppid()})
@@ -43,6 +44,32 @@ def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monk
     assert Path(child.call_args.args[0][0]).name == "cmd.exe"
     assert child.call_args.args[0][1:] == ["/d", "/c", "exit", "0"]
     assert not child.call_args.kwargs.get("shell", False)
+
+
+@pytest.mark.parametrize(("code", "expected"), [(10013, "denied"), (10107, "unavailable"), (10061, "unexpected")])
+def test_loopback_requires_explicit_access_denial(monkeypatch, code, expected):
+    error = OSError("synthetic")
+    error.winerror = code
+    connect = Mock(side_effect=error)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert probe._loopback_access(12345) == expected
+    connect.assert_called_once_with(("127.0.0.1", 12345), timeout=3)
+    if expected != "denied":
+        result = runner._ISOLATED | {"loopback": expected}
+        assert runner.mismatch_fields(result, runner._ISOLATED) == ("loopback",)
+
+
+def test_socket_import_failure_does_not_prove_denial(monkeypatch):
+    import builtins
+    original = builtins.__import__
+
+    def load(name, *args, **kwargs):
+        if name == "socket":
+            raise ImportError("synthetic")
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", load)
+    assert probe._loopback_access(12345) == "unexpected"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-only probe contracts")

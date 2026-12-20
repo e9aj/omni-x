@@ -3,6 +3,7 @@ import { migrationExcerptMatches, previewMigrationExcerptRanges, type MigrationE
 import MigrationRedactedDraft from "./MigrationRedactedDraft";
 import MigrationMessageSelection from "./MigrationMessageSelection";
 import MigrationMessageWindow from "./MigrationMessageWindow";
+import MigrationSourceComparison from "./MigrationSourceComparison";
 import type { RedactedMigrationDraft } from "./migration-redacted-draft";
 import type { WindowDraft } from "./migration-message-window";
 import type { MultiWindowDraft } from "./migration-multi-window";
@@ -50,6 +51,7 @@ export default function MigrationExcerpt({ path, source: rawSource, disabled, on
     void onImport(current, destination.trim());
   }
   return <>
+  <MigrationSourceComparison key={path + ":" + rawSource.conversation_id + ":" + rawSource.source_sha256} path={path} source={rawSource} disabled={disabled} />
   <MigrationMessageWindow key={path + ":" + source.conversation_id + ":" + source.source_sha256} path={path} source={source} disabled={disabled} onStage={onStage} onImport={onImportWindow} onImportMulti={onImportMultiWindow} onImportFragment={onImportFragment} />
   <MigrationMessageSelection key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImport} />
   <MigrationRedactedDraft key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImportRedacted} />

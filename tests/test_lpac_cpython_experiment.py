@@ -182,6 +182,21 @@ def test_protected_summary_accepts_only_fixed_worker_categories():
     assert protected_worker_summary(output) == [("provider", "failed", "worker_boot"), ("guardian", "passed", "none")]
 
 
+def test_protected_boot_summary_redacts_and_rejects_untrusted_labels():
+    import json
+    from scripts.check_lpac_experimental_core import protected_boot_summary
+    from omnix.windows_lpac_diagnostics import classify_lpac_boot
+    details = classify_lpac_boot(b'ImportError: DLL load failed while importing _socket: Access is denied.', b"", 1, "exit")
+    prefix = b"Immutable provider boot categories: "
+    valid = prefix + json.dumps(details | {"private": "secret path"}).encode() + b"\n"
+    rows = protected_boot_summary(b"private output\n" + valid)
+    assert len(rows) == 1 and rows[0][0] == "provider"
+    assert rows[0][1]["bootstrap_extension_cause"] == "access_denied"
+    assert "secret" not in str(rows)
+    assert protected_boot_summary(valid + valid) == []
+    assert protected_boot_summary(prefix + b'{"stage":"private path"}') == []
+
+
 @pytest.mark.parametrize("complete", [False, True])
 def test_protected_experiment_requires_all_exact_successes(tmp_path, monkeypatch, complete):
     from types import SimpleNamespace

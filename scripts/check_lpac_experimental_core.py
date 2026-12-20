@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -179,10 +180,45 @@ def check_protected_workers(destination: Path, environment: dict[str, str]) -> s
     checks = protected_worker_summary(result.stdout)
     for name, state, category in checks:
         print(f"Experimental protected worker check: kind={name} result={state} category={category}")
+    for name, details in protected_boot_summary(result.stdout):
+        print(f"Experimental protected boot: kind={name} " + " ".join(f"{key}={value}" for key, value in details.items()))
     required = {"native-access", "provider", "guardian", "protocol"}
     complete = (len(checks) == len(required) and {name for name, _, _ in checks} == required
                 and all(state == "passed" and category == "none" for _, state, category in checks))
     return "passed" if result.returncode == 0 and complete else "failed"
+
+
+def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
+    """Project fixed labels from bounded diagnostic JSON, never raw worker output."""
+    allowed = {
+        "stage": {"bootloader", "pre_protocol", "worker_protocol", "unexpected_stdout"},
+        "stderr_category": {"python_runtime_load", "bundle_or_archive", "python_import", "access_denied",
+                            "dependency_load", "pyinstaller_bootloader", "unclassified"},
+        "loadlibrary_cause": {"access_denied", "module_not_found", "dll_initialisation_failed", "bad_image_format", "unclassified", "unavailable"},
+        "bundle_cause": {"archive_extract", "archive_open", "python_bootstrap", "unavailable"},
+        "bootstrap_module": {"pyimod01_archive", "pyimod02_importers", "pyimod03_ctypes", "pyimod04_pywin32", "unavailable"},
+        "bootstrap_extension": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "unavailable"},
+        "bootstrap_extension_cause": {"access_denied", "module_not_found", "procedure_not_found", "dll_initialisation_failed", "bad_image_format", "unclassified", "unavailable"},
+        "bootstrap_site": {"archive", "importer", "ctypes_hook", "win32_hook", "boot_script", "backend_entry", "provider_worker", "guardian_worker", "other", "unavailable"},
+        "bootstrap_missing": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "_cffi_backend", "_sqlite3", "cryptography", "cryptography.hazmat.bindings._rust", "unavailable"},
+    }
+    prefixes = {b"Immutable provider boot categories: ": "provider", b"Immutable Guardian boot categories: ": "guardian"}
+    rows = {}
+    for line in output[:16384].splitlines():
+        for prefix, name in prefixes.items():
+            if not line.startswith(prefix):
+                continue
+            if name in rows or len(line) > 4096:
+                return []
+            try:
+                value = json.loads(line[len(prefix):])
+            except (ValueError, UnicodeError, RecursionError):
+                return []
+            if not isinstance(value, dict) or any(not isinstance(value.get(key), str) or value[key] not in options
+                                                   for key, options in allowed.items()):
+                return []
+            rows[name] = {key: value[key] for key in allowed}
+    return list(rows.items())
 
 
 def check_socket_extension(destination: Path, environment: dict[str, str]) -> bool:

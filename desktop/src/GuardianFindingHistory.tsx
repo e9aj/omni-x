@@ -6,10 +6,13 @@ import GuardianPlanInspection from "./GuardianPlanInspection";
 import GuardianRetestComparison from "./GuardianRetestComparison";
 import GuardianFindingLineage from "./GuardianFindingLineage";
 import { FINDING_HISTORY_LABELS, parseFindingHistory, type FindingHistoryPage } from "./guardian-finding-history";
+import type { SecurityAssessment } from "./security-types";
 
-export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled, carried }: {
-  assessmentId: string; findingId: string; updated: number; disabled: boolean; carried: boolean;
+export default function GuardianFindingHistory({ assessment, findingId, updated, disabled, carried, onStage }: {
+  assessment: SecurityAssessment; findingId: string; updated: number; disabled: boolean; carried: boolean;
+  onStage: (text: string) => boolean;
 }) {
+  const assessmentId = assessment.id;
   const [page, setPage] = useState<FindingHistoryPage | null>(null);
   const [events, setEvents] = useState<FindingHistoryPage["events"]>([]);
   const [busy, setBusy] = useState(false);
@@ -32,8 +35,8 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
     {carried && <GuardianFindingLineage assessmentId={assessmentId} findingId={findingId} updated={updated} disabled={disabled} />}
     {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load finding history</button>}
     {page && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
-      <GuardianRetestComparison assessmentId={assessmentId} findingId={findingId} updated={updated}
-        events={events} disabled={disabled || busy} />
+      <GuardianRetestComparison assessment={assessment} findingId={findingId} updated={updated}
+        events={events} disabled={disabled || busy} onStage={onStage} />
       {events.length ? <ol>{events.map((event) => <li key={event.id}>
         {new Date(event.created * 1000).toLocaleString()} · {FINDING_HISTORY_LABELS[event.kind]}
         {event.state && ` · ${event.state.replaceAll("_", " ")}`}

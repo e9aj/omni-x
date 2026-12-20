@@ -1903,7 +1903,7 @@ def test_nvidia_nim_provider_selection_keeps_strict_free_and_spending_controls(m
             model_listing = json.loads(response.read())
         assert model_listing["reachable"] is True
         assert model_listing["models"] == [
-            {"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA", "free": False, "context_length": 1_000_000,
+                {"id": "nvidia/nemotron-3-ultra-550b-a55b", "owned_by": "NVIDIA", "free": False, "context_length": None,
              "capabilities": {"function_calling": False, "reasoning": True, "streaming": True,
                               "structured_output": False, "text_input": True, "text_output": True}},
             {"id": "nvidia/unreviewed-model", "owned_by": "NVIDIA", "free": False, "context_length": None,

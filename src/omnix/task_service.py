@@ -1817,6 +1817,9 @@ class TaskService:
                                    allowed_tools=[] if goal_retry else policy.get("specialist_tools"),
                                    **({"evaluation_mode": True} if evaluation or goal_retry else {}))
             def current_settings():
+                if policy.get("goal_id") or policy.get("goal_step_id") or policy.get("request_budget_id"):
+                    from .goal_live_dispatch import require_live_goal_job
+                    require_live_goal_job(self.store, job_id)
                 current = self._job_settings(row)
                 if trial:
                     validate_trial_job(self, row, current)

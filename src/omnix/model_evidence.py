@@ -18,7 +18,7 @@ def model_probe_evidence(row: Any) -> dict[str, Any] | None:
     complete = successes is not None and all(value is not None for value in failures)
     return {
         "available": row.get("available") == 1,
-        "tool_verified": row.get("tool_verified") == 1,
+        "tool_verified": row.get("tool_probe_verified") == 1,
         "successes": successes,
         "failures": sum(failures) if complete else None,
         "p95_latency_ms": number("p95_latency_ms"),

@@ -638,3 +638,7 @@ Medium, open. Dual signatures establish possession only. The owner must independ
 ### 20 December 2026 - tool probe evidence risk
 
 Medium, open. A successful probe demonstrates one bounded response at one time. Gateway aliases may change upstream behaviour. Failed tool probes block further tool requests until another successful probe. No spending or credential policy is changed.
+
+### 20 December 2026 - legacy tool evidence migration
+
+Medium, open. Legacy verification lacks reliable provenance and is no longer sufficient for tool admission. A fresh successful probe is required. The prior database is backed up before the additive migration. A valid probe remains a point-in-time observation.

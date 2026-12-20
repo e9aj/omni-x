@@ -40,7 +40,7 @@ def test_preview_bounds_routes_and_reports_empty_failed_catalogue():
 def test_tool_preview_matches_runtime_order_and_rechecks_evidence(monkeypatch):
     settings = Settings(provider="omniroute", model="first", mode="FREE", free_models=["first", "verified", "other"])
     health = {"first": {"tested": 1, "available": 1, "tool_verified": 0},
-              "verified": {"tested": 1, "available": 1, "tool_verified": 1}}
+              "verified": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
     monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider called"))
     monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("credential read"))
     preview = preview_model_routes(settings, health)
@@ -59,6 +59,7 @@ def test_tool_preview_matches_runtime_order_and_rechecks_evidence(monkeypatch):
     assert route.model == "verified" and calls == ["verified"]
     # The preview is not an authorisation. A changed probe is checked at dispatch.
     health["verified"]["tool_verified"] = 0
+    health["verified"]["tool_probe_verified"] = 0
     health["other"] = {"tested": 1, "available": 1, "tool_verified": 0}
     with pytest.raises(ProviderError, match="tool calling is not verified"):
         router.complete([{"role": "user", "content": "fixture"}], tools=[{"type": "function"}])

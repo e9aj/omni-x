@@ -12,7 +12,9 @@ def tool_probe_state(route, health):
         return "unverified"
     tested = type(row.get("tested")) in (int, float) and row["tested"] > 0
     available = type(row.get("available")) in (int, float) and row["available"] > 0
-    verified = type(row.get("tool_verified")) in (int, float) and row["tool_verified"] > 0
+    # Older rows could have been promoted by an unrelated execution result.
+    # Only an explicit successful tool probe establishes this field.
+    verified = type(row.get("tool_probe_verified")) is int and row["tool_probe_verified"] == 1
     if not tested:
         return "unverified"
     return "verified" if available and verified else "probe_rejected"

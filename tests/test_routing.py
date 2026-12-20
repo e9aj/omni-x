@@ -335,7 +335,7 @@ def test_cancelled_provider_failure_does_not_fall_back(monkeypatch):
 def test_free_omniroute_prefers_verified_tool_model_and_excludes_failed_model():
     settings = Settings(provider="omniroute", mode="FREE", model="auto/best-free", free_models=["auto/best-free", "ddgw/gpt-5.4-mini", "auto/coding:free"])
     health = {
-        "auto/best-free": {"tested": 1, "available": 1, "tool_verified": 1, "successes": 1, "p95_latency_ms": 100},
+        "auto/best-free": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1, "successes": 1, "p95_latency_ms": 100},
         "ddgw/gpt-5.4-mini": {"tested": 1, "available": 0, "tool_verified": 0},
         "auto/coding:free": {"tested": 0, "available": 0, "tool_verified": 0},
     }
@@ -360,7 +360,7 @@ def test_free_omniroute_prefers_measured_tools_without_cross_provider_guessing(m
     settings = Settings(provider="omniroute", mode="FREE", model="requested-free",
                         free_models=["requested-free", "verified-free"])
     health = {"requested-free": {"tested": 0},
-              "verified-free": {"tested": 1, "available": 1, "tool_verified": 1}}
+              "verified-free": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
     calls = []
     class FixtureClient:
         def __init__(self, selected):

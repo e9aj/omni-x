@@ -41,8 +41,10 @@ def test_unverified_and_failed_tool_probes_block_gateway_before_dispatch(monkeyp
         blocked()
         assert probe.probe(model, tool=True)["tool_verified"]
         assert store.model_health("free")["free"]["tool_verified"] == 1
+        assert store.model_health("free")["free"]["tool_probe_verified"] == 1
         assert not probe.probe(model, tool=True)["tool_verified"]
         assert store.model_health("free")["free"]["tool_verified"] == 0
+        assert store.model_health("free")["free"]["tool_probe_verified"] == 0
         store.record_model_tool_result("free", True)
         assert store.model_health("free")["free"]["tool_verified"] == 0
         probe.probe(model)
@@ -51,3 +53,28 @@ def test_unverified_and_failed_tool_probes_block_gateway_before_dispatch(monkeyp
         assert store.model_health("free")["free"]["tool_verified"] == 1
     finally:
         store.db.close()
+
+
+def test_legacy_probe_flag_is_preserved_but_cannot_authorise_and_is_backed_up(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.sqlite"
+    store = Store(path)
+    store.record_model_probe({"model": "free", "available": True, "tool_verified": True})
+    store.db.execute("ALTER TABLE model_health DROP COLUMN tool_probe_verified")
+    store.db.commit()
+    store.db.close()
+    reopened = Store(path)
+    try:
+        row = reopened.model_health("free")["free"]
+        assert row["tool_verified"] == 1 and row["tool_probe_verified"] == 0
+        from omnix.model_tool_routes import tool_probe_state
+        from omnix.routing import Route
+        assert tool_probe_state(Route("omniroute", "free"), {"free": row}) == "probe_rejected"
+        backups = list(tmp_path.glob("legacy.sqlite.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert "tool_probe_verified" not in {col[1] for col in backup.execute("PRAGMA table_info(model_health)")}
+    finally:
+        reopened.db.close()

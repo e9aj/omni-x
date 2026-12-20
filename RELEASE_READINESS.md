@@ -793,3 +793,7 @@ Focused cryptographic tests and frontend validation cover local transition revie
 ### 20 December 2026 - recorded tool probe gate
 
 Focused synthetic tests pass for unverified, failed and renewed tool evidence. Exact-head hosted checks remain necessary. Restricted execution remains disabled. Roll back by reverting the tool admission commit. No data migration or deployment is required.
+
+### 20 December 2026 - tool evidence migration gate
+
+Focused tests verify legacy flags cannot authorise tool dispatch, the backup passes integrity checks, and a new successful probe restores eligibility. Rollback requires preserving the live database and using the verified pre-migration backup at a new path if needed. No deployment is authorised.

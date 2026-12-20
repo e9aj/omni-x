@@ -5,7 +5,7 @@ from omnix.routing import Route, Router
 
 def test_fallback_tool_checks_use_fresh_per_model_evidence(monkeypatch):
     catalogue = {"first": {"tested": 1, "available": 1, "tool_verified": 0},
-                 "second": {"tested": 1, "available": 1, "tool_verified": 1}}
+                 "second": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
     full_reads, lookups, executed = [], [], []
 
     def full():
@@ -32,6 +32,7 @@ def test_fallback_tool_checks_use_fresh_per_model_evidence(monkeypatch):
     assert selected.model == "second"
     assert not full_reads and lookups == ["first", "second", "first", "second"] and executed == ["second"]
     catalogue["first"]["tool_verified"] = 1
+    catalogue["first"]["tool_probe_verified"] = 1
     _, selected = router.complete([], requires_tools=True)
     assert selected.model == "first" and lookups[-1] == "first"
     assert not full_reads
@@ -48,7 +49,7 @@ def test_large_route_sets_use_one_catalogue_for_initial_ranking():
 
 
 def test_tool_ranking_uses_scoped_evidence_and_rechecks_selected_route(monkeypatch):
-    evidence = {"first": {"tested": 0}, "second": {"tested": 1, "available": 1, "tool_verified": 1}}
+    evidence = {"first": {"tested": 0}, "second": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
     calls = []
 
     def lookup(model):

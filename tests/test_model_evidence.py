@@ -2,7 +2,7 @@ from omnix.model_evidence import model_probe_evidence
 
 
 def test_probe_view_omits_sensitive_and_unrecognised_fields():
-    row = {"tested": 1, "available": 1, "tool_verified": 1, "successes": 4,
+    row = {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1, "successes": 4,
            "timeouts": 1, "auth_failures": 0, "rate_limits": 2, "provider_errors": 0,
            "p95_latency_ms": 123.5, "updated": 1000, "last_error": "private diagnostic",
            "latency_samples": "private samples", "upstream": "private upstream"}

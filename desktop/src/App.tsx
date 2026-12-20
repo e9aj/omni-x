@@ -18,7 +18,6 @@ import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import type { WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { listen } from "@tauri-apps/api/event";
-import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
 import { normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import type { StudioMatrixCriterion } from "./studio-matrix";
@@ -1292,6 +1291,7 @@ export function App() {
 
   async function readClipboardForReview() {
     try {
+      const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
       const text = await readText();
       if (!text.trim()) throw new Error("The clipboard does not contain text.");
       setClipboardTruncated(text.length > 20_000);
@@ -1473,10 +1473,11 @@ export function App() {
   async function reviewClipboardImage() {
     if (screenOcrText.trim() && !window.confirm("Read a new screenshot and clear the current screenshot review text? Any Brain note you saved will remain.")) return;
     const hadReview = Boolean(clipboardImageBlobRef.current || screenOcrText.trim());
-    let image: Awaited<ReturnType<typeof readImage>> | undefined;
+    let image: Awaited<ReturnType<typeof import("@tauri-apps/plugin-clipboard-manager")["readImage"]>> | undefined;
     const revision = ++clipboardImageRevisionRef.current;
     setClipboardImageStatus("Reading a new screenshot from the clipboard…");
     try {
+      const { readImage } = await import("@tauri-apps/plugin-clipboard-manager");
       image = await readImage();
       const { width, height } = await image.size();
       validateScreenImageDimensions(width, height);

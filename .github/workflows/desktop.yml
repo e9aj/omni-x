@@ -65,6 +65,7 @@ jobs:
         run: |
           npm run typecheck
           npm run build
+          npm run test:startup-bundle
       - name: Validate packaged layout geometry calculations
         shell: pwsh
         run: |

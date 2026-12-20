@@ -144,6 +144,7 @@ def test_settled_task_change_invalidates_allowance_review(paused_goal):
     assert store.claim_job(job)
     store.stop_goal(goal_id, "paused")
     preview = goal_allowance_request(service, request(goal_id))
+    assert preview["settled_tasks"] == {"total": 1, "completed": 0, "failed": 0, "cancelled": 1}
     with store.db:
         store.db.execute("UPDATE jobs SET updated=updated+1 WHERE id=?", (job,))
     with pytest.raises(ValueError, match="changed"):

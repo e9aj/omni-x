@@ -80,7 +80,10 @@ def _review_locked(service, goal_id, request_limit, token_limit, reason):
             or request_limit <= request["used"] or token_limit <= token["reserved"]):
         raise ValueError("Increase at least one limit and leave both limits above their charged usage.")
     current = {"request": dict(request), "token": dict(token)}
+    task_summary = {"total": len(task_binding), **{state: sum(job["state"] == state for job in task_binding)
+                    for state in ("completed", "failed", "cancelled")}}
     review = {"goal_id": goal_id, "step_index": goal["current_step"], "step_id": steps[goal["current_step"]]["id"],
+              "settled_tasks": task_summary,
               "current": current, "proposed": {"request_limit": request_limit, "token_limit": token_limit}, "reason": reason.strip()}
     binding = {"review": review, "goal": dict(goal), "tasks": task_binding}
     review["review_sha256"] = hashlib.sha256(json.dumps(binding, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

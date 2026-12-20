@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 type GoalAllowance = { id: string; state: string; paid_authorized: boolean;
   request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null };
 type Review = { goal_id: string; step_index: number; step_id: string;
+  settled_tasks: { total: number; completed: number; failed: number; cancelled: number };
   current: { request: { limit_count: number; used: number }; token: { limit_count: number; reserved: number; reported: number; unreported: number } };
   proposed: { request_limit: number; token_limit: number }; reason: string; review_sha256: string };
 
@@ -59,6 +60,7 @@ export default function GoalAllowanceReview({ goal, disabled, onSaved }: {
       <label>Reason for increase<textarea maxLength={500} value={reason} onChange={(event) => { setReason(event.target.value); reset(); }} placeholder="Explain why the remaining work needs a larger allowance" /></label>
       <button type="button" disabled={!valid} onClick={() => void preview()}>Preview allowance change</button>
       {review && <section className="candidate" aria-label="Exact allowance review">
+        <p>Settled task evidence · {review.settled_tasks.total} tasks: {review.settled_tasks.completed} completed, {review.settled_tasks.failed} failed, {review.settled_tasks.cancelled} cancelled. Changes require a fresh preview.</p>
         <p>Milestone {review.step_index + 1} · requests {review.current.request.used} used, limit {review.current.request.limit_count} → {review.proposed.request_limit}</p>
         <p>Tokens {review.current.token.reserved} charged, limit {review.current.token.limit_count} → {review.proposed.token_limit}. Reported {review.current.token.reported}; unavailable usage results {review.current.token.unreported}.</p>
         <p>Reason: {review.reason}</p>

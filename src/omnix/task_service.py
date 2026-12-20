@@ -124,7 +124,7 @@ class TaskService:
         self._start_lock = threading.Lock()
         # Startup recovery and an in-process owner Start/Resume must not
         # inspect the same active, not-yet-queued milestone concurrently.
-        self._goal_activation_lock = threading.Lock()
+        self._goal_activation_lock = threading.RLock()
         self._worker_lock = WorkerLock(self.store.path)
         self._recovered = False
         try:
@@ -265,14 +265,21 @@ class TaskService:
         return {"source_objective": source, "acceptance_criteria": criteria, "method": method,
                 "disclosure": "Local deterministic suggestion only. Nothing was saved, executed or sent to a provider. Review and edit every criterion before creating a goal; starting the saved goal is a separate action."}
 
-    def _queue_goal_step(self, goal: dict) -> str:
+    def _queue_goal_step(self, goal: dict, expected_resume_policy: str | None = None,
+                         expected_resume_plan: str | None = None) -> str:
         index = int(goal["current_step"])
         if goal["state"] != "active" or not 0 <= index < len(goal["steps"]):
             raise ValueError("goal has no runnable milestone")
         settings = self.settings_provider()
         policy = _task_policy(settings)
-        policy.update(allow_paid=settings.allow_paid is True and goal["paid_authorized"] is True,
-                      request_budget_id=goal["id"])
+        policy["allow_paid"] = settings.allow_paid is True and goal["paid_authorized"] is True
+        if expected_resume_policy is not None:
+            from .goal_reviewed_resume import resume_plan_digest, resume_policy_digest
+            if resume_policy_digest(policy) != expected_resume_policy:
+                raise ValueError("The current execution policy changed. Review resume again.")
+            if not expected_resume_plan or resume_plan_digest(goal) != expected_resume_plan:
+                raise ValueError("The goal plan changed. Review resume again.")
+        policy["request_budget_id"] = goal["id"]
         step = goal["steps"][index]
         if step.get("automatic_check_retry"):
             from .goal_check_retry import retry_dispatch_policy
@@ -579,13 +586,17 @@ class TaskService:
                     before_step_id: str | None = None, dependency_id: str | None = None,
                     expected_dependencies: list[str] | None = None, expected_criterion_id: str | None = None,
                     check_pointer: str | None = None, check_expected_json: str | None = None,
-                    target_step_id: str | None = None) -> dict:
+                    target_step_id: str | None = None, _expected_resume_policy: str | None = None,
+                    _expected_resume_plan: str | None = None) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
         goal = self.store.get_goal(goal_id)
         if not goal:
             raise KeyError("goal not found")
+        if action in {"preview_resume", "reviewed_resume"}:
+            from .goal_reviewed_resume import reviewed_goal_resume
+            return reviewed_goal_resume(self, goal_id, action, proposal_sha256)
         if action in {"preview_successor", "create_successor"}:
             from .goal_successor import successor_request
             return successor_request(self, goal_id, action, request_limit, token_limit, owner_note, proposal_sha256)
@@ -640,7 +651,9 @@ class TaskService:
                         saved = self.store.get_goal(goal_id)
                         return {"goal": saved, "task_id": existing["id"], "continued": False,
                                 "awaiting_review": saved["state"] != "completed"}
-                    task_id = self._queue_goal_step(goal)
+                    task_id = (self._queue_goal_step(goal, expected_resume_policy=_expected_resume_policy,
+                                                    expected_resume_plan=_expected_resume_plan)
+                               if _expected_resume_policy else self._queue_goal_step(goal))
                     return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
                 except Exception:
                     if failed_step_before_reset is not None and prepared_retry_step is not None:

@@ -2153,7 +2153,16 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         rejection_reason=body["rejection_reason"])
+                elif action in {"preview_resume", "reviewed_resume"}:
+                    required = {"action"} | ({"proposal_sha256"} if action == "reviewed_resume" else set())
+                    if set(body) != required:
+                        raise ValueError("goal resume review fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, proposal_sha256=body.get("proposal_sha256"))
                 elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
+                    if action in {"start", "resume"}:
+                        saved = self.server.tasks.store.get_goal(ident)
+                        if saved and saved["state"] == "paused" and saved["steps"][saved["current_step"]].get("job_id") is None:
+                            raise ValueError("Review the paused goal before resuming.")
                     result = self.server.tasks.goal_action(ident, action)
                 else:
                     raise ValueError("goal action is invalid")

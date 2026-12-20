@@ -52,7 +52,7 @@ def protocol_cases(parent_pid: int, parent_created: int):
 
 
 def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = False,
-              immutable_runtime: bool = False) -> tuple[int, bytes, bytes]:
+              immutable_runtime: bool = False, token_evidence: list | None = None) -> tuple[int, bytes, bytes]:
     import msvcrt
 
     if not callable(request) and (not isinstance(request, bytes) or not request or len(request) > 2048):
@@ -77,7 +77,12 @@ def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = 
             os.set_inheritable(fd, True)
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (child_in, child_out, child_err))
         with LpacWorker(executable, (argument,), ipc_handles=handles, stage_bundle=True,
-                        parent_watch=parent_watch, immutable_runtime=immutable_runtime) as worker:
+                        parent_watch=parent_watch, immutable_runtime=immutable_runtime,
+                        capture_token_boundaries=token_evidence is not None) as worker:
+            if token_evidence is not None:
+                if not worker.token_boundaries:
+                    raise ValueError("synthetic worker token evidence unavailable")
+                token_evidence.append(worker.token_boundaries)
             for fd in (child_in, child_out, child_err):
                 close(fd)
             if callable(request):

@@ -36,7 +36,8 @@ class ImmutableRuntimeError(LpacUnavailable):
     """A fixed diagnostic category, with no paths or native error text."""
 
     CATEGORIES = frozenset({"profile", "directory", "staging", "launch", "access",
-                            "cleanup", "worker_boot", "native_compile", "host_control", "native_boundary"})
+                            "cleanup", "worker_boot", "native_compile", "host_control", "native_boundary",
+                            "token_boundary"})
 
     def __init__(self, category: str):
         if category not in self.CATEGORIES:
@@ -298,11 +299,15 @@ class LpacWorker:
                  immutable_runtime: bool = False,
                  product_runtime: bool = False,
                  capture_image_mitigations: bool = False,
+                 capture_token_boundaries: bool = False,
                  diagnostic_attach: Callable[[int, int], None] | None = None):
         if (type(product_runtime) is not bool or product_runtime and
                 (PRODUCT_LPAC_RUNTIME_VERIFIED is not True or not stage_bundle or immutable_runtime
                  or diagnostic_attach is not None)):
             raise LpacUnavailable("verified protected product runtime is unavailable")
+        if (type(capture_token_boundaries) is not bool or
+                capture_token_boundaries and immutable_runtime is not True):
+            raise ValueError("token boundary capture requires the hosted immutable diagnostic")
         if os.name != "nt":
             raise LpacUnavailable("Windows LPAC is unavailable on this platform")
         executable = Path(application)
@@ -341,11 +346,13 @@ class LpacWorker:
         self._closed = False
         self._profile_created = False
         self._capture_image_mitigations = capture_image_mitigations
+        self._capture_token_boundaries = capture_token_boundaries
         self._diagnostic_attach = diagnostic_attach
         self._parent_watch = parent_watch
         # This value is meaningful only in the owned child's handle table.
         self.parent_watch_handle: int | None = None
         self.image_mitigations: dict[str, bool] | None = None
+        self.token_boundaries: tuple[str, ...] | None = None
         self._staged_executable: Path | None = None
         self._runtime_stage_root: Path | None = None
         self._staged_files: list[Path] = []
@@ -536,6 +543,12 @@ class LpacWorker:
                 "Windows LPAC worker could not be created")
             self.pid = int(self._process.dwProcessId)
             _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)
+            if self._capture_token_boundaries:
+                from .windows_lpac_token_probe import probe_worker_token
+                try:
+                    self.token_boundaries = probe_worker_token(self._process.hProcess, kernel, self._advapi, _GenericMapping)
+                except Exception:
+                    raise ImmutableRuntimeError("token_boundary") from None
             if self._runtime_stage_root is not None:
                 from .windows_lpac_runtime_stage import verify_runtime_access
                 try:

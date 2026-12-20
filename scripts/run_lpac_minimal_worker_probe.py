@@ -17,12 +17,12 @@ import uuid
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from .check_packaged_lpac_protocol_boundaries import _run_case
-    from .check_packaged_lpac_immutable import check_native_access
+    from .check_packaged_lpac_immutable import check_native_access, failure_category
     from .verify_packaged_isolated_worker import verify_archive, _REQUIRED
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from check_packaged_lpac_protocol_boundaries import _run_case
-    from check_packaged_lpac_immutable import check_native_access
+    from check_packaged_lpac_immutable import check_native_access, failure_category
     from verify_packaged_isolated_worker import verify_archive, _REQUIRED
 
 from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
@@ -104,8 +104,13 @@ def check_candidate(bundle: Path, *, packaged: bool = False) -> bool:
          {"type": "error", "error": "Provider broker handshake failed"}),
     ):
         try:
+            token_evidence = []
             actual_code, output, error = _run_case(executable, argument, request,
-                parent_watch=callable(request), immutable_runtime=True)
+                parent_watch=callable(request), immutable_runtime=True, token_evidence=token_evidence)
+            if len(token_evidence) != 1 or token_evidence[0] != (
+                    "file_read", "file_write", "process_create_thread", "process_vm_write"):
+                raise ValueError("synthetic worker token evidence unavailable")
+            print(f"Minimal worker synthetic token boundaries: kind={label} result=passed")
             response = response_category(output, expected)
             if actual_code != code or response != "expected" or len(error) > 4096:
                 details = classify_lpac_boot(error, output, actual_code, "exit")
@@ -113,9 +118,9 @@ def check_candidate(bundle: Path, *, packaged: bool = False) -> bool:
                 print(f"Minimal worker boot: kind={label} exit={exit_category(actual_code)} response={response} "
                       + " ".join(f"{key}={details[key]}" for key in keys))
                 raise ValueError("invalid response")
-        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
             success = False
-            print(f"Minimal worker: kind={label} result=failed")
+            print(f"Minimal worker: kind={label} result=failed category={failure_category(error)}")
         else:
             print(f"Minimal worker: kind={label} result=passed")
     try:

@@ -1032,3 +1032,11 @@ Recent batches add manual Guardian finding correction, migration skipped-row rev
 [Windows run 50573495809](https://github.com/e9aj/omni-x/actions/runs/50573495809) at 524bf70 recorded fresh-profile accessible input at 999, 943 and 998 ms and reused-profile input at 1,039, 923 and 800 ms. OS caches were uncontrolled. The paired minimal WebView control and further app measurements remain necessary to explain the earlier outlier. P0-06 remains blocked for OS-cold proof.
 
 Local changes add reviewed Goal dispatch windows, selective Screen text recovery, structured Guardian passing retests, post-rollback Workforce decisions, and Council usage evidence. The startup splash defers mounting hidden workspace controls. Local tests cover these journeys. Packaged acceptance remains unverified.
+
+### 20 December 2026 — routing and recovery checkpoint
+
+Council now exposes saved probe counts and latency. Smart routing uses discovered gateway models, excludes all failed probes and deduplicates IDs. [Context compression](src/omnix/governor.py) preserves unsafe identifiers and avoids expanding results. The [local benchmark](scripts/benchmark_governor_compression.py) measured 157,301 to 37,508 UTF-8 bytes on synthetic requests over 100 alternating runs. This is not provider token or billing evidence.
+
+Paged migration can stage or create verified Brain notes; local backup plans and Screen PNG files can be reopened for verification. Goal dependency edits now fence live workers. Reviewed skill revisions can replace their enabled parent with a fresh approval. Store reopen optimisation measured 4.106 to 1.054 ms across 200 synthetic same-process reopens. Fresh-process samples did not establish a cold-start improvement.
+
+Exact 3611c91 passed 1,915 Python tests with 56 skipped, 319 frontend tests, typecheck, production build, 33 Rust tests with one ignored and Clippy using compile-only bundle configuration. Later changes have focused tests. Packaged Windows acceptance remains open.

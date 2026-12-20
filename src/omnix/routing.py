@@ -11,6 +11,7 @@ from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 from .model_ranking import evidence_rank
+from .discovery import _valid_model_id
 
 
 @dataclass(frozen=True)
@@ -45,14 +46,24 @@ class Router:
         candidates = [requested]
         if self.settings.mode in {"FREE", "SMART"} and self.settings.provider == "omniroute":
             health = self.model_health_provider()
-            free_models = [model for model in self.settings.free_models if model]
-            verified = [model for model in free_models if int((health.get(model) or {}).get("tested", 0) or 0) and not int((health.get(model) or {}).get("available", 0) or 0)]
-            if len(verified) < len(free_models):
-                free_models = [model for model in free_models if model not in verified]
+            health = health if isinstance(health, dict) else {}
+
+            def failed_probe(model):
+                row = health.get(model)
+                if not isinstance(row, dict):
+                    return False
+                tested = row.get("tested")
+                available = row.get("available")
+                return (type(tested) in (int, float) and tested > 0
+                        and not (type(available) in (int, float) and available > 0))
+
+            # Exclude every known failed probe, including when all models
+            # failed. Duplicate catalogue entries must not cause repeat calls.
+            free_models = list(dict.fromkeys(model for model in self.settings.free_models
+                                             if _valid_model_id(model) and not failed_probe(model)))
             free_models.sort(key=lambda model: self._model_rank(model, health), reverse=True)
             candidates = [Route("omniroute", model) for model in free_models if model != requested.model]
-            requested_row = health.get(requested.model) or {}
-            if not (int(requested_row.get("tested", 0) or 0) and not int(requested_row.get("available", 0) or 0)):
+            if not failed_probe(requested.model):
                 candidates.insert(0, requested)
         # Model identifiers and account authorisations are provider-scoped.
         # An allow-paid setting cannot establish an alternative provider's

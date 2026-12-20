@@ -67,3 +67,14 @@ def test_smart_keeps_selected_model_first_when_no_failed_probe_exists():
     router = Router(Settings(provider="omniroute", model="selected", mode="SMART",
                              free_models=["other", "selected"]))
     assert [route.model for route in router.routes] == ["selected", "other"]
+
+
+@pytest.mark.parametrize("mode", ["FREE", "SMART"])
+def test_failed_catalogue_never_retries_other_failed_models_or_duplicates(mode):
+    settings = Settings(provider="omniroute", model="first", mode=mode,
+                        free_models=["first", "second", "second", "bad\nidentifier"])
+    health = {model: {"tested": 1, "available": 0} for model in ("first", "second")}
+    router = Router(settings, model_health_provider=lambda: health)
+    assert router.routes == []
+    with pytest.raises(ProviderError, match="No eligible model route"):
+        router.complete([{"role": "user", "content": "synthetic"}])

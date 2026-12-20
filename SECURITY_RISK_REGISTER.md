@@ -584,3 +584,9 @@ The Windows layout comparison now uses UI Automation coordinates consistently an
 High risk remains open for actual worker isolation. [Run 50573864632](https://github.com/e9aj/omni-x/actions/runs/50573864632) passed native access checks and failed protected provider and Guardian bootstrap. The File I/O trace reported a worker-profile path-not-found status and did not establish the cause. Manifest-free diagnostic copies are never distributed. Restricted execution remains disabled.
 
 Medium risk remains for startup and packaged acceptance. The splash change removes hidden interactive controls during the first frame. Synthetic server-render measurements do not prove Windows cold-start latency. The Goal window limits new dispatch only, so running work may continue after expiry. Council marks missing or timed-out usage unavailable and redacts provider exception details.
+
+### 20 December 2026 — current isolation and dependency evidence
+
+High risk remains for production LPAC isolation. [Run 50575701493](https://github.com/e9aj/omni-x/actions/runs/50575701493) identified native _ctypes loader execution as a failure after disposable bootstrap changes. The next fixed-image probe is hosted-only and cannot authorise product execution. Restricted execution remains disabled. OS-cold startup and complete packaged acceptance remain unverified.
+
+Local Bandit scanned 27,245 source lines without medium/high findings; production npm audit reported zero vulnerabilities. Rust audit reported no known vulnerabilities and four existing unmaintained notices. The Linux-only single-instance dependency path and inactive chrono lock entry remain tracked under RISK-014. No advisory suppression or dependency override was added. Revert individual implementation commits to roll back; no data migration is required.

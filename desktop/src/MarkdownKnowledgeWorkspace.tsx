@@ -4,12 +4,14 @@ import { FeatureLoadBoundary } from "./FeatureLoadBoundary";
 import { markdownDestinationAvailable, type UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
+import type { VerifiedMarkdownImport } from "./migration-markdown-worklist";
 
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
 const MarkdownLinkReview = lazy(() => import("./MarkdownLinkReview").then((module) => ({ default: module.MarkdownLinkReview })));
 const MarkdownImportCheck = lazy(() => import("./MarkdownImportCheck").then((module) => ({ default: module.MarkdownImportCheck })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
 const MarkdownRecoveryReview = lazy(() => import("./MarkdownRecoveryReview"));
+const MarkdownSourceWorklist = lazy(() => import("./MarkdownSourceWorklist"));
 
 export type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number;
   characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
@@ -30,6 +32,7 @@ type Props = {
   inspectUnconfirmedMarkdownNote: (note: UnconfirmedMarkdownNote) => Promise<void>;
   releaseReviewedDifferentMarkdownNote: (note: UnconfirmedMarkdownNote) => boolean;
   stageReviewedLocalDraft: (content: string, title: string) => boolean;
+  markdownVerifiedImport?: VerifiedMarkdownImport;
 };
 
 export default function MarkdownKnowledgeWorkspace(props: Props) {
@@ -53,6 +56,14 @@ export default function MarkdownKnowledgeWorkspace(props: Props) {
               <p className="muted">Review a Markdown file from the local workspace in 8,000-character pages, then copy the complete unchanged file into a new Brain note (up to 5 MB). Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
               <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} disabled={markdownMigrationBusy} onChange={(event) => changeSource(event.target.value)} placeholder="relative/path/to/note.md" /></label>
               <MigrationSourcePicker kind="markdown" disabled={!connected || markdownMigrationBusy} onSelect={changeSource} />
+              <Suspense fallback={<p role="status">Loading source worklist…</p>}><MarkdownSourceWorklist
+                currentPath={markdownMigrationPath} verified={props.markdownVerifiedImport}
+                disabled={!connected || markdownMigrationBusy}
+                onOpen={path => {
+                  if (markdownMigrationBusy || path === markdownMigrationPath.trim()) return;
+                  if (markdownMigrationPreview && !window.confirm("Switch sources and discard the current unsaved review? Saved notes remain unchanged.")) return;
+                  changeSource(path); setMarkdownMigrationDestination(""); setMarkdownMigrationStatus("");
+                }} /></Suspense>
               <button type="button" disabled={!connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
               {markdownMigrationPreview && <>
                 <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. {markdownSelectionMode ? "Import copies only the selected pages." : "Import copies the complete file, including pages you have not viewed."}</p>

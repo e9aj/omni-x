@@ -1082,6 +1082,7 @@ export function App() {
     : markdownMigrationPreview;
   const [markdownMigrationConfirming, setMarkdownMigrationConfirming] = useState<MarkdownImportConfirmation>();
   const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
+  const [markdownVerifiedImport, setMarkdownVerifiedImport] = useState<import("./migration-markdown-worklist").VerifiedMarkdownImport>();
   const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
   const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>([]);
   const [markdownRecoveryIssue, setMarkdownRecoveryIssue] = useState("Markdown recovery is loading. New Markdown imports are paused.");
@@ -5160,6 +5161,8 @@ export function App() {
       catch { setMarkdownRecoveryIssue("Markdown recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Markdown recovery cleanup failed."); }
       setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== destination));
       setMarkdownMigrationStatus(`Imported and read back the exact source-bound note at ${result.path}. Content remains untrusted and was not sent to a provider.`);
+      setMarkdownVerifiedImport({ sourcePath: path, sourceSha256: preview.source_sha256,
+        noteSha256: preview.note_sha256, destination, scope: markdownSelectionMode && markdownSelectedPages ? "pages" : "full" });
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size: uncertain.note_bytes, updated: Date.now() / 1000 }]);
       void openNote(result.path).catch(() => setMarkdownMigrationStatus(`Saved and verified ${result.path}; Brain editor could not be opened.`));
@@ -8118,7 +8121,7 @@ export function App() {
                 setMarkdownMigrationConfirming, markdownMigrationStatus, setMarkdownMigrationStatus, markdownMigrationBusy,
                 markdownRecoveryIssue, markdownMigrationUnconfirmed, inspectMarkdownMigration, inspectMarkdownMigrationPage,
                 importMarkdownMigration, discardUnreadableMarkdownRecovery, inspectUnconfirmedMarkdownNote,
-                releaseReviewedDifferentMarkdownNote, stageReviewedLocalDraft }} />
+                releaseReviewedDifferentMarkdownNote, stageReviewedLocalDraft, markdownVerifiedImport }} />
             </Suspense></FeatureLoadBoundary>
             {selectedNote && (
               <>

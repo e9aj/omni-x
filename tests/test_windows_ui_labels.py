@@ -20,6 +20,18 @@ def test_packaged_goal_start_reviews_current_checkpoint_before_dispatch():
     assert "Invoke-DesktopButton 'Start goal'" not in journey
 
 
+def test_legacy_python_comparison_is_opt_in_while_product_lpac_gates_remain():
+    workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    comparison = workflow[workflow.index("- name: Compare real LPAC workers with Python 3.11 packaging"):]
+    assert "inputs.lpac_python311_comparison" in comparison.split("shell: pwsh", 1)[0]
+    assert "[lpac-python311-comparison]" in comparison.split("shell: pwsh", 1)[0]
+    for name in ("Validate actual packaged worker LPAC boot with synthetic input",
+                 "Validate packaged Guardian LPAC worker with synthetic source",
+                 "Validate actual packaged LPAC worker protocol boundaries"):
+        gate = workflow[workflow.index("- name: " + name):]
+        assert "always()" in gate.split("run:", 1)[0]
+
+
 def test_packaged_migration_uses_the_current_accessible_input_name():
     app = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
     ui = (ROOT / "desktop/src/MigrationConversationView.tsx").read_text(encoding="utf-8")

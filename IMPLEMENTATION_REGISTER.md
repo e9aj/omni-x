@@ -1350,3 +1350,9 @@ Provider inference now checks paid-use admission at the direct client boundary. 
 Fresh-profile product input and hidden builder medians were 1004 ms and 600 ms, versus 764 ms and 576 ms for the separate minimal control. Reused-profile medians were 941 ms and 489 ms, versus 740 ms and 466 ms. Background creation was 113 ms slower on fresh profiles and 26 ms faster on reused profiles. Backend overlap was 174 ms slower at the input median. No production scheduling change follows from these samples. OS caches and runner load remain uncontrolled.
 
 Adaptive trials reject empty completed results. Migration coverage identifies media-only omissions without copying media. Screen comparison users can review and remove selections across filters. Focused tests and frontend type checking passed.
+
+### 20 December 2026 - validation and acceptance correction
+
+The exact ae53ee3 local Python suite passed with provider-process checks enabled. Collection found 2,722 tests. Rust passed 50 tests with one ignored and Clippy passed. The local frontend suite passed 317 checks, and the production build, typecheck, Markdown and startup-bundle checks passed. Later Guardian retest changes passed focused tests.
+
+The packaged Goal journey now previews and explicitly approves the current checkpoint before starting. Its previous button label was obsolete. The full 563713b Python run exposed a Goal test scheduler race; the fixture now controls its own claim and stop transitions and passed ten independent runs. The Python 3.11 comparison is an optional hosted diagnostic after repeated comparisons, while actual packaged LPAC gates remain mandatory.

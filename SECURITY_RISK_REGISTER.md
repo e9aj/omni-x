@@ -838,3 +838,9 @@ P0-05 remains high risk until the actual packaged workers demonstrate all isolat
 P0-05 remains high risk and blocked. The [2e31f82 Windows run](https://github.com/e9aj/omni-x/actions/runs/50678103652) passed the narrow worker protocol and synthetic credential check only with modified Python and ctypes diagnostic images. The actual backend failed loading _socket with access denied. A hosted-only comparison now tests a disposable socket manifest removal as well. No modified image is eligible for distribution and restricted execution remains disabled.
 
 P0-06 remains open. The hosted comparison found no consistent improvement from background WebView creation, and backend overlap increased median input time from 827 ms to 1001 ms. These measurements do not establish OS-cold performance.
+
+### 20 December 2026 - Guardian retest and acceptance controls
+
+Guardian retest recording now requires unexpired authorisation and uninterrupted approval of the exact remediation plan, including change-and-revert history. The desktop suppresses stale reviews and the backend independently checks them. Focused tests passed. These records remain owner-attested and unverified.
+
+The Python 3.11 comparison is opt-in diagnostic work. The actual packaged worker, Guardian and protocol isolation gates remain mandatory. P0-05 and P0-06 remain open.

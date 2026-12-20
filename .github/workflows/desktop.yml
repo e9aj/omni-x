@@ -31,6 +31,10 @@ on:
         description: Trace fixed bootstrap failure sites in a disposable hosted build
         type: boolean
         default: false
+      lpac_python311_comparison:
+        description: Compare disposable Python 3.11 worker packaging
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -1792,11 +1796,11 @@ jobs:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_immutable.py
       - uses: actions/setup-python@v5
-        if: always()
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_python311_comparison) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-python311-comparison]'))) }}
         with:
           python-version: "3.11"
       - name: Compare real LPAC workers with Python 3.11 packaging
-        if: always()
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_python311_comparison) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-python311-comparison]'))) }}
         shell: pwsh
         timeout-minutes: 8
         run: |

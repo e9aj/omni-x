@@ -6,6 +6,16 @@ export type ScreenTextSelection = {
   baseline: string; current: string; indices: number[]; report: string;
 };
 
+/** Filter display rows without changing the canonical indices used for review. */
+export function filterScreenTextChanges(changes: ScreenTextChange[], query: string, kind: "all" | "added" | "removed") {
+  if (!Array.isArray(changes) || changes.length > 400 || typeof query !== "string" || query.length > 200 ||
+      !["all", "added", "removed"].includes(kind)) throw new Error("Invalid change filter.");
+  const needle = query.trim().toLowerCase();
+  return changes.flatMap((change, index) =>
+    (kind === "all" || change.kind === kind) && (!needle || change.text.toLowerCase().includes(needle))
+      ? [{ index, change }] : []);
+}
+
 function lines(text: string): string[] {
   if (typeof text !== "string" || !text.trim() || text.length > 20_000) throw new Error("Use 1–20,000 characters of reviewed text.");
   const result = text.replace(/\r\n?/g, "\n").split("\n");

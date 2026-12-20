@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { compareScreenText, screenComparisonMatches, screenTextSelectionMatches, selectScreenTextChanges,
+import { compareScreenText, filterScreenTextChanges, screenComparisonMatches, screenTextSelectionMatches, selectScreenTextChanges,
   type ScreenTextComparison as Comparison, type ScreenTextSelection } from "./screen-text-comparison";
 import { confirmScreenComparisonHandoff, prepareScreenComparisonHandoff, screenComparisonHasPrivatePatterns,
   type ScreenComparisonHandoff } from "./screen-comparison-handoff";
@@ -15,6 +15,8 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
   const [message, setMessage] = useState("");
   const [selected, setSelected] = useState<number[]>([]);
   const [page, setPage] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [kind, setKind] = useState<"all" | "added" | "removed">("all");
   const [selectionReview, setSelectionReview] = useState<ScreenTextSelection | null>(null);
   const [handoff, setHandoff] = useState<ScreenComparisonHandoff | null>(null);
   const [consent, setConsent] = useState(false);
@@ -23,8 +25,10 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
   const selectedCurrent = useMemo(() => selectionReview && current &&
     screenTextSelectionMatches(selectionReview, current, baseline, text, selected) ? selectionReview : null,
   [selectionReview, current, baseline, text, selected]);
+  const visibleChanges = useMemo(() => current ? filterScreenTextChanges(current.changes, filter, kind) : [],
+    [current, filter, kind]);
   function resetSelection() {
-    setSelected([]); setPage(0); setSelectionReview(null);
+    setSelected([]); setPage(0); setSelectionReview(null); setFilter(""); setKind("all");
   }
   function capture() {
     if (disabled) return;
@@ -63,9 +67,16 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
         {current.changes.length > 0 && <section aria-label="Select changed lines for a smaller report">
           <h4>Select changes for Studio</h4>
           <p className="muted">Select only the lines you want to include. Unselected lines and images are excluded from the selected report. Selected text may still contain private information.</p>
+          <label>Filter changed lines<input type="search" maxLength={200} value={filter} onChange={(event) => {
+            setFilter(event.target.value); setPage(0);
+          }} /></label>
+          <label>Change type<select value={kind} onChange={(event) => {
+            setKind(event.target.value as typeof kind); setPage(0);
+          }}><option value="all">All changes</option><option value="added">Added</option>
+            <option value="removed">Removed</option></select></label>
+          <p role="status">{visibleChanges.length} matching lines. Selections remain when filtering.</p>
           <fieldset><legend>Changed lines · {selected.length} selected</legend>
-            {current.changes.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((change, offset) => {
-              const index = page * PAGE_SIZE + offset;
+            {visibleChanges.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(({ change, index }) => {
               return <label key={index}><input type="checkbox" checked={selected.includes(index)} onChange={(event) => {
                 const checked = event.target.checked;
                 setSelected((items) => checked ? [...items, index] : items.filter((item) => item !== index));
@@ -73,10 +84,10 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
               }} /> {change.kind === "added" ? "Current" : "Baseline"} line {change.line} · <span>{change.text || "(empty line)"}</span></label>;
             })}
           </fieldset>
-          {current.changes.length > PAGE_SIZE && <div>
+          {visibleChanges.length > PAGE_SIZE && <div>
             <button type="button" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>Previous changes</button>
-            <span role="status">Page {page + 1} of {Math.ceil(current.changes.length / PAGE_SIZE)}</span>
-            <button type="button" disabled={(page + 1) * PAGE_SIZE >= current.changes.length} onClick={() => setPage((value) => value + 1)}>Next changes</button>
+            <span role="status">Page {page + 1} of {Math.ceil(visibleChanges.length / PAGE_SIZE)}</span>
+            <button type="button" disabled={(page + 1) * PAGE_SIZE >= visibleChanges.length} onClick={() => setPage((value) => value + 1)}>Next changes</button>
           </div>}
           <button type="button" disabled={!selected.length} onClick={() => {
             if (!current || disabled) return;

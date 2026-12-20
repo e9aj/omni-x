@@ -221,11 +221,13 @@ class ModelClient:
         self.local_nemotron_model = NVIDIA_NEMOTRON_MODEL
         if self.provider.name == "nemotron-local":
             from .nemotron_endpoint import local_nemotron_wire_model, validate_nemotron_endpoint
+            from .nemotron_thinking import local_thinking_kwargs
             if settings.model != NVIDIA_NEMOTRON_MODEL:
                 raise ProviderError("Local Nemotron requires the reviewed model")
             try:
                 self.local_nemotron_endpoint = validate_nemotron_endpoint(settings.base_url or settings.nemotron_local_endpoint or self.provider.base_url)
                 self.local_nemotron_model = local_nemotron_wire_model(settings)
+                local_thinking_kwargs(settings)
                 if settings.nemotron_local_endpoint and settings.nemotron_local_endpoint != self.local_nemotron_endpoint:
                     raise ValueError("local Nemotron endpoint settings disagree")
             except ValueError as exc:
@@ -272,9 +274,24 @@ class ModelClient:
         # requires explicit authorisation, including for a loopback service.
         if body is not None or self.settings.mode == "FREE":
             self._require_inference_admission()
+        from .nemotron_endpoint import local_nemotron_wire_model, validate_nemotron_endpoint
+        from .nemotron_thinking import local_thinking_kwargs
+        try:
+            thinking = local_thinking_kwargs(self.settings)
+            current_endpoint = validate_nemotron_endpoint(self.settings.base_url or self.settings.nemotron_local_endpoint or self.local_nemotron_endpoint)
+            if (current_endpoint != self.local_nemotron_endpoint or
+                    (self.settings.nemotron_local_endpoint and self.settings.nemotron_local_endpoint != current_endpoint) or
+                    local_nemotron_wire_model(self.settings) != self.local_nemotron_model):
+                raise ValueError("local Nemotron route changed; review the endpoint and model again")
+        except ValueError as exc:
+            raise ProviderError(str(exc)) from None
         expected = self.local_nemotron_endpoint + ("/models" if body is None else "/chat/completions")
         if (url != expected or headers or (body is not None and
                 (not isinstance(body, dict) or body.get("model") != self.local_nemotron_model or
+                 ("chat_template_kwargs" in body) != bool(thinking) or
+                 (thinking and (not isinstance(body.get("chat_template_kwargs"), dict) or
+                                set(body["chat_template_kwargs"]) != {"enable_thinking"} or
+                                body["chat_template_kwargs"]["enable_thinking"] is not thinking["chat_template_kwargs"]["enable_thinking"])) or
                  any(key in body for key in ("tools", "tool_choice", "functions", "function_call"))))):
             raise ProviderError("Local Nemotron transport requires its approved loopback endpoint without credentials")
 
@@ -327,6 +344,9 @@ class ModelClient:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
+        if self.provider.name == "nemotron-local":
+            from .nemotron_thinking import local_thinking_kwargs
+            body.update(local_thinking_kwargs(self.settings))
         self._require_inference_admission()
         self._require_local_nemotron_model()
         self._verify_gateway_route(tools=bool(tools))
@@ -370,6 +390,9 @@ class ModelClient:
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
+        if self.provider.name == "nemotron-local":
+            from .nemotron_thinking import local_thinking_kwargs
+            body.update(local_thinking_kwargs(self.settings))
         self._require_inference_admission()
         self._require_local_nemotron_model()
         self._verify_gateway_route(tools=bool(tools))

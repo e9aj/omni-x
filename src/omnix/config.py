@@ -43,6 +43,9 @@ class Settings:
     nemotron_local_endpoint: str = ""
     nemotron_local_alias: str = ""
     nemotron_local_alias_endpoint: str = ""
+    nemotron_local_thinking: str = "default"
+    nemotron_local_thinking_endpoint: str = ""
+    nemotron_local_thinking_model: str = ""
     mode: str = "SMART"
     max_steps: int = 8
     tool_policy: str = "ask"
@@ -66,6 +69,7 @@ def config_path() -> Path:
 
 def _validate_local_nemotron_settings(settings: Settings) -> None:
     from .nemotron_endpoint import local_nemotron_wire_model, validate_nemotron_endpoint
+    from .nemotron_thinking import local_thinking_kwargs
     local_nemotron_wire_model(settings)
     if not isinstance(settings.nemotron_local_endpoint, str):
         raise ValueError("local Nemotron endpoint setting is invalid")
@@ -78,6 +82,7 @@ def _validate_local_nemotron_settings(settings: Settings) -> None:
             raise ValueError("local Nemotron endpoint settings disagree")
         settings.nemotron_local_endpoint = settings.nemotron_local_endpoint or settings.base_url
         settings.base_url = settings.nemotron_local_endpoint
+    local_thinking_kwargs(settings)
 
 
 def load_settings() -> Settings:

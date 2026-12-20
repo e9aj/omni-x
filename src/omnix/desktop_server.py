@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
                 reviewed_route = knowledge_route(settings)
             except (RuntimeError, ValueError):
                 reviewed_route = None
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "workforce_knowledge_route": reviewed_route})
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "nemotron_local_thinking": settings.nemotron_local_thinking, "workforce_knowledge_route": reviewed_route})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -1083,6 +1083,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "mode": settings.mode, "allow_paid": settings.allow_paid})
             elif self.path == "/v1/provider/nemotron-local/endpoint":
                 from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, validate_nemotron_alias, validate_nemotron_endpoint
+                from .nemotron_thinking import clear_local_thinking
                 body = self._body()
                 if set(body) not in ({"endpoint"}, {"endpoint", "alias", "confirmed"}):
                     raise ValueError("local Nemotron endpoint request is invalid")
@@ -1110,6 +1111,25 @@ class Handler(BaseHTTPRequestHandler):
                 if "alias" in body:
                     response["alias"] = settings.nemotron_local_alias
                 self._json(200, response)
+            elif self.path == "/v1/provider/nemotron-local/thinking":
+                from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, local_nemotron_wire_model
+                from .nemotron_thinking import clear_local_thinking
+                body = self._body()
+                settings = load_settings()
+                if (set(body) != {"endpoint", "model", "thinking", "confirmed"} or body["confirmed"] is not True
+                        or settings.provider != "nemotron-local" or settings.mode == "FREE"
+                        or body["endpoint"] != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT)
+                        or body["model"] != local_nemotron_wire_model(settings)
+                        or body["thinking"] not in ("default", "on", "off")):
+                    raise ValueError("review the current local Nemotron endpoint and model before saving")
+                clear_local_thinking(settings)
+                settings.nemotron_local_thinking = body["thinking"]
+                if body["thinking"] != "default":
+                    settings.nemotron_local_thinking_endpoint = body["endpoint"]
+                    settings.nemotron_local_thinking_model = body["model"]
+                save_settings(settings)
+                self._json(200, {"endpoint": body["endpoint"], "model": body["model"], "thinking": body["thinking"],
+                                 "saved": True, "connected": False})
             elif self.path == "/v1/provider/credentials":
                 body = self._body()
                 from .providers import PROVIDERS

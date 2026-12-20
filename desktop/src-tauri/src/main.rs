@@ -1541,6 +1541,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_set_nemotron_local_thinking(endpoint: String, model: String, thinking: String, confirmed: bool) state {
+        if endpoint.len() > 80 || model.len() > 200 || !matches!(thinking.as_str(), "default" | "on" | "off") || !confirmed {
+            return Err("local Nemotron thinking review is invalid".into());
+        }
+        request(&state, "POST", "/v1/provider/nemotron-local/thinking", Some(json!({
+            "endpoint": endpoint, "model": model, "thinking": thinking, "confirmed": confirmed
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_provider_credentials() state {
         request(&state, "GET", "/v1/provider/credentials", None)
     }
@@ -4309,6 +4320,7 @@ fn main() {
             backend_set_model,
             backend_set_provider,
             backend_set_nemotron_local_endpoint,
+            backend_set_nemotron_local_thinking,
             backend_provider_credentials,
             backend_provider_credential_action,
             backend_set_mode,

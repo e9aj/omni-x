@@ -1,5 +1,6 @@
 export type ScreenTextMatch = { start: number; end: number; line: number; column: number };
 export type SelectiveRedaction = { source: string; phrase: string; selected: number[]; text: string };
+export type ScreenMatchContext = { before: string; match: string; after: string; leadingOmitted: boolean; trailingOmitted: boolean };
 
 function splitsSurrogate(text: string, index: number): boolean {
   return index > 0 && index < text.length && /[\uD800-\uDBFF]/.test(text[index - 1]) && /[\uDC00-\uDFFF]/.test(text[index]);
@@ -24,6 +25,24 @@ export function screenTextMatches(source: string, phrase: string): ScreenTextMat
     matches.push({ start, end, line: prefix.split("\n").length, column: start - prefix.lastIndexOf("\n") });
   }
   return matches;
+}
+
+/** Return a small, exact local context for one explicitly requested occurrence. */
+export function screenMatchContext(source: string, phrase: string, index: number): ScreenMatchContext {
+  const matches = screenTextMatches(source, phrase);
+  if (!Number.isSafeInteger(index) || index < 0 || index >= matches.length) {
+    throw new Error("Choose an existing occurrence to inspect.");
+  }
+  const match = matches[index];
+  let start = Math.max(0, match.start - 48);
+  let end = Math.min(source.length, match.end + 48);
+  // Keep the bounded excerpt from splitting a UTF-16 surrogate pair.
+  if (splitsSurrogate(source, start)) start += 1;
+  if (splitsSurrogate(source, end)) end -= 1;
+  return {
+    before: source.slice(start, match.start), match: source.slice(match.start, match.end),
+    after: source.slice(match.end, end), leadingOmitted: start > 0, trailingOmitted: end < source.length,
+  };
 }
 
 export function previewSelectiveRedaction(source: string, phrase: string, selected: number[]): SelectiveRedaction {

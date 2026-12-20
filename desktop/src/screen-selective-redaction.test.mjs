@@ -6,7 +6,7 @@ const source = readFileSync(new URL("./screen-selective-redaction.ts", import.me
 const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
-const { screenTextMatches, previewSelectiveRedaction, selectiveRedactionMatches } = module.exports;
+const { screenTextMatches, screenMatchContext, previewSelectiveRedaction, selectiveRedactionMatches } = module.exports;
 const text = "Alice here\nAlice and alice\nAlice again";
 assert.deepEqual(screenTextMatches(text, "Alice").map(({ line, column }) => [line, column]), [[1, 1], [2, 1], [3, 1]]);
 const preview = previewSelectiveRedaction(text, "Alice", [2, 0]);
@@ -22,5 +22,19 @@ assert.throws(() => screenTextMatches("ab ".repeat(101), "ab"));
 assert.throws(() => screenTextMatches(text, "a"));
 assert.throws(() => screenTextMatches(text, "Alice\n"));
 assert.deepEqual(screenTextMatches("😀😀", "😀").map((m) => [m.start, m.end]), [[0, 2], [2, 4]]);
+assert.deepEqual(screenMatchContext(text, "Alice", 1), {
+  before: "Alice here\n", match: "Alice", after: " and alice\nAlice again", leadingOmitted: false, trailingOmitted: false,
+});
+const longText = "😀".repeat(30) + "Alice" + "😀".repeat(30);
+const context = screenMatchContext(longText, "Alice", 0);
+assert.equal(context.before, "😀".repeat(24));
+assert.equal(context.after, "😀".repeat(24));
+assert.equal(context.leadingOmitted, true);
+assert.equal(context.trailingOmitted, true);
+const oddBoundary = screenMatchContext("x" + "😀".repeat(25) + "yAlice" + "x" + "😀".repeat(25), "Alice", 0);
+assert.equal(oddBoundary.before, "😀".repeat(23) + "y");
+assert.equal(oddBoundary.after, "x" + "😀".repeat(23));
+for (const index of [-1, 3, 0.5, NaN]) assert.throws(() => screenMatchContext(text, "Alice", index));
+assert.throws(() => screenMatchContext(text, "missing", 0));
 assert.throws(() => previewSelectiveRedaction("x".repeat(20_000), "xx", [0]));
 console.log("screen selective redaction checks passed");

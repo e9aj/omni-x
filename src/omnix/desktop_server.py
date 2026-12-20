@@ -1772,6 +1772,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"finding": self._store().correct_security_finding(assessment_id, parts[6], self._body())})
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "history":
                     self._json(200, self._store().security_finding_history(assessment_id, parts[6], self._body()))
+                elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "lineage":
+                    from .guardian_finding_lineage import inspect_finding_lineage
+                    self._json(200, inspect_finding_lineage(self._store(), assessment_id, parts[6], self._body()))
                 elif len(parts) == 8 and parts[5] == "findings" and re.fullmatch(r"[a-f0-9-]{36}", parts[6]) and parts[7] == "state":
                     body = self._body()
                     reopening = isinstance(body, dict) and body.get("state") == "triaged" and body.get("expected_state") in {"fixed", "accepted"}

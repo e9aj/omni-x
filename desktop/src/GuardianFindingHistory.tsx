@@ -4,10 +4,11 @@ import GuardianRetestInspection from "./GuardianRetestInspection";
 import GuardianRiskInspection from "./GuardianRiskInspection";
 import GuardianPlanInspection from "./GuardianPlanInspection";
 import GuardianRetestComparison from "./GuardianRetestComparison";
+import GuardianFindingLineage from "./GuardianFindingLineage";
 import { FINDING_HISTORY_LABELS, parseFindingHistory, type FindingHistoryPage } from "./guardian-finding-history";
 
-export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled }: {
-  assessmentId: string; findingId: string; updated: number; disabled: boolean;
+export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled, carried }: {
+  assessmentId: string; findingId: string; updated: number; disabled: boolean; carried: boolean;
 }) {
   const [page, setPage] = useState<FindingHistoryPage | null>(null);
   const [events, setEvents] = useState<FindingHistoryPage["events"]>([]);
@@ -28,6 +29,7 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
   return <details className="candidate">
     <summary>Finding decision history</summary>
     <p className="muted">Saved decisions only. Owner notes and evidence text are omitted. These events do not independently verify a fix.</p>
+    {carried && <GuardianFindingLineage assessmentId={assessmentId} findingId={findingId} updated={updated} disabled={disabled} />}
     {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load finding history</button>}
     {page && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
       <GuardianRetestComparison assessmentId={assessmentId} findingId={findingId} updated={updated}

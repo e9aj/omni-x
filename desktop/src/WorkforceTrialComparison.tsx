@@ -1,13 +1,21 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { trialComparisonRows, type TrialComparison } from "./workforce-trial-comparison";
+import { trialMonitorAlignment } from "./workforce-trial-monitor-alignment";
+import type { AppliedMonitor } from "./workforce-applied-monitor";
 
-export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision }: {
-  proposalId: string; trialId?: string; appliedRevision?: string;
+export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision, monitor }: {
+  proposalId: string; trialId?: string; appliedRevision?: string; monitor?: AppliedMonitor;
 }) {
   const [comparison, setComparison] = useState<TrialComparison>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  let alignment: ReturnType<typeof trialMonitorAlignment> = null;
+  let alignmentError = false;
+  if (comparison && monitor && appliedRevision) {
+    try { alignment = trialMonitorAlignment(comparison, monitor, proposalId, appliedRevision); }
+    catch { alignmentError = true; }
+  }
   async function load() {
     if (busy) return;
     setBusy(true); setComparison(undefined); setNotice("");
@@ -30,7 +38,16 @@ export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision 
         token counts come from provider usage reports. These observations do not establish general improvement.
         Approval and application remain separate.</p>
       {appliedRevision && <p className="muted">This is the original controlled case for the verified applied revision.
-        The matched monitoring table uses a different set of real tasks. Compare their directions with care.</p>}
+        The matched monitoring table uses a different set of real tasks.</p>}
+      {alignmentError && <p role="alert">The displayed monitoring evidence could not be verified. Reload the proposal.</p>}
+      {alignment && <section aria-label="Controlled and observed direction comparison">
+        <h6>Controlled case and matched observations</h6>
+        <p>Matched sample <code>{monitor?.matched?.sample_sha256}</code>. Reload the proposal to refresh this sample.</p>
+        <table><thead><tr><th>Measure</th><th>Controlled case</th><th>Matched observations</th><th>Comparison</th></tr></thead>
+          <tbody>{alignment.map(row => <tr key={row.label}><th>{row.label}</th><td>{row.controlled}</td>
+            <td>{row.observed}</td><td>{row.relationship}</td></tr>)}</tbody></table>
+        <p className="muted">Directions use different samples and measures of quality. Agreement does not establish causation or authorise rollback.</p>
+      </section>}
       <p>Evidence <code>{comparison.comparison_sha256}</code></p>
     </>}
     <p role="status">{notice}</p>

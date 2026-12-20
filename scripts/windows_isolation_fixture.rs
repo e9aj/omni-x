@@ -384,12 +384,14 @@ fn run() -> i32 {
                 result
             }
         }
-        "runtime-load-socket-manifest-control" => {
+        "runtime-load-socket-manifest-control" | "runtime-load-ctypes-manifest-control" => {
             // Hosted-only fixed copies. The caller supplies no image path and
             // neither Python's module initializer nor product code is invoked.
-            let name = match args[2].as_str() {
-                "control" => "omnix-lpac-socket-control.pyd",
-                "removed" => "omnix-lpac-socket-no-manifest.pyd",
+            let name = match (args[1].as_str(), args[2].as_str()) {
+                ("runtime-load-socket-manifest-control", "control") => "omnix-lpac-socket-control.pyd",
+                ("runtime-load-socket-manifest-control", "removed") => "omnix-lpac-socket-no-manifest.pyd",
+                ("runtime-load-ctypes-manifest-control", "control") => "omnix-lpac-ctypes-control.pyd",
+                ("runtime-load-ctypes-manifest-control", "removed") => "omnix-lpac-ctypes-no-manifest.pyd",
                 _ => return 92,
             };
             let Some(internal) = staged_internal() else { return 93; };

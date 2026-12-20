@@ -518,6 +518,21 @@ class LpacWorker:
             staged = {path.relative_to(self._stage_root).as_posix() for path in self._staged_files}
             _require(staged == set(self._verified_inventory), "LPAC signed bundle staging is incomplete")
 
+    def _contain_suspended_process(self) -> None:
+        kernel = self._kernel
+        self._job = kernel.CreateJobObjectW(None, None)
+        _require(bool(self._job), "owned LPAC Job Object could not be created")
+        limits = _ExtendedLimitInformation()
+        limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT
+        limits.BasicLimitInformation.ActiveProcessLimit = 1
+        _require(bool(kernel.SetInformationJobObject(self._job, 9, byref(limits), sizeof(limits)))
+                 and bool(kernel.AssignProcessToJobObject(self._job, self._process.hProcess)),
+                 "LPAC worker could not be placed in its one-process Job Object")
+        _verify_job_limits(kernel, self._job)
+        in_job = wintypes.BOOL()
+        _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
+                 and bool(in_job.value), "LPAC worker Job Object membership is unverified")
+
     def _launch(self, application: str, arguments: tuple[str, ...], ipc_handles: tuple[int, int, int] | None) -> None:
         kernel = self._kernel
         if ipc_handles is not None:
@@ -577,6 +592,10 @@ class LpacWorker:
                 flags, env_buffer, str(working_directory), byref(startup), byref(self._process))),
                 "Windows LPAC worker could not be created")
             self.pid = int(self._process.dwProcessId)
+            # Contain the suspended process before any impersonation preflight.
+            # A fatal identity-restoration failure must also kill the child
+            # when the host exits.
+            self._contain_suspended_process()
             _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)
             if self._capture_token_boundaries:
                 from .windows_lpac_token_probe import REQUIRED_TOKEN_BOUNDARIES, probe_worker_token
@@ -609,18 +628,6 @@ class LpacWorker:
                         self._runtime_stage_root.parent, kernel, self._advapi, _GenericMapping)
                 except Exception:
                     raise ImmutableRuntimeError("access") from None
-            self._job = kernel.CreateJobObjectW(None, None)
-            _require(bool(self._job), "owned LPAC Job Object could not be created")
-            limits = _ExtendedLimitInformation()
-            limits.BasicLimitInformation.LimitFlags = _KILL_ON_JOB_CLOSE | _ACTIVE_PROCESS_LIMIT
-            limits.BasicLimitInformation.ActiveProcessLimit = 1
-            _require(bool(kernel.SetInformationJobObject(self._job, 9, byref(limits), sizeof(limits)))
-                     and bool(kernel.AssignProcessToJobObject(self._job, self._process.hProcess)),
-                     "LPAC worker could not be placed in its one-process Job Object")
-            _verify_job_limits(kernel, self._job)
-            in_job = wintypes.BOOL()
-            _require(bool(kernel.IsProcessInJob(self._process.hProcess, self._job, byref(in_job)))
-                     and bool(in_job.value), "LPAC worker Job Object membership is unverified")
             if self._parent_watch:
                 # Duplicate only query-limited and wait rights into this exact
                 # suspended, verified, job-contained child. The handle is not

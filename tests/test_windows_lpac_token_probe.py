@@ -67,8 +67,6 @@ def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypa
         def ResumeThread(self, *_args):
             pytest.fail("Unverified worker was resumed")
 
-        def CreateJobObjectW(self, *_args):
-            pytest.fail("Unverified worker reached job setup")
 
     def probe(*_args):
         events.append("token_checked")
@@ -76,6 +74,7 @@ def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypa
             raise result
         return result
 
+    monkeypatch.setattr(worker.LpacWorker, "_contain_suspended_process", lambda _self: events.append("job"))
     monkeypatch.setattr(worker, "_verified_lpac_token", lambda *_args: None)
     monkeypatch.setattr(worker, "_system_directories", lambda *_args: (tmp_path, tmp_path / "System32"))
     monkeypatch.setattr(token, "probe_worker_token", probe)
@@ -96,7 +95,7 @@ def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypa
         instance._launch("synthetic.exe", (), None)
     complete = result == token.REQUIRED_TOKEN_BOUNDARIES
     assert error.value.category == ("network_boundary" if complete else "token_boundary")
-    assert events == (["suspended", "token_checked"] + (["network_checked"] if complete else [])
+    assert events == (["suspended", "job", "token_checked"] + (["network_checked"] if complete else [])
                       + ["attributes_closed"])
 
 

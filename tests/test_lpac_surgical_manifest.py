@@ -3,6 +3,7 @@ import shutil
 import pytest
 
 from scripts import check_lpac_surgical_manifest as diagnostic
+from scripts import check_lpac_packaged_backend_candidate as backend
 
 
 def test_surgical_copy_preserves_original_and_other_files(tmp_path, monkeypatch):
@@ -65,8 +66,8 @@ def test_full_backend_checks_both_real_worker_paths_and_fails_closed(tmp_path, m
     def guardian(bundle, **kwargs):
         calls.append(("guardian", bundle, kwargs))
 
-    monkeypatch.setattr(diagnostic, "_check_packaged_case", provider)
-    monkeypatch.setattr(diagnostic, "check_guardian_worker", guardian)
+    monkeypatch.setattr(backend, "_check_packaged_case", provider)
+    monkeypatch.setattr(backend, "check_guardian_worker", guardian)
     assert not diagnostic.check_full_backend(tmp_path / "source", tmp_path)
     assert calls == [("provider", candidate, "parent-valid", {"immutable_runtime": True}),
                      ("guardian", candidate, {"immutable_runtime": True})]

@@ -6,23 +6,20 @@ never shipped or used by the product. Its signature is no longer valid.
 import hashlib
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 
 if __package__:
     from .check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
+    from .check_lpac_packaged_backend_candidate import check_packaged_backend
     from .check_lpac_actual_worker_credentials import check_actual_worker_credentials
-    from .check_packaged_lpac_guardian import check_guardian_worker
-    from .check_packaged_lpac_worker import _check_packaged_case
     from .lpac_loader_images import without_manifest_resource
     from .run_lpac_minimal_worker_probe import check_candidate
     from .run_lpac_socket_dependencies import copy_bundle
     from .verify_packaged_isolated_worker import verify_archive
 else:
     from check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
+    from check_lpac_packaged_backend_candidate import check_packaged_backend
     from check_lpac_actual_worker_credentials import check_actual_worker_credentials
-    from check_packaged_lpac_guardian import check_guardian_worker
-    from check_packaged_lpac_worker import _check_packaged_case
     from lpac_loader_images import without_manifest_resource
     from run_lpac_minimal_worker_probe import check_candidate
     from run_lpac_socket_dependencies import copy_bundle
@@ -80,20 +77,9 @@ def prepare_ctypes_copy(source: Path, root: Path, *, executable_name: str = "omn
 
 
 def check_full_backend(source: Path, root: Path) -> bool:
-    """Exercise the exact packaged provider and Guardian with synthetic requests."""
+    """Exercise the actual packaged provider and Guardian with synthetic requests."""
     candidate = prepare_ctypes_copy(source, root, executable_name="omnix-backend.exe")
-    results = []
-    for label, check in (("provider", lambda: _check_packaged_case(candidate, "parent-valid", immutable_runtime=True)),
-                         ("guardian", lambda: check_guardian_worker(candidate, immutable_runtime=True))):
-        try:
-            check()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-            results.append(False)
-            print(f"Surgical packaged backend: kind={label} result=failed")
-        else:
-            results.append(True)
-            print(f"Surgical packaged backend: kind={label} result=passed")
-    return all(results)
+    return check_packaged_backend(candidate)
 
 
 def main():

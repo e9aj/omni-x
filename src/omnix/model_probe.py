@@ -64,6 +64,7 @@ class ModelProbe:
         started = time.perf_counter()
         result: dict[str, Any] = {
             "model": model_id,
+            "gateway_scope": gateway_probe_scope(self.settings),
             "upstream": upstream if _valid_model_id(upstream) else None,
             "free": True,
             "context_length": context if type(context) is int and 0 <= context <= 1_000_000_000 else 0,

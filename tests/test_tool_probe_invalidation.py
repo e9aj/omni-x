@@ -97,6 +97,7 @@ def test_general_chat_remains_text_only_until_tool_probe_succeeds(monkeypatch, t
         assert answer == "Text response" and sent == [[]]
         from omnix.model_probe_scope import gateway_probe_scope
         store.record_model_probe({"model": "free", "available": True, "tool_verified": True,
+                                  "gateway_scope": gateway_probe_scope(settings), "free": True,
                                   "tool_probe_scope": gateway_probe_scope(settings)})
         assert AgentRuntime(settings, store, tmp_path).tools.schemas()
     finally:

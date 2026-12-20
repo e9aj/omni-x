@@ -186,7 +186,7 @@ class Store:
             has_workforce = "workforce" in tables
             has_workforce_versions = "workforce_versions" in tables
             has_workforce_proposal_column = bool(has_workforce_versions and any(row["name"] == "learning_proposal_id" for row in self.db.execute("PRAGMA table_info(workforce_versions)")))
-            has_model_probe_provenance = bool("model_health" in tables and {row["name"] for row in self.db.execute("PRAGMA table_info(model_health)")} >= {"tool_probe_verified", "tool_probe_scope"})
+            has_model_probe_provenance = bool("model_health" in tables and "gateway_model_health" in tables and {row["name"] for row in self.db.execute("PRAGMA table_info(model_health)")} >= {"tool_probe_verified", "tool_probe_scope"})
             has_connections = "custom_connections" in tables
             has_task_learning = "task_learning" in tables
             has_workforce_improvement_proposals = "workforce_improvement_proposals" in tables
@@ -227,6 +227,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS provider_health (provider TEXT PRIMARY KEY, healthy INTEGER NOT NULL, latency_ms REAL NOT NULL, failures INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0, last_error TEXT, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS provider_failures (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, category TEXT NOT NULL, error TEXT NOT NULL, latency_ms REAL NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS model_health (model TEXT PRIMARY KEY, upstream TEXT, free INTEGER NOT NULL, context_length INTEGER NOT NULL DEFAULT 0, declared_tool_calling INTEGER NOT NULL DEFAULT 0, tested INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL DEFAULT 0, tool_verified INTEGER NOT NULL DEFAULT 0, tool_probe_verified INTEGER NOT NULL DEFAULT 0 CHECK(tool_probe_verified IN (0,1)), tool_probe_scope TEXT, successes INTEGER NOT NULL DEFAULT 0, timeouts INTEGER NOT NULL DEFAULT 0, auth_failures INTEGER NOT NULL DEFAULT 0, rate_limits INTEGER NOT NULL DEFAULT 0, provider_errors INTEGER NOT NULL DEFAULT 0, tool_successes INTEGER NOT NULL DEFAULT 0, tool_failures INTEGER NOT NULL DEFAULT 0, avg_latency_ms REAL NOT NULL DEFAULT 0, p50_latency_ms REAL NOT NULL DEFAULT 0, p95_latency_ms REAL NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, latency_samples TEXT NOT NULL DEFAULT '[]', last_error TEXT, updated REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS gateway_model_health (gateway_scope TEXT NOT NULL, model TEXT NOT NULL, evidence_json TEXT NOT NULL, PRIMARY KEY(gateway_scope,model));
             CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, schedule TEXT NOT NULL, kind TEXT NOT NULL, next_run_at REAL NOT NULL, last_run_at REAL, enabled INTEGER NOT NULL DEFAULT 1, missed_runs INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, schedule_id TEXT, parent_job_id TEXT, session_id TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, attempts INTEGER NOT NULL DEFAULT 0, deadline REAL, created REAL NOT NULL, started REAL, finished REAL, updated REAL NOT NULL, priority INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, parent_job_id TEXT NOT NULL, child_job_id TEXT NOT NULL, role TEXT NOT NULL, state TEXT NOT NULL, result TEXT, error TEXT, created REAL NOT NULL, updated REAL NOT NULL);
@@ -5648,7 +5649,50 @@ class Store:
             self.db.execute("""INSERT INTO model_health(model,upstream,free,context_length,declared_tool_calling,tested,available,tool_verified,tool_probe_verified,tool_probe_scope,successes,timeouts,auth_failures,rate_limits,provider_errors,tool_successes,tool_failures,avg_latency_ms,p50_latency_ms,p95_latency_ms,input_tokens,output_tokens,latency_samples,last_error,updated)
                 VALUES (:model,:upstream,:free,:context_length,:declared_tool_calling,:tested,:available,:tool_verified,:tool_probe_verified,:tool_probe_scope,:successes,:timeouts,:auth_failures,:rate_limits,:provider_errors,:tool_successes,:tool_failures,:avg_latency_ms,:p50_latency_ms,:p95_latency_ms,:input_tokens,:output_tokens,:latency_samples,:last_error,:updated)
                 ON CONFLICT(model) DO UPDATE SET upstream=excluded.upstream,free=excluded.free,context_length=excluded.context_length,declared_tool_calling=excluded.declared_tool_calling,tested=1,available=excluded.available,tool_verified=CASE WHEN excluded.tool_failures>0 THEN 0 WHEN excluded.tool_verified=1 THEN 1 ELSE model_health.tool_verified END,tool_probe_verified=CASE WHEN excluded.tool_failures>0 THEN 0 WHEN excluded.tool_probe_verified=1 THEN 1 ELSE model_health.tool_probe_verified END,tool_probe_scope=CASE WHEN excluded.tool_failures>0 OR excluded.tool_probe_verified=1 THEN excluded.tool_probe_scope ELSE model_health.tool_probe_scope END,successes=model_health.successes+excluded.successes,timeouts=model_health.timeouts+excluded.timeouts,auth_failures=model_health.auth_failures+excluded.auth_failures,rate_limits=model_health.rate_limits+excluded.rate_limits,provider_errors=model_health.provider_errors+excluded.provider_errors,tool_successes=model_health.tool_successes+excluded.tool_successes,tool_failures=model_health.tool_failures+excluded.tool_failures,avg_latency_ms=excluded.avg_latency_ms,p50_latency_ms=excluded.p50_latency_ms,p95_latency_ms=excluded.p95_latency_ms,input_tokens=model_health.input_tokens+excluded.input_tokens,output_tokens=model_health.output_tokens+excluded.output_tokens,latency_samples=excluded.latency_samples,last_error=excluded.last_error,updated=excluded.updated""", values)
+            try:
+                self._record_gateway_model_probe(result)
+            except Exception:
+                self.db.rollback()
+                raise
             self.db.commit()
+
+    def _record_gateway_model_probe(self, result: dict) -> None:
+        from .gateway_model_evidence import decode_gateway_probe, merge_gateway_probe, valid_scope
+        scope = result.get("gateway_scope")
+        if not valid_scope(scope):
+            return  # Legacy/unscoped evidence remains in model_health as history only.
+        model = result.get("model")
+        row = self.db.execute("SELECT evidence_json FROM gateway_model_health WHERE gateway_scope=? AND model=?", (scope, model)).fetchone()
+        previous = decode_gateway_probe(row["evidence_json"], scope, model) if row else {}
+        if row and previous is None:
+            raise ValueError("Stored gateway model evidence is invalid")
+        evidence = merge_gateway_probe(previous, result, time.time())
+        self.db.execute("""INSERT INTO gateway_model_health(gateway_scope,model,evidence_json) VALUES (?,?,?)
+            ON CONFLICT(gateway_scope,model) DO UPDATE SET evidence_json=excluded.evidence_json""",
+            (scope, model, json.dumps(evidence, separators=(",", ":"), allow_nan=False)))
+
+    @_locked
+    def gateway_model_health(self, scope: str | None, models: list[str] | None = None) -> dict[str, dict[str, object]]:
+        """Read only evidence attributed to this gateway. Unscoped history is never routing evidence."""
+        from .gateway_model_evidence import decode_gateway_probe, valid_scope
+        from .discovery import _valid_model_id
+        if not valid_scope(scope):
+            return {}
+        if models is None:
+            rows = self.db.execute("SELECT model,evidence_json FROM gateway_model_health WHERE gateway_scope=?", (scope,)).fetchall()
+        else:
+            if not isinstance(models, list) or len(models) > 2001 or any(not _valid_model_id(m) for m in models):
+                raise ValueError("invalid gateway model evidence selection")
+            if not models:
+                return {}
+            rows = self.db.execute("SELECT model,evidence_json FROM gateway_model_health WHERE gateway_scope=? AND model IN (SELECT value FROM json_each(?))",
+                                   (scope, json.dumps(models))).fetchall()
+        result = {}
+        for row in rows:
+            evidence = decode_gateway_probe(row["evidence_json"], scope, row["model"])
+            if evidence is not None:
+                result[row["model"]] = evidence
+        return result
 
     @_locked
     def model_health(self, model: str | None = None) -> dict[str, dict[str, object]]:

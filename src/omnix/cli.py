@@ -363,9 +363,11 @@ def main(argv: list[str] | None = None) -> int:
                     error = f"; {row['last_error']}" if row.get("last_error") else ""
                     print(f"{row['model']}: {status}, {tool}, {row['latency_ms']:.0f}ms{error}")
                 return 0
-            client = ModelClient(load_settings())
+            settings = load_settings()
+            client = ModelClient(settings)
             if args.action == "health":
-                print({**client.health_check(), "model_health": Store().model_health()})
+                from .model_probe_scope import gateway_probe_scope
+                print({**client.health_check(), "model_health": Store().gateway_model_health(gateway_probe_scope(settings))})
             else:
                 for model in client.list_models():
                     print(model.get("id", model))

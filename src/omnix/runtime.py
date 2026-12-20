@@ -11,6 +11,7 @@ from .config import Settings
 from .routing import Router, Route
 from .providers import supports_reasoning_effort
 from .store import Store
+from .model_probe_scope import gateway_probe_scope
 from .tools import ToolRegistry
 from .skills_manager import SkillsManager
 from .hermes_bridge import TOOL_CALL_CONTRACT
@@ -65,11 +66,15 @@ class AgentRuntime:
         self.ephemeral_sessions = ephemeral_sessions
         self.store = EphemeralStoreView(base_store, ephemeral_sessions) if ephemeral_sessions is not None else base_store
         self.workspace = Path(workspace or Path.cwd()).resolve()
+        scope = gateway_probe_scope(settings)
+        read_scoped = getattr(self.store, "gateway_model_health", None)
+        def scoped_health(models=None):
+            return read_scoped(scope, models) if read_scoped is not None and scope else {}
         try:
             self.router = Router(settings, self.store.provider_health, self.store.record_provider_health,
-                                 self.store.record_provider_failure, self.store.model_health,
-                                 model_health_lookup=self.store.model_health,
-                                 model_health_batch=getattr(self.store, "model_health_for", None))
+                                 self.store.record_provider_failure, scoped_health,
+                                 model_health_lookup=lambda model: scoped_health([model]),
+                                 model_health_batch=scoped_health)
         except TypeError:
             # Preserve the small Router seam used by embedders and tests written
             # against the original one-argument constructor.
@@ -105,7 +110,7 @@ class AgentRuntime:
             # verified tool probe. Explicitly requested tool workflows retain
             # their tool requirement and fail closed in the router.
             routes = getattr(self.router, "routes", [])
-            health = self.store.model_health_for([r.model for r in routes if r.provider == "omniroute"])
+            health = scoped_health([r.model for r in routes if r.provider == "omniroute"])
             if not any(tool_probe_state(route, health, settings) == "verified" for route in routes
                        if route.provider == "omniroute"):
                 self.tools.tools = {}

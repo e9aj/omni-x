@@ -239,10 +239,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self.server.openrouter_oauth.status())
         elif self.path == "/v1/models/routing-preview":
             from .model_route_preview import preview_model_routes
+            from .model_probe_scope import gateway_probe_scope
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
-            health = self._store().model_health() if settings.provider == "omniroute" else {}
+            health = self._store().gateway_model_health(gateway_probe_scope(settings)) if settings.provider == "omniroute" else {}
             self._json(200, {"preview": preview_model_routes(settings, health)})
         elif self.path == "/v1/models":
             settings = load_settings()
@@ -300,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
             from .model_evidence import model_probe_evidence
             from .model_probe_scope import gateway_probe_label, gateway_probe_scope
             discovery = discover_omniroute(settings)
-            health = self._store().model_health() if discovery.reachable and discovery.free_models else {}
+            health = self._store().gateway_model_health(gateway_probe_scope(settings)) if discovery.reachable and discovery.free_models else {}
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {},
                        "tool_probe_scope": gateway_probe_scope(settings) if item in discovery.free_models else None,
@@ -2459,7 +2460,8 @@ class Handler(BaseHTTPRequestHandler):
             settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
         config = CouncilConfig(mode=mode, models=tuple(ModelRef(settings.provider, item.strip()) for item in raw_models),
                                free_only=True, max_cost_usd=0.0)
-        self._json(200, CouncilService(settings, model_health_provider=self.server.tasks.store.model_health).preview(config))
+        from .model_probe_scope import gateway_probe_scope
+        self._json(200, CouncilService(settings, model_health_provider=lambda: self.server.tasks.store.gateway_model_health(gateway_probe_scope(settings))).preview(config))
 
     def _council(self, body: dict[str, Any]) -> None:
         from .council import (CouncilConfig, CouncilService, ModelRef, council_candidate_response,
@@ -2511,7 +2513,8 @@ class Handler(BaseHTTPRequestHandler):
                 for source in sources:
                     material += f"\n[{source['reference']}] {source['url']}\n{source['excerpt']}\n"
                 council_messages.append({"role": "user", "content": material})
-            result = CouncilService(settings, model_health_provider=durable_store.model_health).run(council_messages, config)
+            from .model_probe_scope import gateway_probe_scope
+            result = CouncilService(settings, model_health_provider=lambda: durable_store.gateway_model_health(gateway_probe_scope(settings))).run(council_messages, config)
             store.add_message(result_session, "user", prompt)
             source_links = "\n\nSources retrieved by OMNI-X:\n" + "\n".join(f"[{item['reference']}] {item['url']}" for item in sources) if sources else ""
             store.add_message(result_session, "assistant", result.answer + source_links)

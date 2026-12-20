@@ -203,6 +203,7 @@ def test_streamed_tool_call_runs_through_native_runtime(monkeypatch, tmp_path):
     # This fixture exercises tool execution after an explicitly verified probe.
     from omnix.model_probe_scope import gateway_probe_scope
     store.record_model_probe({"model": "local-free", "available": True, "tool_verified": True,
+                              "gateway_scope": gateway_probe_scope(settings), "free": True,
                               "tool_probe_scope": gateway_probe_scope(settings)})
     runtime = AgentRuntime(settings, store, tmp_path)
     chunks, events = [], []

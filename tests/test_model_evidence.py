@@ -36,6 +36,7 @@ def test_desktop_model_list_returns_only_safe_saved_probe_fields(monkeypatch, tm
     save_settings(settings)
     store = Store()
     store.record_model_probe({"model": "fixture-free", "available": True, "tool_verified": True,
+                              "gateway_scope": gateway_probe_scope(settings), "free": True,
                               "tool_probe_scope": gateway_probe_scope(settings),
                               "successes": 1, "latency_ms": 42, "last_error": "private diagnostic"})
     store.db.close()

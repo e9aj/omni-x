@@ -3,6 +3,8 @@ import sys
 import io
 import os
 import pytest
+
+pytestmark = pytest.mark.usefixtures("simulated_restricted_execution")
 from types import SimpleNamespace
 
 from omnix.credentials import CredentialManager

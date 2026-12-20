@@ -6,6 +6,9 @@ import time
 import sys
 import pytest
 
+# Existing lifecycle tests simulate proof; real admission is tested separately.
+pytestmark = pytest.mark.usefixtures("simulated_restricted_execution")
+
 from omnix.tools import PermissionDenied, ToolRegistry, _command_environment
 
 

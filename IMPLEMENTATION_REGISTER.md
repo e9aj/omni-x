@@ -1262,3 +1262,7 @@ The [paired preflight benchmark](scripts/benchmark_worker_staging_preflight.py) 
 ### Hosted startup phase evidence
 
 [Windows run 50624749750](https://github.com/e9aj/omni-x/actions/runs/50624749750) at 0a3a42b recorded 8,490 ms to accessible input, including 7,982 ms in the hidden builder; browser-to-GPU was 5,532 ms. Three fresh-profile samples were 926, 991 and 997 ms, and same-profile samples were 920, 1,049 and 892 ms. These are hosted process/profile samples with uncontrolled OS caches. The ETW capture found 4,118 events with ID zero, which could not distinguish phases. The new decoder reports fixed categories only; hosted validation is pending. Packaged smoke failed on an ambiguous or unavailable owned profile filename control.
+
+### Restricted execution admission
+
+Command and Hermes browser execution now fail closed on every platform until product isolation is verified. Existing lifecycle tests use an explicit simulated proof in unit tests; a separate regression checks the real default denies execution even with approval. Focused tool, browser and LPAC staging tests pass. Local HTML inspection remains available within the existing workspace controls.

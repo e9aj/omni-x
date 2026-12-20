@@ -770,3 +770,7 @@ High - production isolation remains unproven and restricted execution remains di
 ### Hosted startup and acceptance follow-up
 
 Medium - [run 50624749750](https://github.com/e9aj/omni-x/actions/runs/50624749750) failed the strict owned profile filename-control check. No input was sent to an unverified target. The three-second OS-cold target remains unproven. The updated hosted ETW decoder emits only fixed category names and timing counts; no raw trace, event names or payloads are published.
+
+### Cross-platform restricted execution
+
+High - unrestricted shell and browser execution lacked complete OS isolation outside Windows. Both capabilities are now withheld by a fixed product admission gate, with direct calls denied even after approval. No environment or settings override is available. The Windows worker gate and signing pin remain disabled. Verified isolation is required before any future activation.

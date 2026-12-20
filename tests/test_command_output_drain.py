@@ -3,6 +3,8 @@ import os
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("simulated_restricted_execution")
+
 from omnix.tools import ToolRegistry
 
 

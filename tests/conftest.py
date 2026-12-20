@@ -12,6 +12,12 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture
+def simulated_restricted_execution(monkeypatch):
+    """Exercise legacy process lifecycle code with a simulated proof in unit tests only."""
+    monkeypatch.setattr("omnix.restricted_execution.restricted_execution_verified", lambda: True)
+
+
 def _credential_variable(name: str) -> bool:
     upper = name.upper()
     return (upper.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PRIVATE_KEY", "_COOKIE"))

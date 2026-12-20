@@ -18,6 +18,7 @@ from collections import deque
 from pathlib import Path
 
 from .hermes_runtime import hermes_python, installed_hermes_source
+from . import restricted_execution
 from .process_control import terminate_process_tree, wait_owned_process
 
 
@@ -30,11 +31,14 @@ class HermesBrowserAdapter:
 
     @property
     def available(self) -> bool:
-        return bool(os.name != "nt" and self.source and (self.source / "tools" / "browser_use_cli.py").exists())
+        return bool(os.name != "nt" and restricted_execution.restricted_execution_verified()
+                    and self.source and (self.source / "tools" / "browser_use_cli.py").exists())
 
     def execute(self, code: str, timeout_s: int = 120) -> str:
         if not self.available:
-            return "Browser unavailable: configure OMNIX_HERMES_SOURCE to an inspected Hermes checkout."
+            if not self.source or not (self.source / "tools" / "browser_use_cli.py").exists():
+                return "Browser unavailable: configure OMNIX_HERMES_SOURCE to an inspected Hermes checkout."
+            return "Browser unavailable: verified sandbox isolation is required."
         if not self.approver("browser automation: execute approved Hermes browser task"):
             return "Browser denied: explicit approval required"
         if self.cancel_event.is_set():
@@ -99,7 +103,7 @@ class HermesBrowserAdapter:
     def shutdown(self) -> str:
         """Use Hermes' lifecycle cleanup to close managed browser sessions."""
         if not self.available:
-            return "Browser unavailable: configure the managed Hermes backend first"
+            return "Browser unavailable: verified sandbox isolation is required."
         if not self.approver("browser shutdown: close managed browser sessions"):
             return "Browser shutdown denied: explicit approval required"
         if self.cancel_event.is_set():

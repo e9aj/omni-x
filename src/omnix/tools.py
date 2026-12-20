@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .callback_contract import call_with_optional_deadline
+from . import restricted_execution
 from .hermes_browser import HermesBrowserAdapter
 from .native_browser import inspect_html, inspect_html_outline, inspect_html_forms
 from .public_page import fetch_public_html
@@ -93,7 +94,7 @@ class ToolRegistry:
         self.tools["inspect_local_html_outline"] = self.inspect_local_html_outline
         self.tools["inspect_local_html_forms"] = self.inspect_local_html_forms
         self.tools["fetch_public_html"] = self.fetch_public_html
-        if os.name == "nt":
+        if os.name == "nt" or not restricted_execution.restricted_execution_verified():
             self.tools.pop("run_command", None)
         self.browser = HermesBrowserAdapter(approver=self._approve_active, cancel_event=self._stop_signal)
         if self.browser.available:
@@ -230,8 +231,8 @@ class ToolRegistry:
         return f"Wrote {target.relative_to(self.workspace)}"
 
     def run_command(self, command: str) -> str:
-        if os.name == "nt":
-            raise PermissionDenied("command execution is unavailable until Windows sandbox isolation is verified")
+        if os.name == "nt" or not restricted_execution.restricted_execution_verified():
+            raise PermissionDenied("command execution is unavailable until sandbox isolation is verified")
         dangerous = re.compile(r"(^|[;&|])(\s*)(rm\s+-rf|del\s+/s|format\s+|shutdown\s|git\s+reset\s+--hard|remove-item\s+-recurse)", re.IGNORECASE)
         if len(command) > 8_000:
             raise PermissionDenied("command is too long")

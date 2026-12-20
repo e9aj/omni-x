@@ -29,7 +29,7 @@ def test_verified_product_launch_uses_protected_staging(monkeypatch, tmp_path):
         assert pin == "a" * 64
         calls.append(("verify", source))
         return {}
-    monkeypatch.setattr(attestation, "verify_worker_bundle", verify)
+    monkeypatch.setattr(attestation, "prepare_worker_staging", verify)
     monkeypatch.setattr(worker, "_native", lambda: (None, None, None, None))
     monkeypatch.setattr(worker.LpacWorker, "_create_profile", lambda self: setattr(self, "_folder", profile))
     monkeypatch.setattr(stage, "create_runtime_directory", lambda base, *_args: calls.append(("protect", base)) or protected)

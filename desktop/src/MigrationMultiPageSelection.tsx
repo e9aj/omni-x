@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkedMessageWindow, type MessagePassage, type MigrationMessageWindow } from "./migration-message-window";
 import { previewMultiWindowDraft, recheckMultiWindowDraft, type MultiWindowDraft } from "./migration-multi-window";
+import MigrationPassagePlanTransfer from "./MigrationPassagePlanTransfer";
 
 type Selection = { window: MigrationMessageWindow; passages: MessagePassage[] };
 
@@ -132,6 +133,11 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
         <button type="button" disabled={!reviewed} onClick={() => void stage()}>Open reviewed combined draft in Studio</button>
         <button type="button" onClick={() => { setDraft(undefined); setReviewed(false); }}>Discard preview</button>
       </>}
+      <MigrationPassagePlanTransfer path={path} id={id} sha={sha} draft={draft} reviewed={reviewed}
+        disabled={disabled || busy} readPage={read} onRestore={(result) => {
+          setPage(undefined); setSelections(result.pages.map(page => ({ window: page.window, passages: page.passages })));
+          setDraft(result); setReviewed(false); setNotice("");
+        }} />
       <button type="button" onClick={() => { setPage(undefined); setSelections([]); setDraft(undefined); setReviewed(false); setNotice("Local selection cleared."); }}>Clear all selections</button>
     </fieldset>
     {notice && <p role="status">{notice}</p>}

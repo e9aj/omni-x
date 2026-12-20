@@ -50,6 +50,23 @@ const BUCKETS: Array<[FollowUpBucket, string]> = [
   ["date_passed", "Due date passed"], ["today", "Due on review date"], ["upcoming", "Upcoming"],
   ["unscheduled", "No due date"], ["done", "Marked complete"],
 ];
+
+/** Summarise only explicit status choices; untriaged actions stay separate. */
+export function summariseFollowUpTriage(items: MeetingAction[], statuses: FollowUpStatus[], asOf: string) {
+  if (!validFollowUpDate(asOf)) throw new Error("Choose a valid review date.");
+  const selected = items.filter(item => item.reviewed);
+  if (new Set(selected.map(item => item.line)).size !== selected.length ||
+      new Set(statuses.map(item => item.line)).size !== statuses.length ||
+      statuses.some(status => !selected.some(item => item.line === status.line) || !FOLLOW_UP_STATES.includes(status.state))) {
+    throw new Error("Review the action status choices again.");
+  }
+  const counts: Record<FollowUpBucket, number> = { date_passed: 0, today: 0, upcoming: 0, unscheduled: 0, done: 0 };
+  for (const status of statuses) {
+    const item = selected.find(action => action.line === status.line)!;
+    counts[followUpBucket(item.due, status.state, asOf)]++;
+  }
+  return { counts, untriaged: selected.length - statuses.length };
+}
 function escapeText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/([\\`*_{}\[\]()#+\-.!|])/g, "\\$1");

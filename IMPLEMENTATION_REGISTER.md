@@ -1368,3 +1368,7 @@ At 730b905, Security passed and the Linux CI jobs passed. Windows CI and package
 ### 20 December 2026 - Screen region review
 
 Screen Awareness now opens the existing PNG region verification and portable receipt review alongside the prepared export, and can reopen saved evidence without an active screenshot. Six focused checks, TypeScript and the production build passed locally. Packaged interaction remains unverified.
+
+### 20 December 2026 - Meeting follow-up triage
+
+The meeting follow-up review now summarises explicit status choices by due-date bucket and reports actions awaiting a status. Invalid or duplicate choices cannot produce the summary. Focused tests and TypeScript checks passed. No tasks are created or sent by the summary.

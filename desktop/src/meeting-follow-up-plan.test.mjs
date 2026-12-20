@@ -11,7 +11,7 @@ function load(name, deps = {}) {
   return module.exports;
 }
 const register = load("meeting-action-register");
-const { followUpBucket: bucket, validFollowUpDate: valid, prepareMeetingFollowUpPlan: plan, previewFollowUpCarry: carry } =
+const { followUpBucket: bucket, validFollowUpDate: valid, prepareMeetingFollowUpPlan: plan, previewFollowUpCarry: carry, summariseFollowUpTriage: summary } =
   load("meeting-follow-up-plan", { "./meeting-action-register": register });
 assert.equal(valid("2024-02-29"), true);
 assert.equal(valid("2025-02-29"), false);
@@ -25,6 +25,13 @@ assert.throws(() => bucket("", "invented", "2026-12-20"));
 const source = "Action: Review draft | Owner: Alex | Due: 2026-12-19\nAction: Send notes\nAction: Private line";
 const items = register.extractMeetingActionRegister(source).items.map((item, index) => ({ ...item, reviewed: index < 2 }));
 const statuses = [{ line: 1, state: "blocked" }, { line: 2, state: "unknown" }];
+assert.deepEqual(summary(items, statuses, "2026-12-20"), {
+  counts: { date_passed: 1, today: 0, upcoming: 0, unscheduled: 1, done: 0 }, untriaged: 0,
+});
+assert.equal(summary(items, [statuses[0]], "2026-12-20").untriaged, 1);
+assert.throws(() => summary(items, [statuses[0], statuses[0]], "2026-12-20"));
+assert.throws(() => summary(items, [{ line: 3, state: "done" }], "2026-12-20"));
+assert.throws(() => summary(items, statuses, "2026-02-30"));
 const output = plan(items, source, source, statuses, "2026-12-20");
 assert.match(output, /Due date passed/);
 assert.match(output, /No due date/);

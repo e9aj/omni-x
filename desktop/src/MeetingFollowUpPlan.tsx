@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FOLLOW_UP_STATES, prepareMeetingFollowUpPlan, previewFollowUpCarry, type FollowUpCarry, type FollowUpState, type FollowUpStatus } from "./meeting-follow-up-plan";
+import { FOLLOW_UP_STATES, prepareMeetingFollowUpPlan, previewFollowUpCarry, summariseFollowUpTriage, type FollowUpCarry, type FollowUpState, type FollowUpStatus } from "./meeting-follow-up-plan";
 import type { MeetingAction } from "./meeting-action-register";
 import { MeetingFollowUpFile } from "./MeetingFollowUpFile";
 
@@ -25,6 +25,11 @@ export function MeetingFollowUpPlan({ items, source, transcript, onStudio }: {
   const signature = JSON.stringify([actionKey, statuses, asOf]);
   const fresh = !!source && source === transcript;
   const currentPreview = preview?.key === signature ? preview : undefined;
+  let triage: ReturnType<typeof summariseFollowUpTriage> | undefined;
+  if (fresh) {
+    try { triage = summariseFollowUpTriage(items, statuses, asOf); }
+    catch { /* Invalid dates or choices cannot produce a summary. */ }
+  }
   function clear() { setPreview(undefined); setConfirmed(false); setCarry(undefined); setApprovedLines([]); setNotice(""); }
   function saveChoices(next: FollowUpStatus[]) {
     setChoices({ key: actionKey, items: items.map(item => ({ ...item })), source, statuses: next });
@@ -94,6 +99,7 @@ export function MeetingFollowUpPlan({ items, source, transcript, onStudio }: {
     <fieldset disabled={!fresh || !selected.length}>
       <legend>Follow-up triage</legend>
       <label>Review date<input type="date" value={asOf} min="1900-01-01" onChange={event => { setAsOf(event.target.value); clear(); }} /></label>
+      {triage && <p role="status">Triage · {triage.counts.date_passed} due date passed · {triage.counts.today} due on review date · {triage.counts.upcoming} upcoming · {triage.counts.unscheduled} without a due date · {triage.counts.done} complete · {triage.untriaged} awaiting status. Counts use your status choices.</p>}
       {selected.map(item => <label key={item.line}>Line {item.line} · {item.action}
         <select value={statuses.find(status => status.line === item.line)?.state ?? ""} onChange={event => choose(item.line, event.target.value)}>
           <option value="">Choose current status</option>

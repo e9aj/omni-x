@@ -3,6 +3,10 @@ import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 
+// Navigation-clock marker after the application module and its imports have
+// evaluated. Timing diagnostics must never prevent the workspace opening.
+try { performance.mark("omnix-entry-ready"); } catch { /* Timing is optional. */ }
+
 class WorkspaceBoundary extends React.Component<
   { children: React.ReactNode },
   { failed: boolean; generation: number }

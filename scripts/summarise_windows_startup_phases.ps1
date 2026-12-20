@@ -10,6 +10,7 @@ param(
   [long]$PageResponseEndMs = -1,
   [long]$PageDomContentLoadedMs = -1,
   [long]$PageFirstFrameMs = -1,
+  [long]$PageEntryReadyMs = -1,
   [long]$NativePageStartMs = -1,
   [long]$NativePageFinishMs = -1,
   [long]$BuilderUiThreadCpuMs = -1,
@@ -28,7 +29,7 @@ if ($ColdInputMs -lt 0 -or $HiddenWebviewMs -lt 0 -or $BuilderStartMs -lt 0 -or 
 # Native markers use the desktop launch clock. Page timings use the WebView
 # navigation clock and must never be subtracted from native offsets.
 foreach ($value in @($FrontendFrameMs, $FrontendChatMs, $PageResponseEndMs, $PageDomContentLoadedMs,
-    $PageFirstFrameMs, $NativePageStartMs, $NativePageFinishMs, $BuilderUiThreadCpuMs, $BuilderDesktopCpuMs)) {
+    $PageFirstFrameMs, $PageEntryReadyMs, $NativePageStartMs, $NativePageFinishMs, $BuilderUiThreadCpuMs, $BuilderDesktopCpuMs)) {
   if ($value -lt -1 -or $value -gt 120000) { throw 'Startup diagnostic value is invalid' }
 }
 if ($BuilderSystemBusyPercent -lt -1 -or $BuilderSystemBusyPercent -gt 100) { throw 'Startup CPU percentage is invalid' }
@@ -38,6 +39,9 @@ if ($FrontendFrameMs -ge 0 -and $FrontendChatMs -ge 0 -and $FrontendChatMs -lt $
 $pageCount = @(@($PageResponseEndMs, $PageDomContentLoadedMs, $PageFirstFrameMs) | Where-Object { $_ -ge 0 }).Count
 if ($pageCount -ne 0 -and ($pageCount -ne 3 -or $PageResponseEndMs -gt $PageDomContentLoadedMs -or $PageDomContentLoadedMs -gt $PageFirstFrameMs)) {
   throw 'WebView navigation markers are incomplete or unordered'
+}
+if ($PageEntryReadyMs -ge 0 -and ($pageCount -ne 3 -or $PageEntryReadyMs -lt $PageResponseEndMs -or $PageEntryReadyMs -gt $PageDomContentLoadedMs)) {
+  throw 'WebView entry marker is unordered'
 }
 function DiagnosticValue([long]$value) {
   if ($value -lt 0) { return 'unavailable' }
@@ -78,5 +82,6 @@ Write-Output "WebView startup phase summary: cold_accessible_input_ms=$ColdInput
 Write-Output "Native startup markers: frontend_frame_ms=$(DiagnosticValue $FrontendFrameMs) frontend_chat_ms=$(DiagnosticValue $FrontendChatMs) builder_to_frontend_frame_ms=$(DiagnosticDelta $HiddenWebviewMs $FrontendFrameMs) frontend_frame_to_chat_ms=$(DiagnosticDelta $FrontendFrameMs $FrontendChatMs)"
 Write-Output "Native page load: start_ms=$(DiagnosticValue $NativePageStartMs) finish_ms=$(DiagnosticValue $NativePageFinishMs) load_duration_ms=$(DiagnosticDelta $NativePageStartMs $NativePageFinishMs) builder_to_page_finish_ms=$(DiagnosticDelta $HiddenWebviewMs $NativePageFinishMs)"
 Write-Output "WebView navigation timings: response_end_ms=$(DiagnosticValue $PageResponseEndMs) dom_content_loaded_ms=$(DiagnosticValue $PageDomContentLoadedMs) first_frame_ms=$(DiagnosticValue $PageFirstFrameMs) response_to_dom_ms=$(DiagnosticDelta $PageResponseEndMs $PageDomContentLoadedMs) dom_to_frame_ms=$(DiagnosticDelta $PageDomContentLoadedMs $PageFirstFrameMs)"
+Write-Output "WebView entry timing: entry_ready_ms=$(DiagnosticValue $PageEntryReadyMs) response_to_entry_ms=$(DiagnosticDelta $PageResponseEndMs $PageEntryReadyMs) entry_to_frame_ms=$(DiagnosticDelta $PageEntryReadyMs $PageFirstFrameMs)"
 Write-Output "Builder CPU sample: ui_thread_ms=$(DiagnosticValue $BuilderUiThreadCpuMs) desktop_process_ms=$(DiagnosticValue $BuilderDesktopCpuMs) system_busy_percent=$(DiagnosticValue $BuilderSystemBusyPercent) (system-wide; excludes WebView child CPU)"
 Write-Output 'WebView phase offsets are observations, not a causal attribution to WebView, packaging, antivirus or the runner; cold and warm use the unchanged installed-app accessible-input probes.'

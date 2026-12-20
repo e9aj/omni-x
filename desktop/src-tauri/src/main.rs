@@ -1209,6 +1209,7 @@ fn frontend_ready(
     response_end_ms: Option<u32>,
     dom_content_loaded_ms: Option<u32>,
     frame_ms: Option<u32>,
+    entry_ready_ms: Option<u32>,
 ) {
     supervisor_log(&format!(
         "frontend animation frame elapsed_ms={}",
@@ -1223,8 +1224,18 @@ fn frontend_ready(
             supervisor_log(&format!(
                 "frontend page timing response_end_ms={response} dom_content_loaded_ms={dom} first_frame_ms={frame}"
             ));
+            if let Some(entry) = entry_ready_ms.filter(|entry| valid_frontend_entry(response, dom, frame, *entry)) {
+                supervisor_log(&format!(
+                    "frontend entry timing entry_ready_ms={entry} entry_to_frame_ms={}",
+                    frame - entry
+                ));
+            }
         }
     }
+}
+
+fn valid_frontend_entry(response: u32, dom: u32, frame: u32, entry: u32) -> bool {
+    response <= entry && entry <= dom && dom <= frame && frame <= 120_000
 }
 
 #[tauri::command]
@@ -4602,6 +4613,16 @@ mod tests {
     fn close_is_vetoed_during_cleanup_but_allowed_after_exit_authorisation() {
         assert!(super::should_prevent_native_close(false));
         assert!(!super::should_prevent_native_close(true));
+    }
+
+    #[test]
+    fn frontend_entry_timing_requires_ordered_bounded_navigation_offsets() {
+        assert!(super::valid_frontend_entry(10, 500, 600, 400));
+        assert!(super::valid_frontend_entry(10, 500, 600, 10));
+        assert!(!super::valid_frontend_entry(10, 500, 600, 9));
+        assert!(!super::valid_frontend_entry(10, 500, 600, 501));
+        assert!(!super::valid_frontend_entry(10, 500, 499, 400));
+        assert!(!super::valid_frontend_entry(10, 500, 120_001, 400));
     }
 
     #[cfg(windows)]

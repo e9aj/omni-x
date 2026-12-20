@@ -44,6 +44,21 @@ foreach ($bad in @(
   if (-not $rejected) { throw 'Invalid startup comparison was accepted' }
 }
 Write-Host 'Startup control comparison synthetic checks passed'
+
+$summaryArgs = @{
+  ColdInputMs = 3000; HiddenWebviewMs = 2000; BuilderStartMs = 100
+  BackendSpawnMs = 200; RoleOffsets = @('browser=100')
+  PageResponseEndMs = 10; PageDomContentLoadedMs = 500; PageFirstFrameMs = 600
+  PageEntryReadyMs = 400
+}
+$summary = & (Join-Path $PSScriptRoot 'summarise_windows_startup_phases.ps1') @summaryArgs
+if (($summary -join "`n") -notmatch 'entry_ready_ms=400 response_to_entry_ms=390 entry_to_frame_ms=200') {
+  throw 'WebView entry timing calculation failed'
+}
+$summaryArgs.PageEntryReadyMs = 501
+$rejected = $false
+try { & (Join-Path $PSScriptRoot 'summarise_windows_startup_phases.ps1') @summaryArgs | Out-Null } catch { $rejected = $true }
+if (-not $rejected) { throw 'Unordered WebView entry marker was accepted' }
 $threadSamples = @()
 foreach ($round in 1..3) {
   foreach ($mode in @('inline', 'background')) {

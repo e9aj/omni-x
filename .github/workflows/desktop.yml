@@ -639,15 +639,23 @@ jobs:
                 $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $column.Name)
                 $matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
                 $candidates = @()
+                $unreadable = 0
+                $empty = 0
+                $beforeThreshold = 0
                 foreach ($item in $matches) {
                   try {
                     $rect = $item.Current.BoundingRectangle
-                    if ($rect.Width -gt 0 -and $rect.Height -gt 0 -and $rect.Left -ge ($resizedRect.Left + ($actualWidth * $column.Minimum))) {
-                      $candidates += [pscustomobject]@{ Name = $column.Name; Rect = $rect }
-                    }
-                  } catch { }
+                    if ($rect.Width -le 0 -or $rect.Height -le 0) { $empty++; continue }
+                    if ($rect.Left -lt ($resizedRect.Left + ($actualWidth * $column.Minimum))) { $beforeThreshold++; continue }
+                    $candidates += [pscustomobject]@{ Name = $column.Name; Rect = $rect }
+                  } catch { $unreadable++ }
                 }
-                if (-not $candidates) { throw "Responsive layout region unavailable at $($layout.Width)x$($layout.Height): $($column.Name)" }
+                if (-not $candidates) {
+                  # Fixed region names and counts only. Keep the original geometry
+                  # requirements and fail when no qualifying region exists.
+                  Write-Host "Responsive region evidence: region=$($column.Name) matches=$($matches.Count) unreadable=$unreadable empty=$empty before_threshold=$beforeThreshold"
+                  throw "Responsive layout region unavailable at $($layout.Width)x$($layout.Height): $($column.Name)"
+                }
                 $region = $candidates | Sort-Object { $_.Rect.Width } -Descending | Select-Object -First 1
                 $regions += $region
               }

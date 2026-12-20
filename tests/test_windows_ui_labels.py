@@ -40,3 +40,24 @@ def test_packaged_guardian_requires_preview_and_acknowledged_closure():
         "Invoke-DesktopButton 'Import this reviewed report'")
     assert "Guardian report preview saved findings before approval" in journey
     assert "Assert-DesktopCheckboxState $label" in journey
+
+def test_workspace_profile_notice_has_an_accessible_name():
+    ui = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    assert '<p role="status" aria-label={workspaceProfileNotice}>{workspaceProfileNotice}</p>' in ui
+    assert "Find-DesktopTextContaining -fragment $appliedNotice" in journey
+    assert 'No agent or workflow was executed.' in ui
+
+
+def test_responsive_region_diagnostics_preserve_geometry_requirements():
+    workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    start = workflow.index("$regions = @()")
+    end = workflow.index("$bitmap = [System.Drawing.Bitmap]::new", start)
+    checks = workflow[start:end]
+    assert "Name = 'Conversation'; Minimum = 0.15" in checks
+    assert "Name = 'Mission Control'; Minimum = 0.45" in checks
+    assert '$rect.Width -le 0 -or $rect.Height -le 0' in checks
+    assert '$rect.Left -lt ($resizedRect.Left + ($actualWidth * $column.Minimum))' in checks
+    assert '$regions[1].Rect.Width -lt 380' in checks
+    assert 'throw "Responsive layout region unavailable' in checks
+    assert 'Responsive region evidence:' in checks

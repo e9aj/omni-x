@@ -6,6 +6,7 @@ import { BackupNoteRecovery } from "./BackupNoteRecovery";
 import { BackupStageVerify } from "./BackupStageVerify";
 import { BackupRekey } from "./BackupRekey";
 import { BackupArchiveComparison } from "./BackupArchiveComparison";
+import { BackupSessionDifferences } from "./BackupSessionDifferences";
 
 type Review = {
   comparison: {
@@ -51,6 +52,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
     <BackupExport connected={connected} />
     <BackupRekey connected={connected} />
     <BackupArchiveComparison connected={connected} />
+    <BackupSessionDifferences connected={connected} />
     <BackupStage connected={connected} />
     <BackupStageVerify connected={connected} />
     <BackupNoteRecovery connected={connected} />

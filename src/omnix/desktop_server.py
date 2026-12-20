@@ -893,6 +893,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/v1/backup/compare":
                 from .backup_archive_comparison import compare_backup_archives
                 self._json(200, compare_backup_archives(self._body()))
+            elif self.path == "/v1/backup/session-differences":
+                from .backup_session_differences import review_backup_session_differences
+                self._json(200, review_backup_session_differences(self._body(), data_dir() / "omnix.sqlite3"))
             elif self.path == "/v1/backup/rekey":
                 from .backup_rekey_request import rekey_backup_request
                 vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))

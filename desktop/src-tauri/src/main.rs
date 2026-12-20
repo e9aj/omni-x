@@ -1677,6 +1677,27 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_session_differences(archive: String, passphrase: String, offset: usize,
+        archive_sha256: Option<String>, current_sha256: Option<String>) state {
+        let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if archive.is_empty() || archive.len() > 400 || !(12..=1024).contains(&passphrase.chars().count())
+            || offset > 200_000 || !offset.is_multiple_of(50)
+            || archive_sha256.is_some() != current_sha256.is_some() || (offset > 0 && archive_sha256.is_none())
+            || archive_sha256.as_ref().is_some_and(|s| !valid_hash(s))
+            || current_sha256.as_ref().is_some_and(|s| !valid_hash(s))
+        {
+            return Err("invalid session comparison".into());
+        }
+        let mut body = json!({"archive": archive, "passphrase": passphrase, "offset": offset});
+        if let (Some(a), Some(b)) = (archive_sha256, current_sha256) {
+            body["archive_sha256"] = json!(a);
+            body["current_sha256"] = json!(b);
+        }
+        request(&state, "POST", "/v1/backup/session-differences", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_compare(archive_a: String, archive_b: String, passphrase_a: String,
         passphrase_b: String, offset: usize, sha256_a: Option<String>, sha256_b: Option<String>) state {
         let valid_password = |s: &str| (12..=1024).contains(&s.chars().count());
@@ -4413,6 +4434,7 @@ fn main() {
             backend_backup_notes,
             backend_backup_export,
             backend_backup_compare,
+            backend_backup_session_differences,
             backend_backup_rekey,
             backend_backup_stage,
             backend_backup_verify_stage,

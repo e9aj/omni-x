@@ -7,11 +7,13 @@ import MigrationWindowSearch from "./MigrationWindowSearch";
 import MigrationMultiPageSelection from "./MigrationMultiPageSelection";
 import type { MultiWindowDraft } from "./migration-multi-window";
 import MigrationLongMessageReview from "./MigrationLongMessageReview";
+import type { LongMessageDraft } from "./migration-long-message";
 
-export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport, onImportMulti }: {
+export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport, onImportMulti, onImportFragment }: {
   path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
   onImport: (draft: WindowDraft, destination: string) => Promise<void>;
   onImportMulti: (draft: MultiWindowDraft, destination: string) => Promise<void>;
+  onImportFragment: (draft: LongMessageDraft, destination: string) => Promise<void>;
 }) {
   const [windowPage, setWindowPage] = useState<MigrationMessageWindow | null>(null);
   const [passages, setPassages] = useState<MessagePassage[]>([]);
@@ -152,7 +154,7 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
             {message.truncated && <>
               <p className="muted">This preview is limited to the first 20,000 characters.</p>
               <MigrationLongMessageReview path={path} id={source.conversation_id} sha={source.source_sha256}
-                index={windowPage.offset + index} role={message.role} disabled={disabled || busy} onStage={onStage} />
+                index={windowPage.offset + index} role={message.role} disabled={disabled || busy} onStage={onStage} onImport={onImportFragment} />
             </>}
             <label>Message {number} text<textarea className="document-preview" readOnly rows={5} value={message.text}
               onSelect={(event) => {

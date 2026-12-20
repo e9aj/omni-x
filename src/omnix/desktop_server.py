@@ -1134,6 +1134,18 @@ class Handler(BaseHTTPRequestHandler):
                 result = import_reviewed_multi_window(DocumentExtractor(workspace_dir()), vault, body["path"],
                     body["conversation_id"], body["source_sha256"], body["pages"], body["note_sha256"], body["destination"])
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/message-fragment":
+                from .document_intelligence import DocumentExtractor
+                from .migration_message_fragment import import_reviewed_fragment
+                body = self._body()
+                required = {"path", "conversation_id", "source_sha256", "index", "offset", "start", "end", "note_sha256", "destination"}
+                if not isinstance(body, dict) or set(body) != required:
+                    raise ValueError("visible message import request is invalid")
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_reviewed_fragment(DocumentExtractor(workspace_dir()), vault, body["path"],
+                    body["conversation_id"], body["source_sha256"], body["index"], body["offset"], body["start"],
+                    body["end"], body["note_sha256"], body["destination"])
+                self._json(201, result)
             elif self.path == "/v1/brain/import/conversations/message-window":
                 from .document_intelligence import DocumentExtractor
                 from .migration_message_window import import_reviewed_window

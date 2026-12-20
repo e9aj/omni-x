@@ -3,9 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { checkedLongMessageFragment, MESSAGE_FRAGMENT_SIZE, previewLongMessageDraft, recheckLongMessageDraft,
   type LongMessageDraft, type MigrationMessageFragment } from "./migration-long-message";
 
-export default function MigrationLongMessageReview({ path, id, sha, index, role, disabled, onStage }: {
+export default function MigrationLongMessageReview({ path, id, sha, index, role, disabled, onStage, onImport }: {
   path: string; id: string; sha: string; index: number; role: "user" | "assistant"; disabled: boolean;
   onStage: (note: string, title: string) => boolean;
+  onImport: (draft: LongMessageDraft, destination: string) => Promise<void>;
 }) {
   const [fragment, setFragment] = useState<MigrationMessageFragment>();
   const [start, setStart] = useState(0);
@@ -15,12 +16,14 @@ export default function MigrationLongMessageReview({ path, id, sha, index, role,
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [destination, setDestination] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const generation = useRef(0);
   const context = JSON.stringify([path, id, sha, index, role]);
   const latest = useRef({ context, disabled });
   latest.current = { context, disabled };
   useEffect(() => {
-    generation.current++; setFragment(undefined); setDraft(undefined); setReviewed(false); setBusy(false); setNotice("");
+    generation.current++; setFragment(undefined); setDraft(undefined); setReviewed(false); setBusy(false); setNotice(""); setDestination(""); setConfirming(false);
     return () => { generation.current++; };
   }, [context]);
 
@@ -67,7 +70,22 @@ export default function MigrationLongMessageReview({ path, id, sha, index, role,
     } finally { if (ticket === generation.current) setBusy(false); }
   }
   function changeRange(from: number, to: number) {
-    setStart(from); setEnd(to); setDraft(undefined); setReviewed(false); setNotice("");
+    setStart(from); setEnd(to); setDraft(undefined); setReviewed(false); setConfirming(false); setNotice("");
+  }
+  async function importPassage() {
+    if (!draft || !reviewed || disabled || busy || !destination.trim()) return;
+    if (!confirming) { setConfirming(true); return; }
+    const ticket = ++generation.current;
+    const current = () => ticket === generation.current && latest.current.context === context && !latest.current.disabled;
+    setBusy(true); setConfirming(false); setNotice("Rechecking the exact local message…");
+    try {
+      const checked = recheckLongMessageDraft(draft, await read(draft.fragment.offset));
+      if (!current()) return;
+      await onImport(checked, destination.trim());
+      if (current()) { setDraft(undefined); setReviewed(false); setFragment(undefined); setNotice("Import request finished. Check the migration status for its outcome."); }
+    } catch {
+      if (current()) { setDraft(undefined); setReviewed(false); setNotice("The message could not be verified. Review it again."); }
+    } finally { if (ticket === generation.current) setBusy(false); }
   }
   return <details className="candidate">
     <summary>Read beyond the clipped message</summary>
@@ -94,8 +112,12 @@ export default function MigrationLongMessageReview({ path, id, sha, index, role,
       </>}
       {draft && <>
         <label>Exact proposed Studio draft<textarea className="document-preview" readOnly value={draft.note} /></label>
-        <label className="checkbox-row"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} /> I reviewed the complete proposed draft.</label>
+        <label className="checkbox-row"><input type="checkbox" checked={reviewed} onChange={event => { setReviewed(event.target.checked); setConfirming(false); }} /> I reviewed the complete proposed draft.</label>
         <button type="button" disabled={!reviewed} onClick={() => void stage()}>Open reviewed passage in Studio</button>
+        <label>New Brain note path<input value={destination} maxLength={400} placeholder="Imports/long-passage.md" onChange={event => { setDestination(event.target.value); setConfirming(false); }} /></label>
+        {confirming && <p role="status">Create this exact passage at {destination.trim()}? Existing notes will be preserved.</p>}
+        <button type="button" disabled={!reviewed || !destination.trim()} onClick={() => void importPassage()}>{confirming ? "Confirm passage import" : "Review passage import"}</button>
+        {confirming && <button type="button" onClick={() => setConfirming(false)}>Cancel passage import</button>}
         <button type="button" onClick={() => { setDraft(undefined); setReviewed(false); }}>Discard preview</button>
       </>}
       {fragment && <button type="button" onClick={() => { setFragment(undefined); setDraft(undefined); setReviewed(false); setNotice(""); }}>Clear local message review</button>}

@@ -2271,6 +2271,23 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_message_fragment(path: String, conversation_id: String, source_sha256: String,
+        index: u32, offset: u32, start: u32, end: u32, note_sha256: String, destination: String) state {
+        let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256)
+            || !valid_hash(&note_sha256) || index >= 100_000 || offset > 25_000_000 || !offset.is_multiple_of(8000)
+            || end <= start || end > 16_000 || end - start > 8000 || destination.trim().is_empty() || destination.len() > 400 {
+            return Err("visible message import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/message-fragment", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256, "index": index,
+            "offset": offset, "start": start, "end": end, "note_sha256": note_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_import_message_window(path: String, conversation_id: String, source_sha256: String,
         offset: u32, passages: Vec<Value>, note_sha256: String, destination: String) state {
         let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
@@ -4120,6 +4137,7 @@ fn main() {
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,
             backend_brain_import_message_window,
+            backend_brain_import_message_fragment,
             backend_brain_import_multi_window,
             backend_custom_instructions,
             backend_goal_dispatch_window,

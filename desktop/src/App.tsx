@@ -377,7 +377,7 @@ const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comf
 function loadWorkspaceProfiles(): WorkspaceProfile[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(WORKSPACE_PROFILES_KEY) ?? "[]");
-    if (!Array.isArray(value)) return [];
+    if (!Array.isArray(value)) throw new Error("Invalid workspace profiles");
     const profiles = value.flatMap((entry): WorkspaceProfile[] => {
       if (!entry || typeof entry !== "object") return [];
       const candidate = entry as Partial<WorkspaceProfile>;
@@ -420,7 +420,7 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
       ids.add(item.id);
       return true;
     });
-  } catch { return []; }
+  } catch { throw new Error("Saved workspace profiles could not be read. Existing data was left unchanged."); }
 }
 function localPreferences<T>(key: string, fallback: T): T {
   try { const value = localStorage.getItem(key); return value ? { ...(fallback as object), ...(JSON.parse(value) as object) } as T : fallback; }
@@ -515,7 +515,20 @@ export function App() {
   const [diagnosticsError, setDiagnosticsError] = useState("");
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [localResources, setLocalResources] = useState<LocalResourceMetrics>();
-  const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>(loadWorkspaceProfiles);
+  // Saved presets are only used in Appearance. Keep their local parsing off
+  // the initial Chat render and load them before exposing any profile actions.
+  const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>([]);
+  const [workspaceProfilesState, setWorkspaceProfilesState] = useState<"unloaded" | "ready" | "error">("unloaded");
+  function refreshWorkspaceProfiles(): boolean {
+    try {
+      setWorkspaceProfiles(loadWorkspaceProfiles());
+      setWorkspaceProfilesState("ready");
+      return true;
+    } catch {
+      setWorkspaceProfilesState("error");
+      return false;
+    }
+  }
   const newlyImportedProfileIdRef = useRef<string | null>(null);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
@@ -8791,7 +8804,7 @@ export function App() {
           <section className="panel panel-settings">
             <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
             <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; setSettingsTab(tab); }}>{tab}</button>)}
+              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; if (tab === "Appearance" && workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); setSettingsTab(tab); }}>{tab}</button>)}
             </div>
             {settingsTab === "Profile" ? <FeatureLoadBoundary feature="Profile settings"><Suspense fallback={<p role="status">Loading profile settings…</p>}><ProfileSettings
               profile={profile} updateProfile={updateProfile} handleProfilePicture={handleProfilePicture}
@@ -8817,7 +8830,9 @@ export function App() {
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.contextVisible} onChange={(event) => updateAppearance("contextVisible", event.target.checked)} /> Show Mission Control panel by default</label>
                 <label className="checkbox-row"><input type="checkbox" checked={appearance.reducedMotion} onChange={(event) => updateAppearance("reducedMotion", event.target.checked)} /> Reduce interface motion</label>
                 <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
-                <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
+                {workspaceProfilesState !== "ready" ? <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3>
+                  {workspaceProfilesState === "error" ? <><p role="alert">Saved workspace profiles could not be read. Existing data was left unchanged.</p><button type="button" onClick={refreshWorkspaceProfiles}>Retry loading profiles</button></> : <p role="status">Loading workspace profiles…</p>}
+                </section> : <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
                   <section className="workspace-profile-import" aria-label="Import workspace profile">
@@ -8853,12 +8868,11 @@ export function App() {
                         reasoning: profile.defaultReasoning === "low" || profile.defaultReasoning === "high" ? profile.defaultReasoning : "standard",
                       }} onSaved={() => {
                         ++workspaceProfileImportRevisionRef.current;
-                        setWorkspaceProfiles(loadWorkspaceProfiles());
-                        setWorkspaceProfileNotice("Updated the saved workspace profile on this device.");
+                        if (refreshWorkspaceProfiles()) setWorkspaceProfileNotice("Updated the saved workspace profile on this device.");
                       }} />
                     </Suspense></FeatureLoadBoundary>
                   </article>)}
-                </section>
+                </section>}
               </div>
               <FeatureLoadBoundary feature="Custom instructions"><Suspense fallback={<p role="status">Loading custom instructions…</p>}><CustomInstructions connected={status.connected} disabled={running || !!queuedDraftId} onStage={stageCustomInstructions} /></Suspense></FeatureLoadBoundary>
             </section> : settingsTab === "Diagnostics" ? <div className="settings-workbench" aria-label="Diagnostics Centre">

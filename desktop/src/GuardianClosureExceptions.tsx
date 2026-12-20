@@ -3,9 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
 import { parseSecurityClosureReview, type SecurityClosureReview } from "./security-closure-review";
 import { guardianClosureExceptions } from "./guardian-closure-exceptions";
+import GuardianClosureHandoff from "./GuardianClosureHandoff";
 
-export default function GuardianClosureExceptions({ assessment, review, disabled, onFocus }: {
+export default function GuardianClosureExceptions({ assessment, review, disabled, onFocus, onStage }: {
   assessment: SecurityAssessment; review: SecurityClosureReview; disabled: boolean; onFocus: (id: string) => void;
+  onStage: (text: string) => boolean;
 }) {
   const [rows, setRows] = useState<ReturnType<typeof guardianClosureExceptions> | null>(null);
   const [page, setPage] = useState(0);
@@ -60,6 +62,7 @@ export default function GuardianClosureExceptions({ assessment, review, disabled
         <span> Page {page + 1} of {Math.ceil(rows.length / pageSize)} </span>
         <button type="button" disabled={(page + 1) * pageSize >= rows.length || disabled} onClick={() => setPage(page + 1)}>Next exceptions</button>
       </div>}
+      <GuardianClosureHandoff assessment={assessment} review={review} exceptions={rows} disabled={disabled} onStage={onStage} />
     </> : <p>No closure exceptions in this reviewed snapshot.</p>)}
     {notice && <p role="alert">{notice}</p>}
   </details>;

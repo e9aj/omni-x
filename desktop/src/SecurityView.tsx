@@ -404,7 +404,7 @@ export default function SecurityView({
                     <h4>Closure review</h4>
                     <p>{securityClosureReview.total_findings} saved finding(s) · {securityClosureReview.unresolved_count} unresolved · {securityClosureReview.critical_or_high_unresolved_count} critical or high unresolved · {securityClosureReview.accepted_reviews_due_count} accepted-risk review(s) due · {securityClosureReview.fixed_count} owner-marked fixed.</p>
                     <p className="muted">As of {securityClosureReview.as_of_utc} UTC. These are saved assessor states, not independently verified outcomes. Unresolved findings and due risk reviews remain visible in the closed report.</p>
-                    <GuardianClosureExceptions assessment={selectedSecurityAssessment} review={securityClosureReview} disabled={!status.connected || securityBusy} onFocus={focusSecurityFinding} />
+                    <GuardianClosureExceptions assessment={selectedSecurityAssessment} review={securityClosureReview} disabled={!status.connected || securityBusy} onFocus={focusSecurityFinding} onStage={stageGuardianTask} />
                     <label><input type="checkbox" checked={securityClosureAcknowledged} disabled={securityBusy} onChange={(event) => setSecurityClosureAcknowledged(event.target.checked)} /> I reviewed these counts and acknowledge that closing this record does not resolve outstanding findings or accepted-risk reviews.</label>
                     <button type="button" disabled={!status.connected || securityBusy || !securityClosureAcknowledged} onClick={() => void changeSecurityAssessmentState(selectedSecurityAssessment, "closed")}>Close this reviewed record</button>
                   </section>}

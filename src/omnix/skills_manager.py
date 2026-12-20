@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 from .config import data_dir
 from .skills import Skill, skill_roots
+from .skill_package_drift import package_drift
 from .native_browser import _windows_final_path
 
 
@@ -383,7 +384,8 @@ class SkillsManager:
         record = next((item for item in self.browse(only_name=name) if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")
-        return {"name": name, **_package_snapshot(Path(record.path))}
+        snapshot = _package_snapshot(Path(record.path))
+        return {"name": name, **snapshot, "review_drift": package_drift(self.state.get(name), snapshot)}
 
     def validate_enable(self, name: str, expected_hash: str | None) -> dict[str, Any]:
         """Check immediately before approval, and repeat before state changes."""

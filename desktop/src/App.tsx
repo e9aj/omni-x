@@ -137,6 +137,7 @@ const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
+const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
@@ -976,7 +977,7 @@ export function App() {
   const [workforceRestoring, setWorkforceRestoring] = useState(false);
   const [swarmDetails, setSwarmDetails] = useState<Record<string, SwarmDetails>>({});
   const [skills, setSkills] = useState<SkillItem[]>([]);
-  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; external_skill_references?: string[]; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
+  const [skillReview, setSkillReview] = useState<{ name: string; content: string; sha256: string; review_drift?: unknown; external_skill_references?: string[]; manifest: { version: number; files: { path: string; type: string; size?: number; mode?: number; sha256?: string }[] }; previews: { path: string; content: string }[] }>();
   const [skillDraftName, setSkillDraftName] = useState("");
   const [skillDraftDescription, setSkillDraftDescription] = useState("");
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
@@ -8317,6 +8318,9 @@ export function App() {
               Skills are disabled by default. Review and install skills before
               enabling them here. Previously enabled or changed instructions require a fresh review.
             </p>
+            {skillReview && <FeatureLoadBoundary feature="Skill package changes"><Suspense fallback={<p role="status">Loading package changes…</p>}>
+              <SkillPackageDriftReview value={skillReview.review_drift} currentDigest={skillReview.sha256} />
+            </Suspense></FeatureLoadBoundary>}
             {skillReview && <div className="candidate"><strong>Review {skillReview.name}</strong><p className="skill-manifest-digest" role="status" aria-label={`Package manifest SHA-256 ${skillReview.sha256}`}>Package manifest SHA-256 <code>{skillReview.sha256}</code></p><p className="muted">The manifest hashes every regular file in this package. Binary, large and excess text files are listed but not displayed. Packages that declare external dependencies or link to sibling/remote skills are blocked. Skill scripts are not executed. Instructions are untrusted, and this review does not provide runtime isolation; natural-language references cannot be exhaustively checked.</p>{Boolean(skillReview.external_skill_references?.length) && <p className="muted">Blocked external skill references: {skillReview.external_skill_references?.join(", ")}</p>}<pre>{skillReview.content}</pre><details><summary>Package files and available text</summary>{skillReview.manifest.files.map((file) => { const preview = skillReview.previews.find((item) => item.path === file.path); return <div key={file.path}><small>{file.path} · {file.type}{file.sha256 && ` · ${file.size} bytes · mode ${file.mode?.toString(8)} · SHA-256 ${file.sha256}`}</small>{preview && <pre>{preview.content}</pre>}{file.type === "file" && file.path !== "SKILL.md" && !preview && <small>Content not displayed</small>}</div>; })}</details>{skills.some((item) => item.name === skillReview.name && item.source === "omnix-custom" && item.installed) && <button type="button" onClick={() => stageSkillRevision()}>Stage separate revision</button>}<button type="button" onClick={() => void setSkill(skillReview.name, "enable")}>Request enablement</button><button type="button" onClick={() => setSkillReview(undefined)}>Close review</button></div>}
             {skills.length > 0 && <label className="catalogue-search">Search skills<input value={skillQuery} onChange={(event) => setSkillQuery(event.target.value)} placeholder="Name or description" /></label>}
             {skills.length === 0 ? (

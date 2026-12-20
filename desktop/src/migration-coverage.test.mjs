@@ -8,13 +8,19 @@ const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
 const { parseMigrationCoverage, migrationCoverageReport, truncatedMigrationConversation } = module.exports;
 const hash = "a".repeat(64);
-const reasons = (invalid_row = 0, unsupported_structure = 0, ambiguous_branch = 0, no_visible_text = 0) =>
-  ({ invalid_row, unsupported_structure, ambiguous_branch, no_visible_text });
+const reasons = (invalid_row = 0, unsupported_structure = 0, ambiguous_branch = 0, no_visible_text = 0, media_only = 0) =>
+  ({ invalid_row, unsupported_structure, ambiguous_branch, no_visible_text, media_only });
 const valid = { source_sha256: hash, rows: 201, supported: 2, skipped: 199, truncated: 1,
   pages: [{ offset: 0, rows: 200, supported: 1, truncated: 0, exclusions: reasons(198, 1),
     skipped_rows: [{ index: 1, reason: "unsupported_structure" }, ...Array.from({ length: 198 }, (_, index) => ({ index: index + 2, reason: "invalid_row" }))], truncated_rows: [] },
     { offset: 200, rows: 1, supported: 1, truncated: 1, exclusions: reasons(), skipped_rows: [], truncated_rows: [200] }] };
 assert.deepEqual(parseMigrationCoverage(valid, hash), valid);
+const mediaOnly = { source_sha256: hash, rows: 1, supported: 0, skipped: 1, truncated: 0,
+  pages: [{ offset: 0, rows: 1, supported: 0, truncated: 0, exclusions: reasons(0, 0, 0, 0, 1),
+    skipped_rows: [{ index: 0, reason: "media_only" }], truncated_rows: [] }] };
+assert.deepEqual(parseMigrationCoverage(mediaOnly, hash), mediaOnly);
+assert.deepEqual(JSON.parse(migrationCoverageReport(mediaOnly, "media_only")).rows,
+  [{ source_row: 1, reason: "media_only" }]);
 assert.deepEqual(parseMigrationCoverage({ source_sha256: hash, rows: 0, supported: 0, skipped: 0, truncated: 0, pages: [] }, hash).pages, []);
 for (const invalid of [
   { ...valid, source_sha256: "b".repeat(64) }, { ...valid, skipped: 0 }, { ...valid, truncated: 3 },

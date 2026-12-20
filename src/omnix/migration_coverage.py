@@ -8,7 +8,7 @@ from .conversation_migration import (
     _parse_conversation,
 )
 
-EXCLUSION_REASONS = ("invalid_row", "unsupported_structure", "ambiguous_branch", "no_visible_text")
+EXCLUSION_REASONS = ("invalid_row", "unsupported_structure", "ambiguous_branch", "no_visible_text", "media_only")
 
 
 def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:

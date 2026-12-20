@@ -3,6 +3,7 @@ export const MIGRATION_EXCLUSION_LABELS = {
   unsupported_structure: "Unsupported or invalid conversation structure",
   ambiguous_branch: "Missing or ambiguous active branch",
   no_visible_text: "No supported visible user or assistant text",
+  media_only: "Recognised media without visible text (media is not imported)",
 } as const;
 export type MigrationExclusion = keyof typeof MIGRATION_EXCLUSION_LABELS;
 export type MigrationExclusions = Record<MigrationExclusion, number>;

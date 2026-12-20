@@ -262,7 +262,7 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
     if len(content.encode("utf-8")) > 5_000_000:
         raise ConversationImportError("selected conversation exceeds the Brain note size limit")
     if not messages:
-        return excluded("no_visible_text")
+        return excluded("media_only" if omitted_media_blocks else "no_visible_text")
     preview_source = re.sub(r"\s+", " ", " ".join(entry[3] for entry in messages)).strip()
     return ImportedConversation(ident, title, preview_source[:400], len(messages), content,
                                 len(preview_source) > 400, truncated, visible_match, omitted_media_blocks)

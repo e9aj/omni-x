@@ -35,7 +35,7 @@ PRODUCT_LPAC_RUNTIME_VERIFIED = False
 class ImmutableRuntimeError(LpacUnavailable):
     """A fixed diagnostic category, with no paths or native error text."""
 
-    CATEGORIES = frozenset({"profile", "directory", "staging", "launch", "access",
+    CATEGORIES = frozenset({"profile", "directory", "staging", "launch", "access", "network_boundary",
                             "cleanup", "worker_boot", "native_compile", "host_control", "native_boundary",
                             "token_boundary"})
 
@@ -144,6 +144,7 @@ def _native():
     bind(advapi, "ConvertSidToStringSidW", wintypes.BOOL, c_void_p, POINTER(c_void_p))
     bind(advapi, "FreeSid", c_void_p, c_void_p)
     bind(advapi, "EqualSid", wintypes.BOOL, c_void_p, c_void_p)
+    bind(advapi, "IsValidSid", wintypes.BOOL, c_void_p)
     bind(advapi, "OpenProcessToken", wintypes.BOOL, c_void_p, wintypes.DWORD, POINTER(c_void_p))
     bind(advapi, "GetTokenInformation", wintypes.BOOL, c_void_p, wintypes.DWORD, c_void_p,
          wintypes.DWORD, POINTER(wintypes.DWORD))
@@ -154,6 +155,8 @@ def _native():
          POINTER(_GenericMapping), c_void_p, POINTER(wintypes.DWORD),
          POINTER(wintypes.DWORD), POINTER(wintypes.BOOL))
     bind(kernel, "LocalFree", c_void_p, c_void_p)
+    bind(kernel, "GetProcessHeap", c_void_p)
+    bind(kernel, "HeapFree", wintypes.BOOL, c_void_p, wintypes.DWORD, c_void_p)
     bind(ole32, "CoTaskMemFree", None, c_void_p)
     bind(kernel, "CloseHandle", wintypes.BOOL, c_void_p)
     bind(kernel, "GetSystemWindowsDirectoryW", wintypes.UINT, wintypes.LPWSTR, wintypes.UINT)
@@ -578,6 +581,11 @@ class LpacWorker:
                              "worker token boundaries are incomplete")
                 except Exception:
                     raise ImmutableRuntimeError("token_boundary") from None
+                from .windows_lpac_network_policy import verify_no_loopback_exemption
+                try:
+                    verify_no_loopback_exemption(self._sid, kernel, self._advapi)
+                except Exception:
+                    raise ImmutableRuntimeError("network_boundary") from None
             if self._runtime_stage_root is not None:
                 from .windows_lpac_runtime_stage import verify_runtime_access
                 try:

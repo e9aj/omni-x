@@ -40,9 +40,11 @@ def test_capture_cannot_run_without_hosted_immutable_gate(tmp_path, monkeypatch)
         LpacWorker("unused.exe", capture_token_boundaries=1)
 
 
-@pytest.mark.parametrize("result", [(), ("file_read",), None, "invalid", RuntimeError("private error")])
+@pytest.mark.parametrize("result", [(), ("file_read",), None, "invalid", RuntimeError("private error"),
+                                    ("file_read", "file_write", "process_create_thread", "process_vm_write")])
 def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypatch, tmp_path, result):
     from omnix import windows_lpac_token_probe as token
+    from omnix import windows_lpac_network_policy as network
     from omnix import windows_lpac_worker as worker
 
     events = []
@@ -77,6 +79,11 @@ def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypa
     monkeypatch.setattr(worker, "_verified_lpac_token", lambda *_args: None)
     monkeypatch.setattr(worker, "_system_directories", lambda *_args: (tmp_path, tmp_path / "System32"))
     monkeypatch.setattr(token, "probe_worker_token", probe)
+    def reject_network(*_args):
+        events.append("network_checked")
+        raise RuntimeError("synthetic policy unavailable")
+
+    monkeypatch.setattr(network, "verify_no_loopback_exemption", reject_network)
     instance = LpacWorker.__new__(LpacWorker)
     instance._kernel = Kernel()
     instance._advapi = object()
@@ -87,8 +94,10 @@ def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypa
     instance._folder = tmp_path
     with pytest.raises(worker.ImmutableRuntimeError) as error:
         instance._launch("synthetic.exe", (), None)
-    assert error.value.category == "token_boundary"
-    assert events == ["suspended", "token_checked", "attributes_closed"]
+    complete = result == token.REQUIRED_TOKEN_BOUNDARIES
+    assert error.value.category == ("network_boundary" if complete else "token_boundary")
+    assert events == (["suspended", "token_checked"] + (["network_checked"] if complete else [])
+                      + ["attributes_closed"])
 
 
 @pytest.mark.parametrize("failure", [None, "host_denied", "worker_allowed", "access_error"])

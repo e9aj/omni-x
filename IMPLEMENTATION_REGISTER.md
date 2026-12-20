@@ -1434,3 +1434,9 @@ The exact bf1350b full Python and frontend build validations are running in a se
 Pinned-conversation storage is now read after a workspace frame and a subsequent task. Pin editing remains disabled until the read completes, and storage failures retain the existing recovery controls. Three scheduler tests and TypeScript passed. This removes one synchronous bounded storage read from initial render. The effect on accessible-input latency has not been measured.
  
 Migration also exports a reviewed worklist of skipped and truncated source positions with fixed reasons and the source fingerprint. The save rechecks the source coverage and excludes titles and conversation text. Focused tests and TypeScript passed.
+
+### 20 December 2026 - Interleaved hosted evidence
+
+The [9b23bbc Windows run](https://github.com/e9aj/omni-x/actions/runs/50690215780) completed the interleaved startup comparison. Fresh product/control input medians were 991/846 ms and reused-profile medians were 925/613 ms. Builder median differences were -31/+12 ms. OS caches and runner load were uncontrolled. These samples do not establish OS-cold latency or an improvement from the subsequent pin deferral.
+
+The native activation probe still returned access denied in LPAC, while the host succeeded. Its separately filtered side-by-side trace contained zero lines. Packaged acceptance failed at the native filename edit lookup and actual LPAC worker gates. The next run records fixed dialog class and control counts on lookup failure without logging names or paths. [Security](https://github.com/e9aj/omni-x/actions/runs/50690215771) passed.

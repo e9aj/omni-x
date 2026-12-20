@@ -29,7 +29,17 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
   $labelled = Count-Matches ([System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($name, 'File name:'),
     [System.Windows.Automation.PropertyCondition]::new($type, $edit)))
-  return "host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled"
+  $editCount = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($type, $edit))
+  $comboCount = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($type, [System.Windows.Automation.ControlType]::ComboBox))
+  $class = 'unavailable'
+  try {
+    $class = switch ([string]$dialog.Current.ClassName) {
+      '#32770' { 'common_dialog' }
+      'ApplicationFrameWindow' { 'application_frame' }
+      default { 'other' }
+    }
+  } catch { }
+  return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount"
 }
 
 function Get-OmnixDialogFilenameControl($dialog) {
@@ -158,7 +168,8 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
       $category = if ($nativeResult -in @('invalid_value', 'dialog_identity', 'edit_missing', 'edit_ambiguous',
           'identity_before_write', 'write_failed', 'identity_after_write', 'read_failed', 'value_mismatch',
           'identity_after_read')) { $nativeResult } else { 'unavailable' }
-      throw "The owned native dialog filename could not be verified ($category)"
+      $evidence = Get-OmnixDialogFilenameEvidence $dialog
+      throw "The owned native dialog filename could not be verified ($category; $evidence)"
     }
     if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
         [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {

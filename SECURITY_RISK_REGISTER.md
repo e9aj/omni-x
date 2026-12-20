@@ -866,3 +866,9 @@ Guardian report inspection uses the exact backend-previewed SHA-256 and bounded 
 ### 20 December 2026 - Deferred pin recovery and migration worklists
 
 The deferred pin read remains read-only and pin edits stay disabled until a valid snapshot is available. The migration worklist is unencrypted metadata and requires explicit review before saving a new file. P0-06 remains open until comparable hosted startup measurements establish any effect. Production LPAC restrictions remain disabled.
+
+### 20 December 2026 - Hosted startup and native dialog evidence
+
+P0-05 remains high and blocked. The native activation trace contained no records for the filtered probe, so the underlying Windows denial remains unidentified. The actual packaged workers failed their gates. P0-06 remains open. The [interleaved Windows run](https://github.com/e9aj/omni-x/actions/runs/50690215780) measured fresh product/control input medians of 991/846 ms and reused medians of 925/613 ms without control of OS caches or runner load.
+
+The file-dialog diagnostic adds only fixed class categories and bounded control counts on failure. It retains exact ownership and foreground verification.

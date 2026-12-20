@@ -138,6 +138,7 @@ const MigrationMultiWindowRecovery = lazy(() => import("./MigrationMultiWindowRe
 const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MigrationImportPreflight = lazy(() => import("./MigrationImportPreflight"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
+const MarkdownLinkReview = lazy(() => import("./MarkdownLinkReview").then((module) => ({ default: module.MarkdownLinkReview })) );
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
@@ -7924,6 +7925,10 @@ export function App() {
                     disabled={markdownMigrationBusy || studioSaving} onStage={stageReviewedLocalDraft} />
                 </Suspense></FeatureLoadBoundary>
                 {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
+                <Suspense fallback={<p role="status">Loading link review…</p>}><MarkdownLinkReview
+                  key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}:${markdownMigrationPreview.offset}`}
+                  path={markdownMigrationPath.trim()} page={markdownMigrationPreview} destination={markdownMigrationDestination}
+                  disabled={!status.connected || markdownMigrationBusy || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense>
                 <Suspense fallback={<p role="status">Loading page selection…</p>}><MarkdownPageSelection key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}`}
                   path={markdownMigrationPath.trim()} sourceSha256={markdownMigrationPreview.source_sha256}
                   characters={markdownMigrationPreview.characters} viewedPage={markdownMigrationPreview.offset / 8_000 + 1} mode={markdownSelectionMode}

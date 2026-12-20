@@ -876,3 +876,7 @@ The file-dialog diagnostic adds only fixed class categories and bounded control 
 ### 20 December 2026 - Isolation and startup evidence
 
 P0-05 remains high and blocked. The hosted native activation probe returned access denied and the filtered activation trace yielded no records. The actual packaged workers failed to load. The new per-worker trace is diagnostic only. Restricted execution remains disabled. P0-06 remains open for OS-cold startup. Hosted fresh-profile measurements do not control OS caches. The daff71b Security workflow passed.
+
+### 20 December 2026 - Exact hosted loader evidence
+
+[daff71b CI](https://github.com/e9aj/omni-x/actions/runs/50692533117) and [Security](https://github.com/e9aj/omni-x/actions/runs/50692533144) passed. [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/50692533165) failed packaged smoke and actual worker gates. Both Python images mapped and unmapped. The trace recorded no denied DLL file request and the side-by-side summary contained no error. The separate narrow worker debugger captured no loader status for either worker. Activation-context denial remains a candidate, not a proven production cause. P0-05 remains high and blocked. Restricted execution stays disabled. The trace window now excludes the protocol suite, which still runs with its original gate.

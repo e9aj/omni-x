@@ -1446,3 +1446,7 @@ The native activation probe still returned access denied in LPAC, while the host
 Migration differences can be copied into a separate reviewed draft. Workflow skill inspection checks source freshness. Stopping and queuing a revised request preserves explicitly selected attachments and rejects mixed selections before stopping. Screen comparison can populate editable changed-pixel bounds. Focused tests and TypeScript passed. The bb6e3f1 frontend suite passed 333 tests and its production build succeeded.
 
 The per-worker hosted loader trace now attributes bounded diagnostic categories separately to Guardian and the broker. Production isolation remains unproven.
+
+### 20 December 2026 - Controlled trial and browser review
+
+Controlled trial comparisons now display verified provider input and output token counts separately. Local Nemotron readiness displays saved thinking and streaming usage settings. Browser excerpt review supports literal search and match navigation without additional requests. Focused tests and TypeScript passed. The a6a5a09 frontend suite passed 335 tests and its production build succeeded. Rust tests passed 50 with one ignored, and Clippy passed.

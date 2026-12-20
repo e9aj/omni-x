@@ -132,3 +132,19 @@ def test_worker_loader_evidence_is_attributed_separately(tmp_path, monkeypatch, 
         assert '"failure_status_candidate": "guardian"' in output
         assert '"failure_status_candidate": "--provider-broker-worker"' in output
     assert "private diagnostic text" not in output
+
+def test_hosted_trace_excludes_protocol_suite_without_skipping_its_gate():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+    names = [
+        "Start bounded LPAC loader file and registry trace",
+        "Validate actual packaged worker LPAC boot with synthetic input",
+        "Validate packaged Guardian LPAC worker with synthetic source",
+        "Stop bounded LPAC loader File I/O trace",
+        "Decode worker file requests with Microsoft TraceEvent",
+        "Validate actual packaged LPAC worker protocol boundaries",
+    ]
+    offsets = [workflow.index(f"      - name: {name}\n") for name in names]
+    assert offsets == sorted(offsets)
+    protocol = workflow[offsets[-1] + len(f"      - name: {names[-1]}"):].split("      - name:", 1)[0]
+    assert "if: always()" in protocol
+    assert "run: python scripts/check_packaged_lpac_protocol_boundaries.py" in protocol

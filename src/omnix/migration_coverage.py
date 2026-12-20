@@ -24,6 +24,7 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
         page_supported = page_truncated = 0
         reasons = dict.fromkeys(EXCLUSION_REASONS, 0)
         skipped_rows = []
+        truncated_rows = []
         page = rows[offset:offset + MAX_LISTED_CONVERSATIONS]
         for index, row in enumerate(page, offset):
             exclusions: list[str] = []
@@ -31,6 +32,8 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
             if parsed:
                 page_supported += 1
                 page_truncated += int(parsed.import_truncated)
+                if parsed.import_truncated:
+                    truncated_rows.append(index)
             else:
                 reason = exclusions[0]
                 reasons[reason] += 1
@@ -40,6 +43,7 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
         supported += page_supported
         truncated += page_truncated
         pages.append({"offset": offset, "rows": len(page), "supported": page_supported,
-                      "truncated": page_truncated, "exclusions": reasons, "skipped_rows": skipped_rows})
+                      "truncated": page_truncated, "exclusions": reasons, "skipped_rows": skipped_rows,
+                      "truncated_rows": truncated_rows})
     return {"source_sha256": digest, "rows": len(rows), "supported": supported,
             "skipped": len(rows) - supported, "truncated": truncated, "pages": pages}

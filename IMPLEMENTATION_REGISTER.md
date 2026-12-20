@@ -1422,3 +1422,9 @@ The focused queue and skill suites passed 27 tests with one skipped. Long-plan t
 Matched Goal checks with sensitive evidence now pause the exact bound milestone for owner review without retaining evidence in the acknowledgement. Two saved Screen checkpoints can be compared locally and selected changes handed to Studio or applied to the recovered draft. Focused Goal and LPAC tests passed 28 tests, the Screen comparison test and TypeScript passed. The full Python suite at ae33d17 passed 2683 tests with 51 skipped.
 
 The hosted startup experiment interleaves three fresh and reused-profile product/control pairs. The native LPAC activation probe can collect a separately filtered, path-free side-by-side summary. Both hosted experiments remain unverified until the exact-head Windows run completes. The earlier trace does not identify the denied Windows resource.
+
+### 20 December 2026 - Guardian report inspection and skill overlap
+
+Guardian now offers a local, digest-bound, paginated view of reported rules and severities before importing Bandit or SARIF findings. The preview excludes messages and source paths. The two focused frontend tests and TypeScript passed. Skill selection review shows other enabled name matches without loading their instructions. Seven focused Python tests and TypeScript passed. Goal sensitive-evidence pause tests also cover stale digests and repeated calls.
+
+The exact bf1350b full Python and frontend build validations are running in a separate checkout. Hosted validation is pending. These checks do not establish production LPAC isolation.

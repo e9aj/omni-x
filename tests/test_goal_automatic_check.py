@@ -204,3 +204,23 @@ def test_matched_sensitive_result_pauses_without_retaining_evidence(tmp_path, mo
         assert len(store.jobs()) == 1
     finally:
         service.close(); store.db.close()
+
+
+def test_sensitive_pause_rejects_changed_result_and_advanced_goal(tmp_path, monkeypatch):
+    import hashlib
+    from omnix.goal_failed_check_review import pause_sensitive_check
+    store = Store(tmp_path / "sensitive-race.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal = configure(store, store.create_goal("Review local outputs", [CRITERION, "Review status"]))
+        result = '{"status":"ready","note":"api_key=synthetic-secret"}'
+        job, settled = completed_first(store, service, goal, result)
+        step = settled["steps"][0]
+        assert pause_sensitive_check(store, goal["id"], step["id"], job, "0" * 64) is None
+        assert store.get_goal(goal["id"])["state"] == "active"
+        digest = hashlib.sha256(result.encode()).hexdigest()
+        assert pause_sensitive_check(store, goal["id"], step["id"], job, digest)["state"] == "paused"
+        assert pause_sensitive_check(store, goal["id"], step["id"], job, digest) is None
+    finally:
+        service.close(); store.db.close()

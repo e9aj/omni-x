@@ -858,3 +858,7 @@ P0-05 remains high and blocked. The [7448729 hosted comparison](https://github.c
 P0-05 remains high and blocked. Native host/LPAC comparisons show CreateActCtxW access denied even for a minimal manifest, with no established denied resource. The new hosted trace targets the native activation probe during execution and emits fixed stage counts only. No capabilities, ACLs or restricted execution controls were relaxed.
 
 P0-06 remains open. Interleaved measurements reduce time-order bias while leaving OS caches, antivirus and runner load uncontrolled. No sub-three-second OS-cold guarantee is established. Local checkpoint comparison requires reviewed selection and retains private-pattern checks. Goal sensitive evidence pauses without copying its content into the event.
+
+### 20 December 2026 - Review of imported findings
+
+Guardian report inspection uses the exact backend-previewed SHA-256 and bounded rule metadata. It excludes raw messages, code and paths from the new display. Import continues to recheck the digest and current authorisation. Source claims remain unverified. P0-05 and P0-06 retain their existing open status pending hosted evidence.

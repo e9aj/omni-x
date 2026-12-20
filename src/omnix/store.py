@@ -416,6 +416,26 @@ class Store:
         return {"goal_id": ident, "step_index": step_index, "step_id": step["id"], "job_id": step["job_id"],
                 "revised_criterion": draft, "disclosure": "Editable local draft from the owner rejection. Saving includes this text in future provider prompts. No task was queued."}
 
+    def _require_goal_unstarted_reservation_locked(self, ident, step):
+        reservation = step.get("_unstarted_reservation")
+        if (not isinstance(reservation, dict) or set(reservation) != {"job_id", "step_id", "attempt"}
+                or reservation["step_id"] != step["id"] or type(reservation["attempt"]) is not int
+                or reservation["attempt"] != step["attempts"] or not 1 <= reservation["attempt"] <= 3
+                or not isinstance(reservation["job_id"], str)):
+            raise ValueError("goal unstarted reservation is invalid; owner review required")
+        previous = self.db.execute("SELECT state,error,attempts,started,parent_job_id,policy_json FROM jobs WHERE id=?",
+                                   (reservation["job_id"],)).fetchone()
+        try:
+            policy = json.loads(previous["policy_json"] or "{}") if previous else None
+        except (TypeError, ValueError):
+            policy = None
+        children = self.db.execute("SELECT 1 FROM jobs WHERE parent_job_id=? LIMIT 1", (reservation["job_id"],)).fetchone()
+        if (not previous or previous["state"] != "cancelled" or previous["error"] != "cancelled by user"
+                or previous["attempts"] != 0 or previous["started"] is not None or previous["parent_job_id"] is not None
+                or children or not isinstance(policy, dict) or policy.get("goal_id") != ident
+                or policy.get("goal_step_id") != step["id"]):
+            raise ValueError("goal unstarted reservation changed; owner review required")
+
     @_locked
     def replan_goal_step(self, ident: str, step_index: int, expected_step_id: str,
                          expected_job_id: str | None, revised_criterion: str) -> dict:
@@ -469,6 +489,10 @@ class Store:
                     (expected_job_id,)).fetchone()
                 if active:
                     raise ValueError("specialist tasks must settle before replanning")
+            if "_unstarted_reservation" in step:
+                self._require_goal_unstarted_reservation_locked(ident, step)
+                step["attempts"] -= 1
+                step.pop("_unstarted_reservation")
             if int(step.get("attempts", 0)) >= 3:
                 raise ValueError("milestone retry limit reached")
             if len(step.get("criterion_ids", [])) != 1:
@@ -1938,7 +1962,7 @@ class Store:
             index = int(row["current_step"])
             current_job = steps[index].get("job_id") if 0 <= index < len(steps) else None
             if isinstance(current_job, str):
-                root = self.db.execute("SELECT state,attempts FROM jobs WHERE id=?", (current_job,)).fetchone()
+                root = self.db.execute("SELECT state,attempts,started,parent_job_id,policy_json FROM jobs WHERE id=?", (current_job,)).fetchone()
                 if root:
                     # A completed milestone can still own an unsettled
                     # specialist. Stopping the goal must stop that child too;
@@ -1962,13 +1986,30 @@ class Store:
                         # Preserve uncertain work only when dispatch reached the
                         # running boundary. A never-started queued row is safe to
                         # detach and must not create needless recovery guidance.
-                        started = root["state"] == "running" or int(root["attempts"] or 0) > 0
-                        if started:
+                        try:
+                            policy = json.loads(root["policy_json"] or "{}")
+                        except (TypeError, ValueError):
+                            policy = None
+                        step_attempts = steps[index].get("attempts")
+                        has_children = self.db.execute("SELECT 1 FROM jobs WHERE parent_job_id=? LIMIT 1", (current_job,)).fetchone()
+                        never_dispatched = (
+                            root["state"] == "queued" and root["attempts"] == 0 and root["started"] is None
+                            and root["parent_job_id"] is None and not has_children
+                            and isinstance(policy, dict) and policy.get("goal_id") == ident
+                            and policy.get("goal_step_id") == steps[index].get("id")
+                            and type(step_attempts) is int and 1 <= step_attempts <= 3
+                        )
+                        if not never_dispatched:
                             steps[index].update({"state": "pending"})
                         else:
-                            steps[index].update({"state": "pending", "job_id": None})
+                            # Keep the historical attempt count so plan editing
+                            # still knows this milestone was queued. The next
+                            # explicit Resume can reuse this exact reservation.
+                            steps[index].update({"state": "pending", "job_id": None,
+                                "_unstarted_reservation": {"job_id": current_job,
+                                    "step_id": steps[index]["id"], "attempt": step_attempts}})
                         self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
-                        detail = f"Milestone {index + 1} cancelled after dispatch; review recovery before explicit retry" if started else f"Milestone {index + 1} stopped before dispatch; safe to resume"
+                        detail = f"Milestone {index + 1} stopped before dispatch; safe to resume" if never_dispatched else f"Milestone {index + 1} may have dispatched; review recovery before explicit retry"
                         self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_ready',?,?)", (ident, detail, now))
             previous = row["state"]
             self.db.execute("UPDATE goals SET state=?,updated=? WHERE id=?", (state, now, ident))
@@ -2005,7 +2046,10 @@ class Store:
                 checkpoint["steps"] = steps
                 if _goal_dispatch_checkpoint(checkpoint) != expected_checkpoint:
                     raise ValueError("goal checkpoint changed while preparing the task; reload before continuing")
-            if int(step.get("attempts", 0)) >= 3:
+            reusable = "_unstarted_reservation" in step
+            if reusable:
+                self._require_goal_unstarted_reservation_locked(ident, step)
+            if not reusable and int(step.get("attempts", 0)) >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
             if "_retry_restore" in step and not self._valid_goal_retry_marker_locked(ident, step):
                 raise ValueError("goal retry checkpoint is invalid; owner review required")
@@ -2027,8 +2071,9 @@ class Store:
                                 (job_id, prompt or step["prompt"], now, now, json.dumps(queued_policy, sort_keys=True), goal_priority))
                 step.pop("_retry_restore", None)
                 step.pop("_start_intent", None)
+                step.pop("_unstarted_reservation", None)
                 step["state"], step["job_id"] = "running", job_id
-                step["attempts"] = int(step.get("attempts", 0)) + 1
+                step["attempts"] = int(step.get("attempts", 0)) + (0 if reusable else 1)
                 self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
                 self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_queued',?,?)", (ident, f"Milestone {step_index + 1} queued as task {job_id}", now))
         if blocked:

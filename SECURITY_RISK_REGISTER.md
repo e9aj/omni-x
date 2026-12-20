@@ -618,3 +618,11 @@ Guardian fix closure now rejects failed, inconclusive or pre-approval structured
 ### 20 December 2026 - queue and model follow-up
 
 The queue projection now selects only eligible IDs for available worker slots. Existing atomic claims and permissions remain authoritative. Local Nemotron responses with mismatched model identity, truncated output or no final text are rejected. Hosted NVIDIA inference remains disabled without verified zero-cost eligibility. No live inference or spending was performed. Production LPAC proof remains high risk and open.
+
+### 20 December 2026 - hosted trace and governed journey risks
+
+**High, open.** Actual packaged provider and Guardian LPAC isolation is unproved. Keep restricted execution disabled until filesystem, network, process and credential boundaries pass. The last available trace did not identify the fatal import conclusively.
+
+**High, open.** The three-second OS-cold input target is unproved. One hosted cold run took 37,586 ms, including 23,039 ms in the hidden WebView builder. The new opt-in trace uses a pinned Microsoft profile on a disposable hosted runner, deletes its known raw trace file and publishes only bounded event headers. Tracing changes timing and cannot establish an uninstrumented improvement.
+
+**Medium, open.** Packaged pointer recovery now permits one semantic scroll only inside the verified app window near its top edge. Exact foreground and hit checks remain mandatory. Hosted acceptance is pending. Optional selective report text uses pattern redaction, which cannot guarantee removal of unknown secrets.

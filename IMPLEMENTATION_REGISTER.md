@@ -1088,3 +1088,9 @@ Voice action parsing and writing-sample analysis now load on demand. Paired loca
 Clean builds at 1511194 and ea57e21 measured 732,970 and 731,356 initial JavaScript bytes. The new [comparison tool](scripts/benchmark_frontend_startup_assets.py) measured gzip level 9 at 204,666 and 203,962 bytes using Python 3.15.2 and zlib 1.3.1.zlib-ng. This supersedes the preliminary default-gzip comparison above. CSS was unchanged. Dynamic chunks, fonts and images are excluded.
 
 df64954 adds local Nemotron response checks and clarifies deployment terms. 050e4e4 selects bounded queue IDs without loading prompt or result bodies. Its [synthetic benchmark](scripts/benchmark_queue_projection.py) measured 110.538 versus 36.642 ms and 10,780,394 versus 66,355 peak Python bytes for equivalent selections. These are local fixture measurements.
+
+### 20 December 2026 - hosted trace and governed journeys
+
+The exact d0e6c51 local checkpoint passed 2,076 Python tests (48 skipped), 357 frontend tests, type checking and production build, 33 Rust tests (one ignored), Clippy, Bandit and npm audit. Rust used compile-only bundle configuration. The queue limit is now a bound SQL parameter and Nemotron fixtures return valid final text.
+
+Subsequent commits add governed tool-free Strict Free Workforce trials (9587a79), create-only encrypted archive rotation (30104b1), verified local PNG region receipts (f4291a4) and a selective Guardian report (a5a1303). These passed focused checks. Exact-head hosted validation remains necessary. The new opt-in hosted WebView trace records only bounded event identifiers and timing summaries. It has not yet run on Windows. See RELEASE_READINESS.md for open gates.

@@ -775,3 +775,9 @@ The hosted-only LPAC trace now distinguishes caught imports from a final bounded
 **Not release-ready.** Exact ea57e21 passed 2,035 Python tests with 47 skipped, frontend tests/typecheck/build, 33 Rust tests with one ignored, Clippy, Bandit and npm audit. Rust used compile-only bundle configuration. Hosted Windows acceptance and production LPAC boundaries remain open.
 
 The clean 1511194 to ea57e21 comparison measured 1,614 fewer initial JavaScript bytes and 704 fewer gzip bytes at level 9. CSS was unchanged. This is not a WebView2 timing measurement. Later model and queue changes require exact-head validation. No deployment or release is authorised.
+
+### 20 December 2026 - governed journeys and trace gate
+
+**Not release-ready.** The d0e6c51 local checks passed 2,076 Python tests (48 skipped), 357 frontend tests, Rust tests (33 passed, one ignored), Clippy, Bandit and npm audit. Rust validation used compile-only bundle configuration. Later feature commits require exact-head hosted validation.
+
+Restricted execution remains disabled. Actual packaged LPAC boundaries, complete Windows acceptance and the three-second OS-cold target remain open. The optional hosted WebView trace publishes only bounded event counts and offsets; its raw data must remain on the disposable runner. No deployment, migration or release is authorised. Roll back code by reverting the individual commits.

@@ -1401,6 +1401,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         timeout-minutes: 15
+        env:
+          OMNIX_TRACE_WEBVIEW: ${{ contains(github.event.head_commit.message, '[webview-etw]') }}
         run: |
           # The smoke journey may fail before uninstalling. Use a new, separate
           # installation directory so its outcome cannot suppress measurement.
@@ -1420,6 +1422,9 @@ jobs:
             if (-not $uninstaller) { throw 'Startup measurement uninstaller was not found' }
             $env:OMNIX_IPC_TOKEN = 'startup-fixture-' + [guid]::NewGuid().ToString('N')
             ./scripts/measure_windows_process_cold_startup.ps1 -AppPath $app.FullName -SupervisorLog (Join-Path $env:TEMP 'omnix-desktop-supervisor.log')
+            if ($env:OMNIX_TRACE_WEBVIEW -eq 'true') {
+              ./scripts/measure_windows_webview_etw.ps1 -AppPath $app.FullName
+            }
           } finally {
             if ($uninstaller) {
               $remove = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru

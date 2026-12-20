@@ -23,8 +23,10 @@ class VoiceUnavailable(RuntimeError):
 
 class VoiceService:
     def __init__(self, *, permission: Callable[[str], bool] | None = None,
-                 audit: Callable[[str, str], None] | None = None):
+                 audit: Callable[[str, str], None] | None = None,
+                 device_identity: dict[str, Any] | None = None):
         self.permission, self.audit = permission, audit
+        self.device_identity = device_identity
 
     def _allow(self, action: str) -> None:
         if self.permission is None:
@@ -49,8 +51,9 @@ class VoiceService:
         if importlib.util.find_spec("sounddevice") is None:
             raise VoiceUnavailable("local audio device support is not installed")
         import sounddevice  # type: ignore[import-not-found]
-        return [{"name": str(item.get("name", "")), "index": item.get("index"), "max_input_channels": item.get("max_input_channels", 0)}
-                for item in sounddevice.query_devices() if item.get("max_input_channels", 0) > 0]
+        return [{"name": str(item.get("name", ""))[:200], "index": index,
+                 "hostapi": item.get("hostapi"), "max_input_channels": item.get("max_input_channels", 0)}
+                for index, item in enumerate(sounddevice.query_devices()) if item.get("max_input_channels", 0) > 0]
 
     def record(self, output_path: Path, *, duration_seconds: float = 5.0,
                stop_event: threading.Event | None = None, device: int | None = None) -> str:
@@ -63,6 +66,14 @@ class VoiceService:
             raise ValueError("recording duration must be between 0 and 300 seconds")
         if device is not None and (type(device) is not int or device < 0):
             raise ValueError("recording device must be a non-negative index")
+        identity = self.device_identity
+        if identity is not None and (device is None or not isinstance(identity, dict)
+                or set(identity) != {"name", "hostapi"} or not isinstance(identity["name"], str)
+                or not identity["name"].strip() or len(identity["name"]) > 200
+                or type(identity["hostapi"]) is not int or identity["hostapi"] < 0):
+            raise ValueError("recording device identity is invalid")
+        if device is not None and identity is None:
+            raise ValueError("selected recording device requires an identity")
         output_path = output_path.expanduser().resolve()
         if output_path.suffix.lower() != ".wav":
             raise ValueError("recording output must be a WAV file")
@@ -71,6 +82,16 @@ class VoiceService:
         if importlib.util.find_spec("sounddevice") is None:
             raise VoiceUnavailable("sounddevice is not installed; no microphone was accessed")
         import sounddevice  # type: ignore[import-not-found]
+        if identity is not None:
+            # Re-enumerate after approval, immediately before opening the stream.
+            # Device indices can be reassigned when hardware is unplugged.
+            try:
+                actual = sounddevice.query_devices(device, "input")
+            except Exception as exc:
+                raise VoiceUnavailable("selected input device is unavailable; list devices again") from exc
+            if (str(actual.get("name", "")) != identity["name"] or actual.get("hostapi") != identity["hostapi"]
+                    or actual.get("max_input_channels", 0) < 1):
+                raise VoiceUnavailable("selected input device changed; list devices again")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         sample_rate, channels = 16_000, 1
         chunks: list[bytes] = []

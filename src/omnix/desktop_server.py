@@ -1351,7 +1351,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"text": result, "local": True})
             elif self.path == "/v1/voice/record":
                 body = self._body()
-                if "session_id" in body and set(body) != {"path", "duration_seconds", "device", "session_id"}:
+                if "session_id" in body and set(body) not in (
+                    {"path", "duration_seconds", "device", "session_id"},
+                    {"path", "duration_seconds", "device", "device_identity", "session_id"},
+                ):
                     raise ValueError("recording session fields are invalid")
                 relative = body.get("path", "voice-notes/recording.wav")
                 if not isinstance(relative, str) or not relative.strip() or Path(relative).is_absolute():
@@ -1363,6 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     raise ValueError("voice-note path escapes the workspace") from exc
                 duration, device = body.get("duration_seconds", 5), body.get("device")
+                device_identity = body.get("device_identity")
                 if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not isinstance(device, (int, type(None))):
                     raise ValueError("recording options are invalid")
                 from .voice import VoiceService
@@ -1371,9 +1375,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("recording session identifier is invalid")
                 def recording_service(stop):
                     def permission(action):
-                        detail = f"{action} · local WAV · up to {duration:g} seconds" if session_id else action
+                        input_label = f" · input {device}" if device is not None else " · default input"
+                        detail = f"{action} · local WAV · up to {duration:g} seconds{input_label}" if session_id else action
                         return self.server.approvals.request(detail, cancel_event=stop)
-                    return VoiceService(permission=permission)
+                    return VoiceService(permission=permission, device_identity=device_identity)
                 result = self.server.voice_recordings.record(recording_service, output, duration, device, session_id)
                 self._json(200, {"path": result, "local": True})
             elif self.path == "/v1/voice/record/stop":

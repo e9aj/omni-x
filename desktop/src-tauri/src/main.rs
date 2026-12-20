@@ -3658,12 +3658,18 @@ fn valid_voice_session_id(id: &str) -> bool {
 }
 
 blocking_backend_command! {
-    backend_voice_meeting_record(path: String, duration_seconds: u32, session_id: String) state {
+    backend_voice_meeting_record(path: String, duration_seconds: u32, session_id: String, device: Option<u32>, device_name: Option<String>, device_hostapi: Option<u32>) state {
+        let identity = match (device, device_name, device_hostapi) {
+            (None, None, None) => None,
+            (Some(_), Some(name), Some(hostapi)) if !name.trim().is_empty() && name.chars().count() <= 200 =>
+                Some(json!({"name": name, "hostapi": hostapi})),
+            _ => return Err("invalid local recording device".into()),
+        };
         if !valid_voice_session_id(&session_id) || !(5..=300).contains(&duration_seconds) || path.len() > 400 {
             return Err("invalid local recording session".into());
         }
         request(&state, "POST", "/v1/voice/record", Some(json!({
-            "path": path, "duration_seconds": duration_seconds, "device": null, "session_id": session_id
+            "path": path, "duration_seconds": duration_seconds, "device": device, "device_identity": identity, "session_id": session_id
         })))
     }
 }

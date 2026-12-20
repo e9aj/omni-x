@@ -1,4 +1,4 @@
-import { voiceCapabilityLabels, type VoiceCapabilities } from "./voice-capabilities";
+import { voiceCapabilityLabels, voiceInputDevices, type VoiceCapabilities, type VoiceInputDevice } from "./voice-capabilities";
 import { workflowDefinition, type WorkflowNode, type WorkflowItem, type WorkflowRun } from "./workflow-definition";
 import { voiceTranscriptionReview, type VoiceTranscriptionReview } from "./voice-transcription-review";
 import type { CouncilResult } from "./CouncilView";
@@ -1163,7 +1163,7 @@ export function App() {
   const voiceRecordingSessionRef = useRef<string | null>(null);
   const voiceRecordingStopRef = useRef(false);
   const voiceSkipTranscriptionRef = useRef(false);
-  const [voiceDevices, setVoiceDevices] = useState<string[]>([]);
+  const [voiceDevices, setVoiceDevices] = useState<VoiceInputDevice[]>([]);
   const [localSpeechVoices, setLocalSpeechVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localSpeechVoice, setLocalSpeechVoice] = useState("");
   const [localSpeechStatus, setLocalSpeechStatus] = useState("");
@@ -5208,15 +5208,16 @@ export function App() {
     setLocalSpeechStatus("Speech stopped.");
   }
   async function listVoiceDevices() {
-    try { const result = await invoke<{ devices: Array<{ name: string }> }>("backend_voice_devices"); setVoiceDevices(result.devices.map((item) => item.name)); }
-    catch (error) { setModelsError(String(error)); }
+    setVoiceDevices([]);
+    const result = await invoke<{ devices: unknown }>("backend_voice_devices");
+    setVoiceDevices(voiceInputDevices(result.devices));
   }
   async function recordVoiceNote() {
     try { await invoke("backend_voice_record", { path: voiceNotePath, durationSeconds: 5, device: null }); setVoicePath(voiceNotePath); }
     catch (error) { setModelsError(String(error)); }
   }
 
-  async function recordAndTranscribeVoice() {
+  async function recordAndTranscribeVoice(device?: VoiceInputDevice) {
     if (voiceBusy || voiceTranscriptionActiveRef.current || voiceTranscriptReview || voiceRecordingSessionRef.current || !voiceNotePath.trim() || !voiceModel.trim() ||
         ![5, 30, 60, 120, 300].includes(voiceRecordingDuration)) return;
     let session: string;
@@ -5231,7 +5232,8 @@ export function App() {
     setVoiceRecordingNotice("Recording locally. Approve microphone access when prompted.");
     try {
       await invoke<{ path: string }>("backend_voice_meeting_record", {
-        path, durationSeconds: duration, sessionId: session,
+        path, durationSeconds: duration, sessionId: session, device: device?.index ?? null,
+        deviceName: device?.name ?? null, deviceHostapi: device?.hostapi ?? null,
       });
       voiceRecordingSessionRef.current = null;
       setVoiceRecordingSession(null);

@@ -1,5 +1,5 @@
-import { lazy, Suspense, type Dispatch, type SetStateAction } from "react";
-import { voiceCapabilityLabels, type VoiceCapabilities } from "./voice-capabilities";
+import { lazy, Suspense, useState, type Dispatch, type SetStateAction } from "react";
+import { voiceCapabilityLabels, type VoiceCapabilities, type VoiceInputDevice } from "./voice-capabilities";
 import type { MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import type { VoiceTranscriptionReview } from "./voice-transcription-review";
 
@@ -27,7 +27,7 @@ type VoicePanelProps = {
   setVoiceNotePath: Dispatch<SetStateAction<string>>;
   voiceRecordingDuration: number;
   setVoiceRecordingDuration: Dispatch<SetStateAction<number>>;
-  recordAndTranscribeVoice: () => Promise<void>;
+  recordAndTranscribeVoice: (device?: VoiceInputDevice) => Promise<void>;
   stopVoiceMeetingRecording: () => Promise<void>;
   voiceRecordingNotice: string;
   voiceTranscriptStatus: string;
@@ -78,10 +78,13 @@ type VoicePanelProps = {
   speakVoice: () => Promise<void>;
   recordVoiceNote: () => Promise<void>;
   listVoiceDevices: () => Promise<void>;
-  voiceDevices: string[];
+  voiceDevices: VoiceInputDevice[];
 };
 
 export default function VoicePanel(props: VoicePanelProps) {
+  const [inputIndex, setInputIndex] = useState("");
+  const [listingInputs, setListingInputs] = useState(false);
+  const [inputNotice, setInputNotice] = useState("");
   const {
     voiceMeetingTools,
     voiceMeetingToolsError,
@@ -154,6 +157,7 @@ export default function VoicePanel(props: VoicePanelProps) {
     listVoiceDevices,
     voiceDevices
   } = props;
+  const selectedInput = voiceDevices.find(device => String(device.index) === inputIndex);
   return (
           <section className="panel panel-voice">
             <p className="eyebrow">Local voice</p>
@@ -185,12 +189,28 @@ export default function VoicePanel(props: VoicePanelProps) {
             <button disabled={!status.connected || voiceBusy || !!voiceTranscriptReview || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
             <fieldset disabled={voiceBusy && !voiceRecordingSession}>
               <legend>Local meeting recording</legend>
+              <button type="button" disabled={!status.connected || voiceBusy || listingInputs || !voiceCapabilities?.audio_devices}
+                onClick={async () => {
+                  setInputIndex(""); setListingInputs(true); setInputNotice("");
+                  try { await listVoiceDevices(); setInputNotice("Input list refreshed. Choose an input or use the operating system default."); }
+                  catch { setInputNotice("Input devices could not be listed. Check local audio permission and availability."); }
+                  finally { setListingInputs(false); }
+                }}>{listingInputs ? "Listing input devices…" : "List input devices (approval required)"}</button>
+              {inputNotice && <p role="status">{inputNotice}</p>}
+              <label>Meeting input device<select value={inputIndex} disabled={voiceBusy || listingInputs}
+                onChange={event => setInputIndex(event.target.value)}>
+                <option value="">Operating system default</option>
+                {voiceDevices.map(device => <option key={device.index} value={String(device.index)}>
+                  {device.name} · input {device.index} · audio host {device.hostapi}
+                </option>)}
+              </select></label>
+              <p className="muted">A selected input is checked again after microphone approval. If its identity changed, list devices again before recording.</p>
               <label>New workspace WAV path<input value={voiceNotePath} disabled={voiceBusy} onChange={(event) => setVoiceNotePath(event.target.value)} /></label>
               <label>Maximum recording duration<select value={voiceRecordingDuration} disabled={voiceBusy} onChange={(event) => setVoiceRecordingDuration(Number(event.target.value))}>
                 {[5, 30, 60, 120, 300].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
               </select></label>
               <p className="muted">Microphone approval is required. Recording stops at the selected limit. Leaving Voice requests a stop and skips transcription. The WAV is created locally without overwriting an existing file.</p>
-              <button type="button" disabled={!status.connected || voiceBusy || !!voiceTranscriptReview || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>Record and transcribe locally</button>
+              <button type="button" disabled={!status.connected || voiceBusy || listingInputs || (!!inputIndex && !selectedInput) || !!voiceTranscriptReview || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice(selectedInput)}>Record and transcribe locally</button>
               {voiceRecordingSession && <button type="button" disabled={!status.connected} onClick={() => void stopVoiceMeetingRecording()}>Stop local recording</button>}
               {voiceRecordingNotice && <p role="status">{voiceRecordingNotice}</p>}
             </fieldset>
@@ -261,8 +281,7 @@ export default function VoicePanel(props: VoicePanelProps) {
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000 || localSpeechVoices.length === 0} onClick={speakWithLocalWindowsVoice}>Speak with local Windows voice</button>
             <button type="button" disabled={!localSpeechActive && !localSpeechStatus.startsWith("Starting")} onClick={stopLocalWindowsSpeech}>Stop local speech</button>
             <p className="muted" role="status" aria-live="polite">{localSpeechStatus || (localSpeechVoices.length === 0 ? "No device-local WebView voice is exposed. Install a Windows speech voice to use this path." : "Playback stays on this device and starts only when you select Speak. Text is not sent to a speech service.")}</p>
-            <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><button disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note</button><button disabled={!status.connected || !voiceCapabilities?.audio_devices} onClick={() => void listVoiceDevices()}>List input devices (approval required)</button>
-            {voiceDevices.map((device) => <small key={device}>{device}</small>)}
+            <button disabled={!status.connected || !voiceCapabilities?.local_tts || !voiceText.trim()} onClick={() => void speakVoice()}>Speak locally</button><button disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceNotePath.trim()} onClick={() => void recordVoiceNote()}>Record a 5-second note with default input</button>
             <p className="muted">Recording and speech require approved local audio components. Wake-word activation is unavailable.</p>
             </section>
             </div>

@@ -8,6 +8,7 @@ mod migration_markdown_export;
 mod migration_source_picker;
 mod meeting_json_export;
 mod update_rollback_export;
+mod reviewed_json_export;
 #[cfg(windows)]
 mod startup_io;
 #[cfg(windows)]
@@ -4427,6 +4428,7 @@ fn main() {
             migration_source_picker::pick_migration_source,
             meeting_json_export::save_reviewed_meeting_json,
         update_rollback_export::save_update_rollback_worksheet,
+        reviewed_json_export::save_reviewed_json,
             unsent_draft_export::save_unsent_chat_draft,
             local_resource_metrics,
             frontend_ready,

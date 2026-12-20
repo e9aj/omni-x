@@ -80,3 +80,58 @@ def test_category_filters_before_pagination_and_binds_cursor(tmp_path):
             store.security_assessment_timeline(assessment["id"], request | {"category": category})
     assert "Private" not in json.dumps(first) and store.db.total_changes == changes
     store.db.close()
+
+
+def test_authorisation_evidence_is_opt_in_redacted_and_revision_bound(tmp_path):
+    store = Store(tmp_path / "authorisation.sqlite3")
+    assessment = create_assessment(store)
+    expiry = assessment["authorization_expires"] + 3600
+    renewal = {
+        "expected_updated": assessment["updated"], "expected_state": assessment["state"],
+        "expected_engagement": assessment["engagement"], "expected_targets": assessment["targets"],
+        "expected_methods": assessment["methods"], "authorization_note": "Private synthetic reference",
+        "authorization_expires": expiry, "owner_acknowledged": True,
+    }
+    renewed = store.renew_security_authorization(assessment["id"], renewal)
+    request = {"before": None, "expected_updated": renewed["updated"], "category": "authorisation"}
+    changes = store.db.total_changes
+    ordinary = store.security_assessment_timeline(assessment["id"], request)
+    assert "authorisation_evidence" not in ordinary
+    page = store.security_assessment_timeline(assessment["id"], request | {"authorisation_evidence": True})
+    assert page["events"] == ordinary["events"]
+    assert page["authorisation_evidence"] == [{
+        "id": page["events"][0]["id"], "detail": {
+            "previous_expiry": assessment["authorization_expires"], "expiry": expiry,
+            "provenance": "owner_attested_unverified",
+        },
+    }]
+    assert "Private" not in json.dumps(page) and "workspace://" not in json.dumps(page)
+    assert store.db.total_changes == changes
+    with pytest.raises(ValueError, match="changed"):
+        store.security_assessment_timeline(assessment["id"], request | {
+            "expected_updated": assessment["updated"], "authorisation_evidence": True})
+    for change in ({"authorisation_evidence": False}, {"authorisation_evidence": 1},
+                   {"category": "reviews", "authorisation_evidence": True}):
+        with pytest.raises(ValueError, match="evidence"):
+            store.security_assessment_timeline(assessment["id"], request | change)
+    store.db.close()
+
+
+def test_authorisation_evidence_rejects_malformed_or_untrusted_detail(tmp_path):
+    store = Store(tmp_path / "malformed.sqlite3")
+    assessment = create_assessment(store)
+    valid = {"new_expiry": time.time() + 3600, "provenance": "owner_attested_unverified", "scope_unchanged": True}
+    details = [json.dumps(valid), "Private synthetic text", json.dumps(valid | {"extra": "Private"}),
+               json.dumps(valid | {"new_expiry": True}), json.dumps(valid | {"scope_unchanged": False}),
+               "x" * 2000, json.dumps(valid | {"provenance": "verified"})]
+    with store.db:
+        for detail in details:
+            store.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,'draft_authorised',?,?)",
+                             (assessment["id"], detail, time.time()))
+    page = store.security_assessment_timeline(assessment["id"], {
+        "before": None, "expected_updated": assessment["updated"], "category": "authorisation",
+        "authorisation_evidence": True})
+    assert all(entry["detail"] is None for entry in page["authorisation_evidence"][:-1])
+    assert page["authorisation_evidence"][-1]["detail"]["expiry"] == valid["new_expiry"]
+    assert "Private" not in json.dumps(page)
+    store.db.close()

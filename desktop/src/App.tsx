@@ -116,6 +116,7 @@ const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const BrainLearningPanel = lazy(() => import("./BrainLearningPanel"));
 const AppearanceWorkspace = lazy(() => import("./AppearanceWorkspace"));
 const MarkdownKnowledgeWorkspace = lazy(() => import("./MarkdownKnowledgeWorkspace"));
+const BrainNotePagedSearch = lazy(() => import("./BrainNotePagedSearch"));
 const MigrationConversationView = lazy(() => import("./MigrationConversationView"));
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const ProfileSettings = lazy(() => import("./ProfileSettings"));
@@ -7935,6 +7936,9 @@ export function App() {
                 <small>{result.snippet}</small>
               </article>
             ))}
+            <FeatureLoadBoundary feature="Paged Brain note search"><Suspense fallback={<p role="status">Loading note search…</p>}>
+              <BrainNotePagedSearch connected={status.connected} onOpen={path => { void openNote(path); }} />
+            </Suspense></FeatureLoadBoundary>
             <p className="muted">
               {!status.connected ? "Connect the local runtime to load the knowledge graph." : modelsError ? "Knowledge graph data may be incomplete." : `Knowledge graph: ${brainGraph.nodes.length} notes · ${brainGraph.edges.length} links. Search ranks current notes by local keyword matches.`}
             </p>

@@ -1390,6 +1390,12 @@ class Handler(BaseHTTPRequestHandler):
                 vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
                 result = import_markdown_source(DocumentExtractor(workspace_dir()), vault, body["path"], body["source_sha256"], body["destination"])
                 self._json(201, result)
+            elif self.path == "/v1/brain/search-page":
+                from .brain import MarkdownVault
+                from .brain_note_search_page import brain_note_search_request
+                root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+                vault = MarkdownVault(root, create=False)
+                self._json(200, brain_note_search_request(self._body(), vault))
             elif self.path == "/v1/voice/transcribe":
                 body = self._body()
                 relative, model = body.get("path"), body.get("model", "base")

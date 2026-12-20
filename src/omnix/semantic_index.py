@@ -89,13 +89,34 @@ class SemanticIndex:
         return ranked[:max(1, min(int(limit), 100))]
 
 
-def search_current_notes(vault, query: str) -> dict[str, object]:
-    """Rank current vault notes locally without persisting or trusting old vectors."""
+def _note_search_terms(query: str) -> list[str]:
     if not isinstance(query, str) or not query.strip() or len(query) > 200:
         raise ValueError("search query is invalid")
     terms = list(dict.fromkeys(token.casefold() for token in _TOKEN.findall(query)))[:20]
     if not terms:
         raise ValueError("search query must contain a word of at least two characters")
+    return terms
+
+
+def _rank_current_note(path: str, content: str, terms: list[str]) -> dict | None:
+    words = set(token.casefold() for token in _TOKEN.findall(content[:200_000]))
+    title_words = set(token.casefold() for token in _TOKEN.findall(path))
+    matched = [term for term in terms if term in words or term in title_words]
+    if not matched:
+        return None
+    score = len(matched) + sum(term in title_words for term in matched)
+    # Redact the whole note before slicing so credentials cannot cross a boundary.
+    safe_content = _LEARNING_SECRET_MARKERS.sub("[redacted]", content)
+    folded_content = safe_content.casefold()
+    positions = [folded_content.find(term) for term in matched]
+    first = min((position for position in positions if position >= 0), default=0)
+    start = max(0, first - 100)
+    return {"path": path, "snippet": safe_content[start:start + 300], "matched_terms": len(matched), "score": score}
+
+
+def search_current_notes(vault, query: str) -> dict[str, object]:
+    """Rank current vault notes locally without persisting or trusting old vectors."""
+    terms = _note_search_terms(query)
     notes = vault.list_notes()
     ranked = []
     skipped = 0
@@ -112,19 +133,8 @@ def search_current_notes(vault, query: str) -> dict[str, object]:
         if characters > 10_000_000:
             truncated = True
             break
-        words = set(token.casefold() for token in _TOKEN.findall(content[:200_000]))
-        title_words = set(token.casefold() for token in _TOKEN.findall(path))
-        matched = [term for term in terms if term in words or term in title_words]
-        if not matched:
-            continue
-        score = len(matched) + sum(term in title_words for term in matched)
-        # Redact the complete note before selecting a snippet. Redacting after
-        # slicing can expose fragments of a credential crossing the boundary.
-        safe_content = _LEARNING_SECRET_MARKERS.sub("[redacted]", content)
-        folded_content = safe_content.casefold()
-        positions = [folded_content.find(term) for term in matched]
-        first = min((position for position in positions if position >= 0), default=0)
-        start = max(0, first - 100)
-        ranked.append({"path": path, "snippet": safe_content[start:start + 300], "matched_terms": len(matched), "score": score})
+        match = _rank_current_note(path, content, terms)
+        if match:
+            ranked.append(match)
     ranked.sort(key=lambda result: (-result["score"], result["path"].casefold(), result["path"]))
     return {"results": ranked[:20], "method": "local-keyword-ranking", "truncated": truncated or len(ranked) > 20, "skipped": skipped}

@@ -802,3 +802,9 @@ Dependency review found four unmaintained Rust lockfile advisories for chrono, z
 High, open. Windows 66ded8f failed actual packaged worker boot with access denied. The Python 3.11 comparison also failed. The 4450542 native Winsock probe awaits hosted evidence. Product execution remains disabled.
 
 Medium, bounded. NVIDIA hosted trial terms restrict sensitive data and allow content use for service improvement. The model review discloses these terms before use. Production subscription and account-specific pricing require separate verification. No inference request or paid usage was made.
+
+### 20 December 2026 - reviewed dispatch and hosted evidence
+
+High, open. Production LPAC isolation remains unverified. The source-built hosted experiment is requested at 1ad1399; its native Winsock observation cannot authorise execution. The product gate and signing pin remain disabled.
+
+Goal start and resume now reject unreviewed desktop API requests. Corrective retries bind the original result and recheck it before dispatch. Native Studio exports use owner-selected new local files and bounded plaintext. No new network access or spending permission is granted.

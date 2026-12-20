@@ -1300,3 +1300,11 @@ Reviewed migration, Screen, skill and Guardian exports now use owned native new-
 The full local 4450542 Python run recorded 2548 passed, 51 skipped and one failure. The older Goal API fixture called the now-rejected unreviewed start. It now asserts the rejection, requests a preview and submits the exact reviewed digest. Focused API and reviewed-start tests passed. A new full run remains required.
 
 NVIDIA catalogue context stays unknown when the endpoint does not report it. The model review now identifies the hosted trial data restrictions and service-improvement use. The linked official trial terms and model card describe the scope; account pricing and production entitlement remain unverified.
+
+### 20 December 2026 - validated journeys and hosted trace
+
+Exact f517e3f passed 2,565 Python tests with 51 skipped, 48 Rust tests with one ignored, Clippy, frontend type checking, production build, startup-bundle checks and frontend tests. Focused tests cover the later reviewed Goal admission, source-bound corrective retry, NVIDIA API fixture and Studio exports. Exact 1ad1399 full validation is in progress.
+
+[Security at 4450542](https://github.com/e9aj/omni-x/actions/runs/50634184759) and [Security at 869e35c](https://github.com/e9aj/omni-x/actions/runs/50634838490) passed. Their CI and Windows runs were still in progress at review. The [1ad1399 Windows run](https://github.com/e9aj/omni-x/actions/runs/50636039186) includes the existing source-built diagnostic opt-in. Its results remain pending.
+
+Initial Goal start and resumed dispatch now require a reviewed policy and checkpoint. Corrective retries bind the original result and recheck it at dispatch. The desktop API test now checks unknown hosted context when the model endpoint omits it. Voice can review bounded timestamped local segments, and Studio draft, checklist and matrix exports use owned create-only native dialogues.

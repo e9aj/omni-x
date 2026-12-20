@@ -1956,6 +1956,20 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_note_search_page(query: String, offset: u32, snapshot: Option<String>) state {
+        if query.trim().is_empty() || query.chars().count() > 200 || offset > 1000
+            || (offset != 0 && snapshot.is_none())
+            || snapshot.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+        {
+            return Err("invalid Brain search page".into());
+        }
+        let mut body = json!({"query": query, "offset": offset});
+        if let Some(value) = snapshot { body["snapshot"] = json!(value); }
+        request(&state, "POST", "/v1/brain/search-page", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect(
         path: String,
     ) state {
@@ -4497,6 +4511,7 @@ fn main() {
             backend_brain_search,
             backend_brain_semantic_search,
             backend_brain_universal_search,
+            backend_brain_note_search_page,
             backend_brain_inspect,
             backend_brain_note,
             backend_brain_save,

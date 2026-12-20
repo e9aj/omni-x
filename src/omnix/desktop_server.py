@@ -1404,8 +1404,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(model, str) or len(model) > 500:
                     raise ValueError("voice model path is invalid")
                 from .voice import VoiceService
-                result = VoiceService(permission=self.server.approvals.request).transcribe(audio, model=model)
-                self._json(200, {"text": result, "local": True})
+                result = VoiceService(permission=self.server.approvals.request).transcribe_review(audio, model=model)
+                self._json(200, {**result, "local": True})
             elif self.path == "/v1/voice/record":
                 body = self._body()
                 if "session_id" in body and set(body) not in (

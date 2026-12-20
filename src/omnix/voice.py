@@ -120,6 +120,10 @@ class VoiceService:
         return str(output_path)
 
     def transcribe(self, audio_path: Path, *, model: str = "base") -> str:
+        return self.transcribe_review(audio_path, model=model)["text"]
+
+    def transcribe_review(self, audio_path: Path, *, model: str = "base") -> dict:
+        """Return local text and bounded, approximate Whisper segment times for review."""
         self._allow("microphone.transcribe")
         audio_path = audio_path.expanduser().resolve()
         if not audio_path.is_file() or audio_path.stat().st_size > 50_000_000:
@@ -132,6 +136,7 @@ class VoiceService:
                     raise ValueError("WAV audio metadata is invalid")
                 if handle.getnframes() > handle.getframerate() * 1800:
                     raise ValueError("audio exceeds the 30 minute limit")
+                duration = handle.getnframes() / handle.getframerate()
         except (wave.Error, EOFError) as exc:
             raise ValueError("audio is not a valid WAV file") from exc
         if importlib.util.find_spec("faster_whisper") is None:
@@ -142,9 +147,32 @@ class VoiceService:
         from faster_whisper import WhisperModel  # type: ignore[import-not-found]
         engine = WhisperModel(str(model_path), device="cpu", compute_type="int8", local_files_only=True)
         segments, _ = engine.transcribe(str(audio_path), vad_filter=True)
-        result = " ".join(segment.text.strip() for segment in segments).strip()
+        parts: list[str] = []
+        timed: list[dict] | None = []
+        size = 0
+        previous_start = 0.0
+        for index, segment in enumerate(segments):
+            if index >= 100_000 or not isinstance(getattr(segment, "text", None), str):
+                raise VoiceUnavailable("local transcription returned invalid text")
+            text = segment.text.strip()
+            if not text:
+                continue
+            size += len(text) + (1 if parts else 0)
+            if size > 100_000 or len(parts) >= 100_000:
+                raise VoiceUnavailable("local transcription exceeds the review limit")
+            parts.append(text)
+            if timed is not None:
+                start, end = getattr(segment, "start", None), getattr(segment, "end", None)
+                if (len(timed) >= 2000 or type(start) not in (int, float) or type(end) not in (int, float)
+                        or not math.isfinite(start) or not math.isfinite(end)
+                        or start < previous_start or start < 0 or end < start or end > duration + 0.1):
+                    timed = None
+                else:
+                    previous_start = start
+                    timed.append({"start": min(start, duration), "end": min(end, duration), "text": text})
+        result = " ".join(parts).strip()
         self._record("transcribed", "local")
-        return result
+        return {"text": result, "segments": timed}
 
     def speak(self, text: str, *, output_path: Path | None = None) -> str | None:
         self._allow("audio.output")

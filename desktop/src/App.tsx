@@ -5231,8 +5231,8 @@ export function App() {
     setVoiceBusy(true);
     setVoiceTranscriptStatus("Requesting approved local transcription…");
     try {
-      const result = await invoke<{ text: string }>("backend_voice_transcribe", { path, model });
-      setVoiceTranscriptReview(voiceTranscriptionReview(path, result.text));
+      const result = await invoke<{ text: string; segments?: unknown }>("backend_voice_transcribe", { path, model });
+      setVoiceTranscriptReview(voiceTranscriptionReview(path, result.text, result.segments));
       setVoiceTranscriptStatus("Local transcription is ready for review. The editable transcript is unchanged.");
     } catch (error) { setVoiceTranscriptStatus(String(error)); }
     finally { voiceTranscriptionActiveRef.current = false; setVoiceBusy(false); }
@@ -5326,10 +5326,10 @@ export function App() {
         return;
       }
       setVoiceRecordingNotice("Recording saved locally. Approve local transcription when prompted.");
-      const transcription = await invoke<{ text: string }>("backend_voice_transcribe", {
+      const transcription = await invoke<{ text: string; segments?: unknown }>("backend_voice_transcribe", {
         path, model,
       });
-      setVoiceTranscriptReview(voiceTranscriptionReview(path, transcription.text));
+      setVoiceTranscriptReview(voiceTranscriptionReview(path, transcription.text, transcription.segments));
       setVoiceTranscriptStatus("Local transcription is ready for review. The editable transcript is unchanged.");
       setVoiceRecordingNotice("Recording saved locally. Review the transcription below.");
     } catch (error) {

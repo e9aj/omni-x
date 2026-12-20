@@ -1009,3 +1009,9 @@ Exact 0d72117 passed 1,832 Python tests with 47 skipped. Exact 4cbc62c passed 31
 ### 20 December 2026 - queue, routing and migration journeys
 
 9921cd1 binds automatic Strict Free continuation to the displayed plain-message FIFO prefix and stops before attachments. 6c44201 adds a local Council route preview with separate adoption and run steps. 59accab adds reviewed portable AI Migration selection plans with a fresh source and note review required after import. Focused queue, Council and migration tests and frontend typechecking passed. Council production build and native check passed. Exact-head hosted acceptance remains outstanding. The full Python suite passed 1,839 tests with 47 skipped at 160b41d.
+
+### 20 December 2026 - hosted loader and validation follow-up
+
+[Windows run 50568131550](https://github.com/e9aj/omni-x/actions/runs/50568131550) at 160b41d failed packaged smoke and actual worker checks. The native fixture passed. The disposable manifest-free host controls passed, but the protected workers reached pyimod02_importers and failed with ImportError. The fixed C runtime dependency comparison changed no manifests. Python 3.11 workers also failed runtime loading. The comparison is diagnostic only and does not establish product isolation.
+
+The same run measured 8,173 ms process-cold accessible input and 7,055 ms for the window builder, with 93 ms desktop CPU during the build. The renderer started at 6,534 ms. OS caches and antivirus were uncontrolled. These observations do not establish the cause or the three-second target. Exact 0429a0b passed 1,844 Python tests with 47 skipped, 31 Rust tests with one ignored, and Clippy. The frontend build and typecheck passed. All 287 frontend tests passed after correcting explicit TypeScript import resolution in test loaders. The Security workflow now runs both frontend test directories.

@@ -567,3 +567,7 @@ Medium - Queued local text is protected at rest with session-bound authenticated
 ### 20 December 2026 - reviewed local transfers and routing
 
 Medium - Portable migration plans contain an export fingerprint, positions and destination folder in unencrypted JSON. The checksum detects corruption and cannot authenticate a sender. Import requires explicit review and does not transfer source text or authorise note creation. Queue continuation stops before attachments and rechecks policy. Council route previews do not contact providers or authorise execution. Production LPAC isolation and OS-cold startup remain unverified.
+
+### 20 December 2026 - protected importer evidence
+
+High - [Windows run 50568131550](https://github.com/e9aj/omni-x/actions/runs/50568131550) did not prove production isolation. Native boundary checks passed, while both protected workers failed during PyInstaller importer bootstrap in the disposable manifest-free comparison. Original workers remained denied. No modified image is distributed and restricted execution remains disabled. The exact importer failure reason is still unverified.

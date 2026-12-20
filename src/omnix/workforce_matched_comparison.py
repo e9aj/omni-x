@@ -6,6 +6,7 @@ import json
 import math
 from collections import defaultdict
 from .usage_evidence import unreported_usage_tasks
+from .workforce_assignment_evidence import assignment_fingerprint
 
 _TOOLS = {"read_file", "list_directory", "search_text", "write_file"}
 
@@ -15,7 +16,7 @@ def _digest(ids: list[str]) -> str:
 
 
 def _rows(db, proposal: dict, revision: str, limit: int):
-    return db.execute("""SELECT j.id,j.state,j.started,j.finished,j.policy_json
+    return db.execute("""SELECT j.id,j.state,j.started,j.finished,j.policy_json,j.prompt,COALESCE(d.role,'specialist') AS delegation_role
         FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
         WHERE j.parent_job_id IS NOT NULL AND j.state IN ('completed','failed')
           AND CASE WHEN json_valid(j.policy_json) THEN json_extract(j.policy_json,'$.workforce_id') END=?
@@ -35,6 +36,7 @@ def _groups(db, rows):
     ratings = {row["task_id"]: row["rating"] for row in db.execute(
         "SELECT task_id,rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))", (ids,))}
     groups = defaultdict(list)
+    versions = {}
     for row in rows:
         if row["id"] in incomplete:
             continue
@@ -47,6 +49,9 @@ def _groups(db, rows):
                     or len(set(tools)) != len(tools) or len(tools) > 4
                     or (model is not None and (not isinstance(model, str) or not model or len(model) > 200))
                     or connection is not None):
+                continue
+            assignment = assignment_fingerprint(db, row, policy, versions)
+            if assignment is None:
                 continue
             records = usage[row["id"]]
             routes = {(u["provider"], u["model"]) for u in records}
@@ -65,7 +70,7 @@ def _groups(db, rows):
             rating = ratings.get(row["id"])
             if not isinstance(rating, int) or not 1 <= rating <= 5:
                 rating = None
-            key = (next(iter(routes)), tuple(sorted(tools)), model)
+            key = (next(iter(routes)), tuple(sorted(tools)), model, assignment)
             groups[key].append({"id": row["id"], "failed": row["state"] == "failed",
                                 "duration": duration, "rating": rating, "tokens": tokens})
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -84,7 +89,7 @@ def _metrics(rows):
 
 
 def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) -> dict:
-    """Match equal counts within each recorded route and specialist scope.
+    """Match equal counts within each verified assignment, route and specialist scope.
 
     The newest observations in each stratum are used. Matching controls only
     recorded fields and cannot establish causation or equivalent task difficulty.

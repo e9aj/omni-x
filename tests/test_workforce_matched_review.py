@@ -19,7 +19,8 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
         parent = store.create_job("Private parent")
 
         def record(version, state, model="fixture", tokens=10):
-            child = store.create_job("Private task", parent_job_id=parent, delegation_role="Reviewer", policy={
+            assignment = f"Shared task context (user supplied):\nPrivate task\n\nSpecialist assignment:\n{version['tasks'][0]['prompt']}"
+            child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
                 "agent_id": version["tasks"][0]["agent_id"], "workforce_id": team_id,
                 "workforce_revision": version["revision"], "specialist_tools": ["read_file"],
                 "specialist_model": "fixture-requested", "specialist_connection_id": None})
@@ -58,7 +59,7 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
         def fingerprint(value):
             return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                              separators=(",", ":")).encode()).hexdigest()
-        assert all(p["scope"] == {"tools": ["read_file"], "route_sha256": fingerprint(["local-fixture", "fixture"]),
+        assert all(p["scope"] == {"tools": ["read_file"], "assignment_match": "exact_saved_assignment", "route_sha256": fingerprint(["local-fixture", "fixture"]),
                                   "requested_model_sha256": fingerprint("fixture-requested")} for p in first["pairs"])
         assert "fixture-requested" not in json.dumps(first) and "local-fixture" not in json.dumps(first)
         assert first["left_revision"] == source["revision"] and first["right_revision"] == applied["revision"]

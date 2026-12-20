@@ -15,7 +15,8 @@ def test_applied_monitor_matches_only_exact_revision_and_never_changes_policy(tm
         parent = store.create_job("Private parent")
 
         def record(version, state, model="fixture", tokens=10):
-            child = store.create_job("Private task", parent_job_id=parent, delegation_role="Reviewer", policy={
+            assignment = f"Shared task context (user supplied):\nPrivate task\n\nSpecialist assignment:\n{version['tasks'][0]['prompt']}"
+            child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
                 "agent_id": version["tasks"][0]["agent_id"], "workforce_id": ident,
                 "workforce_revision": version["revision"], "specialist_tools": [],
                 "specialist_model": None, "specialist_connection_id": None})

@@ -14,7 +14,8 @@ def add_outcomes(store, team, states, rating, seconds, tokens, model="fixture-mo
     parent = store.create_job("Private parent")
     ids = []
     for state in states:
-        child = store.create_job("Private task text", parent_job_id=parent, delegation_role="Reviewer",
+        assignment = f"Shared task context (user supplied):\nPrivate task text\n\nSpecialist assignment:\n{team['tasks'][0]['prompt']}"
+        child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer",
             policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team["id"],
                     "workforce_name": team["name"], "workforce_revision": team["revision"],
                     "specialist_tools": [], "specialist_model": None, "specialist_connection_id": None})

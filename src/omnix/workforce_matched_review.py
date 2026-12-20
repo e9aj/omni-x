@@ -69,7 +69,8 @@ def matched_review_page(store, ident, comparison, offset, expected_sha256):
         # and model strings. The same canonical key is bound into the review digest.
         pairs = [{"scope_sha256": _digest(key),
                   "scope": {"tools": list(key[1]), "route_sha256": _digest(key[0]),
-                            "requested_model_sha256": _digest(key[2]) if key[2] is not None else None},
+                            "requested_model_sha256": _digest(key[2]) if key[2] is not None else None,
+                            "assignment_match": "exact_saved_assignment"},
                   "left": a, "right": b}
                  for key, left_group, right_group in groups for a, b in zip(left_group, right_group)]
         if offset >= len(pairs):

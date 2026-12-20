@@ -20,7 +20,8 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
         def outcomes(version, specifications):
             parent = store.create_job("Private parent")
             for state, route, tools, tokens in specifications:
-                child = store.create_job("Private task", parent_job_id=parent, delegation_role="Reviewer", policy={
+                assignment = f"Shared task context (user supplied):\nPrivate task\n\nSpecialist assignment:\n{version['tasks'][0]['prompt']}"
+                child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
                     "agent_id": version["tasks"][0]["agent_id"], "workforce_id": team_id,
                     "workforce_revision": version["revision"], "specialist_tools": tools,
                     "specialist_model": None, "specialist_connection_id": None})
@@ -53,6 +54,16 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
         assert len(result["sample_sha256"]) == 64
         assert "Private" not in json.dumps(result)
         assert store.workforce_improvement_comparison(proposal["id"])["outcome_review"]["candidate_comparison"]["matched"] == result
+        # A changed assignment or an unverified instruction suffix cannot count
+        # as evidence of comparable work, even with the same route and usage.
+        with store.db:
+            store.db.execute("UPDATE jobs SET prompt=replace(prompt,'Private task','Different task') "
+                             "WHERE json_extract(policy_json,'$.workforce_revision')=?", (candidate["revision"],))
+        different = matched_candidate_comparison(store.db, proposal, candidate["revision"])
+        assert different["status"] == "insufficient" and different["matched_per_side"] == 0
+        with store.db:
+            store.db.execute("UPDATE jobs SET prompt=replace(prompt,'Different task','Private task') "
+                             "WHERE json_extract(policy_json,'$.workforce_revision')=?", (candidate["revision"],))
         with store.db:
             store.db.execute("UPDATE usage SET model='changed' WHERE task_id IN (SELECT id FROM jobs WHERE "
                              "json_extract(policy_json,'$.workforce_revision')=?)", (candidate["revision"],))

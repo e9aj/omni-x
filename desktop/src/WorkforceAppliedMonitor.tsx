@@ -33,7 +33,7 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
   return <section aria-label="Matched applied revision monitoring">
     <h5>Matched applied revision monitoring</h5>
     {monitor.status === "unverifiable" || !m ? <p>The exact applied definition or saved baseline could not be verified. Reload the proposal and inspect its history.</p> : <>
-      <p>Applied revision <code>{monitor.revision}</code>. Matching uses recorded provider/model, specialist tools and requested model. Missing usage, external connections and mixed routes are excluded.</p>
+      <p>Applied revision <code>{monitor.revision}</code>. Matching uses exact verified assignments, recorded provider/model, specialist tools and requested model. Unrecognised prompts, missing usage, external connections and mixed routes are excluded.</p>
       {m.status === "unavailable" ? <p>The saved baseline changed or could not be verified.</p> :
         <p>{m.matched_per_side} matched task(s) per side · {m.baseline_excluded} baseline and {m.candidate_excluded} applied tasks excluded.</p>}
       {m.status === "matched" && m.baseline && m.candidate && m.deltas ? <>
@@ -45,7 +45,7 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
           <tr><th>Provider tokens</th><td>{show(m.baseline.average_provider_reported_tokens)}</td><td>{show(m.candidate.average_provider_reported_tokens)}</td><td>{show(m.deltas.provider_tokens)}</td></tr>
         </tbody></table>
       </> : <p>At least three matched tasks per side are required for a comparison.</p>}
-      <p className="muted">Task difficulty remains uncontrolled. These observations do not establish causation and do not trigger a rollback or change permissions.</p>
+      <p className="muted">Matching does not establish equivalent outcomes or causation. These observations do not trigger a rollback or change permissions.</p>
       {m.status === "matched" && <>
         {monitor.revision && <WorkforceMonitorDecision key={`${proposalId}:${monitor.revision}`} proposalId={proposalId} revision={monitor.revision} />}
         <button type="button" onClick={prepare}>Preview metadata-only monitoring report</button>
@@ -78,7 +78,7 @@ export function WorkforceRestoredMonitor({ monitor }: { monitor: RestoredMonitor
           <tr><th>Provider tokens</th><td>{show(m.baseline.average_provider_reported_tokens)}</td><td>{show(m.candidate.average_provider_reported_tokens)}</td><td>{show(m.deltas.provider_tokens)}</td></tr>
         </tbody></table>
       </> : <p>At least three matched tasks per side are required.</p>}
-      <p className="muted">Matches recorded provider/model, specialist tools and requested model. Task difficulty remains uncontrolled. These observations do not establish causation or trigger changes.</p>
+      <p className="muted">Matches exact verified assignments, recorded provider/model, specialist tools and requested model. These observations do not establish equivalent outcomes or causation and do not trigger changes.</p>
     </>}
   </section>;
 }

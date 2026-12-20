@@ -30,7 +30,7 @@ function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }
       <p>Changes require at least three observations per side. Token changes also require complete provider-reported usage on one identical provider/model route. No trial was run.</p>
       {c.matched && <section aria-label="Matched historical outcomes">
         <h5>Matched historical outcomes</h5>
-        <p>Matches recorded provider/model, specialist tool scope and requested model. Tasks with missing usage or scope, external connections or mixed routes are excluded. Task difficulty remains uncontrolled.</p>
+        <p>Matches exact verified assignments, recorded provider/model, specialist tool scope and requested model. Unrecognised prompts, missing usage or scope, external connections and mixed routes are excluded. Matching does not establish equivalent outcomes.</p>
         {c.matched.status === "unavailable" ? <p>The saved source sample changed or could not be verified.</p> :
           <p>{c.matched.matched_per_side} matched task(s) per side · {c.matched.baseline_excluded} source and {c.matched.candidate_excluded} candidate tasks excluded.</p>}
         {c.matched.status === "matched" && c.matched.baseline && c.matched.candidate && c.matched.deltas ? <>

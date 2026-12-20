@@ -3226,6 +3226,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_lifecycle_history(name: String, before: Option<i64>) state {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+            return Err("skill name is invalid".into());
+        }
+        if before.is_some_and(|cursor| !(1..=9007199254740991).contains(&cursor)) {
+            return Err("skill lifecycle cursor is invalid".into());
+        }
+        let suffix = before.map(|cursor| format!("?before={cursor}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/skills/{}/lifecycle-history{suffix}", encode_query(&name)), None)
+    }
+}
+
+blocking_backend_command! {
     backend_skill_revision_history(name: String, before: Option<i64>) state {
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
             return Err("skill name is invalid".into());
@@ -4245,6 +4258,7 @@ fn main() {
             backend_skill_action,
             backend_skill_inspect,
             backend_skill_revision_history,
+            backend_skill_lifecycle_history,
             backend_skill_revision_rollback,
             backend_skill_revision_activation,
             backend_integrations,

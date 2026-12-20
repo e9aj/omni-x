@@ -696,6 +696,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, skill_rollback_review(self.server.skills, self._store(), name))
             except (ValueError, OSError, KeyError, sqlite3.Error):
                 self._json(409, {"error": "skill rollback could not be verified"})
+        elif urlsplit(self.path).path.startswith("/v1/skills/") and urlsplit(self.path).path.endswith("/lifecycle-history"):
+            import sqlite3
+            from urllib.parse import unquote
+            from .skill_lifecycle_history import skill_lifecycle_history
+            parsed = urlsplit(self.path)
+            name = unquote(parsed.path[len("/v1/skills/"):-len("/lifecycle-history")])
+            try:
+                query = parse_qs(parsed.query, keep_blank_values=True, strict_parsing=True)
+                if set(query) - {"before"} or ("before" in query and (
+                        len(query["before"]) != 1 or not query["before"][0].isascii()
+                        or not query["before"][0].isdigit() or query["before"][0].startswith("0")
+                        or len(query["before"][0]) > 16)):
+                    raise ValueError("invalid cursor")
+                before = int(query["before"][0]) if "before" in query else None
+                self._json(200, skill_lifecycle_history(self._store(), name, before))
+            except (ValueError, OSError, sqlite3.Error):
+                self._json(400, {"error": "skill lifecycle history is unavailable"})
         elif urlsplit(self.path).path.startswith("/v1/skills/") and urlsplit(self.path).path.endswith("/revision-history"):
             import sqlite3
             from urllib.parse import unquote

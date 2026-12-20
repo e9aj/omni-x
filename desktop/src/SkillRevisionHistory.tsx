@@ -4,6 +4,7 @@ import { requireRetainedSkillVersion, requireSkillRevisionHistory, type SkillRev
 import SkillPortableExport from "./SkillPortableExport";
 import { SkillRevisionRollback } from "./SkillRevisionRollback";
 import { SkillRevisionActivation } from "./SkillRevisionActivation";
+import SkillLifecycleHistory from "./SkillLifecycleHistory";
 
 export default function SkillRevisionHistory({ name, connected, onStage, onChanged }: {
   name: string; connected: boolean; onStage: (name: string, digest: string) => Promise<void>; onChanged: () => void;
@@ -55,6 +56,7 @@ export default function SkillRevisionHistory({ name, connected, onStage, onChang
 
   return <section aria-label={`Revision history for ${name}`}>
     <SkillPortableExport name={name} connected={connected} />
+    <SkillLifecycleHistory name={name} connected={connected} busy={busy} onInspect={inspect} />
     <button type="button" disabled={!connected || busy} onClick={() => void load()}>{history ? "Refresh revision history" : "Review revision history"}</button>
     {history && <>
       <p className="muted">Recorded direct revision links only. Earlier revisions may have no recorded link. These records do not retain copies of changed or deleted files. Use the reviewed switch to replace an enabled parent with its disabled revision.</p>

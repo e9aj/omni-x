@@ -43,4 +43,21 @@ assert.throws(() => reviewed(original, assessment, { ...finding, updated: 21 }, 
 assert.throws(() => record({ ...sheet, outcome: "" }, assessment, finding));
 assert.throws(() => record({ ...failed, reference: "password=synthetic-value" }, assessment, finding));
 assert.equal(record({ ...failed, outcome: "inconclusive" }, assessment, finding).outcome, "inconclusive");
+const { prepareSavedRetestNote: savedNote, reviewedSavedRetestNote: insertSaved } = module.exports;
+const savedAssessment = { ...assessment, updated: 30 };
+const savedFinding = { ...finding, updated: 26, remediation: { ...finding.remediation, approval_current: true },
+  latest_retest: { ...sheet, outcome: "pass", plan_updated: 10, recorded_at: 25,
+    after_plan_approval: true, provenance: "owner_attested_unverified" } };
+const savedReview = savedNote(savedAssessment, savedFinding);
+assert.match(savedReview.note, /Retest plan revision: 10/);
+assert.match(savedReview.note, /TEST-12/);
+assert.equal(insertSaved(savedReview, savedAssessment, savedFinding), savedReview.note);
+for (const patch of [{ outcome: "fail" }, { after_plan_approval: false }, { provenance: "unknown" },
+  { reference: "person@example.org" }, { plan_updated: 0 }, { recorded_at: NaN }, { recorded_at: 9 }, { recorded_at: 27 }]) {
+  assert.throws(() => savedNote(savedAssessment, { ...savedFinding, latest_retest: { ...savedFinding.latest_retest, ...patch } }));
+}
+assert.throws(() => savedNote(savedAssessment, { ...savedFinding, remediation: { ...savedFinding.remediation, approval_current: false } }));
+assert.throws(() => insertSaved(savedReview, { ...savedAssessment, updated: 31 }, savedFinding));
+assert.throws(() => insertSaved(savedReview, savedAssessment, { ...savedFinding, latest_retest: { ...savedFinding.latest_retest, observation: "Changed" } }));
+assert.throws(() => insertSaved({ ...savedReview, note: "Changed" }, savedAssessment, savedFinding));
 console.log("Guardian retest worksheet checks passed");

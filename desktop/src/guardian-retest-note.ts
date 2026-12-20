@@ -58,3 +58,29 @@ export function guardianRetestRecordReviewed(snapshot: string, assessment: Secur
   }
   return current;
 }
+
+/** Prepare a note from a saved passing observation, without treating it as independent proof. */
+export function prepareSavedRetestNote(assessment: SecurityAssessment, finding: SecurityFinding) {
+  const snapshot = guardianRetestSnapshot(assessment, finding);
+  const retest = finding.latest_retest;
+  if (!snapshot || finding.remediation?.approval_current !== true || !retest ||
+      retest.provenance !== "owner_attested_unverified" || retest.outcome !== "pass" ||
+      retest.after_plan_approval !== true || !Number.isFinite(assessment.updated) || assessment.updated <= 0 ||
+      !Number.isFinite(retest.plan_updated) || retest.plan_updated <= 0 ||
+      !Number.isFinite(retest.recorded_at) || retest.recorded_at < retest.plan_updated || retest.recorded_at > finding.updated) {
+    throw new Error("A saved passing retest for the current approved plan is required.");
+  }
+  const note = guardianRetestNote({ method: retest.method, reference: retest.reference,
+    observation: retest.observation, outcome: retest.outcome }, assessment, finding)
+    .replace(`Saved remediation revision: ${finding.remediation.updated}.`, `Retest plan revision: ${retest.plan_updated}.`);
+  if (note.length > 1000) throw new Error("The saved observation exceeds the verification note limit.");
+  return { snapshot: JSON.stringify([snapshot, assessment.updated, retest, finding.remediation.approval_current]), note };
+}
+
+/** Recheck the saved observation and exact plan before inserting into the unsaved form. */
+export function reviewedSavedRetestNote(review: ReturnType<typeof prepareSavedRetestNote>,
+  assessment: SecurityAssessment, finding: SecurityFinding): string {
+  const fresh = prepareSavedRetestNote(assessment, finding);
+  if (JSON.stringify(fresh) !== JSON.stringify(review)) throw new Error("The saved retest or plan changed. Preview it again.");
+  return fresh.note;
+}

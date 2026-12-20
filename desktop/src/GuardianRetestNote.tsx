@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment, SecurityFinding } from "./security-types";
-import { guardianRetestInsertion, guardianRetestNote, guardianRetestSnapshot, guardianRetestRecord, guardianRetestRecordReviewed, type RetestWorksheet } from "./guardian-retest-note";
+import { guardianRetestInsertion, guardianRetestNote, guardianRetestSnapshot, guardianRetestRecord, guardianRetestRecordReviewed,
+  prepareSavedRetestNote, reviewedSavedRetestNote, type RetestWorksheet } from "./guardian-retest-note";
 
 export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }: {
   assessment: SecurityAssessment; finding: SecurityFinding; disabled: boolean; onRecorded: () => Promise<unknown>;
@@ -11,16 +12,18 @@ export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }
   const [preview, setPreview] = useState<{ snapshot: string; note: string; priorNote: string }>();
   const [confirmed, setConfirmed] = useState(false);
   const [recordPreview, setRecordPreview] = useState<{ snapshot: string; body: ReturnType<typeof guardianRetestRecord> }>();
+  const [savedPreview, setSavedPreview] = useState<{ review: ReturnType<typeof prepareSavedRetestNote>; priorNote: string }>();
   const [recordBusy, setRecordBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const snapshot = guardianRetestSnapshot(assessment, finding);
   function update(patch: Partial<RetestWorksheet>) {
-    setSheet(old => ({ ...old, ...patch })); setPreview(undefined); setRecordPreview(undefined); setConfirmed(false); setNotice("");
+    setSheet(old => ({ ...old, ...patch })); setPreview(undefined); setRecordPreview(undefined); setSavedPreview(undefined); setConfirmed(false); setNotice("");
   }
   function prepare() {
     try {
       if (!snapshot) throw new Error("The saved approved plan is unavailable.");
-      setPreview({ snapshot, note: guardianRetestNote(sheet, assessment, finding), priorNote: note }); setConfirmed(false);
+      setPreview({ snapshot, note: guardianRetestNote(sheet, assessment, finding), priorNote: note });
+      setRecordPreview(undefined); setSavedPreview(undefined); setConfirmed(false);
       setNotice("Review the exact proposed note before inserting it into the form.");
     } catch (error) { setPreview(undefined); setNotice(String(error)); }
   }
@@ -36,7 +39,7 @@ export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }
     try {
       if (!snapshot) throw new Error("The approved plan is unavailable.");
       setRecordPreview({ snapshot, body: guardianRetestRecord(sheet, assessment, finding) });
-      setPreview(undefined); setConfirmed(false); setNotice("Review the exact observation before saving it locally.");
+      setPreview(undefined); setSavedPreview(undefined); setConfirmed(false); setNotice("Review the exact observation before saving it locally.");
     } catch (error) { setRecordPreview(undefined); setNotice(String(error)); }
   }
   async function saveRecord() {
@@ -53,10 +56,41 @@ export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }
       setNotice("Save could not be confirmed. Refresh the assessment before trying again.");
     } finally { setRecordBusy(false); }
   }
+  let savedAvailable = false;
+  try { prepareSavedRetestNote(assessment, finding); savedAvailable = true; } catch { /* No eligible saved observation. */ }
+  function previewSaved() {
+    if (disabled || recordBusy) return;
+    try {
+      setSavedPreview({ review: prepareSavedRetestNote(assessment, finding), priorNote: note });
+      setPreview(undefined); setRecordPreview(undefined); setConfirmed(false);
+      setNotice("Review the saved observation and proposed note before replacing the form text.");
+    } catch { setSavedPreview(undefined); setNotice("The saved passing observation is unavailable."); }
+  }
+  function insertSaved() {
+    if (disabled || recordBusy || !savedPreview || !confirmed || note !== savedPreview.priorNote) return;
+    try {
+      const next = reviewedSavedRetestNote(savedPreview.review, assessment, finding);
+      setNote(next); setSavedPreview(undefined); setConfirmed(false);
+      setNotice("Saved observation inserted into the form. Save the verification note separately, then review the fix.");
+    } catch { setSavedPreview(undefined); setConfirmed(false); setNotice("The saved retest or plan changed. Preview it again."); }
+  }
   return <>
     {finding.latest_retest && <p role="note">Last saved owner retest: {finding.latest_retest.outcome} · {finding.latest_retest.observation} · reference {finding.latest_retest.reference}. This is not independent verification.</p>}
     <label>User-attested verification note<textarea name="verification_note" aria-label="Verification note" maxLength={1000}
-      value={note} onChange={event => { setNote(event.target.value); setPreview(undefined); setConfirmed(false); }} /></label>
+      value={note} onChange={event => { setNote(event.target.value); setPreview(undefined); setRecordPreview(undefined); setSavedPreview(undefined); setConfirmed(false); }} /></label>
+    {savedAvailable && <details className="candidate">
+      <summary>Prepare verification from the saved passing retest</summary>
+      <p>The saved observation is owner-attested and unverified. Review it against the approved plan before inserting a note into the form.</p>
+      <button type="button" disabled={disabled || recordBusy} onClick={previewSaved}>Preview note from saved retest</button>
+      {savedPreview && <section aria-label="Saved retest note preview">
+        <p>Finding {finding.id} · target {finding.target} · approved plan: {finding.remediation?.plan}</p>
+        <p>Current form note: {savedPreview.priorNote || "Empty"}</p>
+        <p>Proposed note: {savedPreview.review.note}</p>
+        <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I checked this exact saved observation and intend to replace the form note.</label>
+        <button type="button" disabled={disabled || recordBusy || !confirmed || note !== savedPreview.priorNote} onClick={insertSaved}>Insert reviewed saved note</button>
+        <button type="button" onClick={() => { setSavedPreview(undefined); setConfirmed(false); }}>Discard saved note preview</button>
+      </section>}
+    </details>}
     {snapshot && <details className="candidate">
       <summary>Prepare a local retest note</summary>
       <p>Target <code>{finding.target}</code> · saved remediation revision {finding.remediation?.updated}</p>

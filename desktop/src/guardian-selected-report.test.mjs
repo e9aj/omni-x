@@ -40,4 +40,25 @@ assert.throws(() => report(assessment, [], []));
 assert.throws(() => report(assessment, [findingId, findingId], []));
 assert.throws(() => report(assessment, [findingId], ["unexpected"]));
 assert.throws(() => report({ ...assessment, findings: [{ ...finding, title: "~".repeat(65) }] }, [findingId], ["title"]));
+const retest = { outcome: "inconclusive", provenance: "owner_attested_unverified", after_plan_approval: false,
+  recorded_at: 1700000010, plan_updated: 1700000000, observation: "private observation", reference: "private reference", method: "private method" };
+const risk = { review_due_date: "2026-12-31", accepted_at: 1700000000, reviewed_at: 1700000010, review_count: 2, rationale: "private rationale" };
+const decided = { ...assessment, findings: [{ ...finding, state: "accepted", latest_retest: retest, risk_acceptance: risk }] };
+const decisionReport = report(decided, [findingId], ["decisions"]);
+assert.match(decisionReport.text, /Outcome: inconclusive/);
+assert.match(decisionReport.text, /Recorded after a plan approval: no/);
+assert.match(decisionReport.text, /Review due: 2026-12-31/);
+assert.match(decisionReport.text, /Recorded subsequent reviews: 2/);
+assert.doesNotMatch(decisionReport.text, /private|observation|reference|rationale/);
+assert.doesNotMatch(report(decided, [findingId], []).text, /inconclusive|2026-12-31/);
+assert.equal(current(decisionReport, decided), true);
+assert.equal(current(decisionReport, { ...decided, findings: [{ ...decided.findings[0], latest_retest: { ...retest, outcome: "fail" } }] }), false);
+for (const patch of [{ outcome: "pass\n# injected" }, { outcome: ["pass"] }, { provenance: "verified" },
+  { after_plan_approval: "yes" }, { recorded_at: Infinity }, { plan_updated: -1 }]) {
+  assert.throws(() => report({ ...decided, findings: [{ ...decided.findings[0], latest_retest: { ...retest, ...patch } }] }, [findingId], ["decisions"]));
+}
+for (const patch of [{ review_due_date: "2026-02-31" }, { review_count: -1 }, { reviewed_at: NaN }]) {
+  assert.throws(() => report({ ...decided, findings: [{ ...decided.findings[0], risk_acceptance: { ...risk, ...patch } }] }, [findingId], ["decisions"]));
+}
+assert.throws(() => report({ ...decided, findings: [{ ...decided.findings[0], state: "open" }] }, [findingId], ["decisions"]));
 console.log("Selected Guardian report checks passed");

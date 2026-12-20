@@ -8,6 +8,7 @@ const FIELD_LABELS: Record<ReportField, string> = {
   guidance: "Summaries and recommendations",
   target: "Targets",
   plan: "Remediation owners, dates and plans",
+  decisions: "Retest outcomes and risk review dates (metadata only)",
 };
 
 export function GuardianSelectedReport({ assessment, disabled }: { assessment: SecurityAssessment; disabled: boolean }) {
@@ -86,7 +87,7 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
   const pageCount = Math.max(1, Math.ceil(assessment.findings.length / pageSize));
   return <section className="candidate" aria-label="Export selected Guardian findings">
     <h4>Selected findings · Markdown report</h4>
-    <p>Choose up to 20 saved findings and the fields to disclose. By default only identifiers, severity and state are included. Optional text may contain sensitive details; pattern redaction cannot detect every secret. No scanner or external request runs.</p>
+    <p>Choose up to 20 saved findings and the fields to disclose. By default only identifiers, severity and state are included. Optional text may contain sensitive details; pattern redaction cannot detect every secret. Decision metadata excludes rationale, observations and references. No scanner or external request runs.</p>
     {assessment.findings.length === 0 ? <p>No saved findings are available.</p> : <>
       <fieldset disabled={disabled || busy}>
         <legend>Saved findings · {ids.length} selected</legend>

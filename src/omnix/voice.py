@@ -11,6 +11,8 @@ import math
 import wave
 import threading
 import time
+import tempfile
+import shutil
 from pathlib import Path
 from typing import Any, Callable
 
@@ -129,14 +131,36 @@ class VoiceService:
             raise ValueError("speech text is invalid")
         if importlib.util.find_spec("pyttsx3") is None:
             raise VoiceUnavailable("pyttsx3 is not installed; no audio was generated")
+        if output_path is not None:
+            self._allow("audio.save")
+            output_path = output_path.expanduser().resolve()
+            if output_path.suffix.lower() != ".wav" or output_path.exists():
+                raise ValueError("choose a new WAV output path")
         import pyttsx3  # type: ignore[import-not-found]
         engine = pyttsx3.init()
         if output_path is not None:
-            output_path = output_path.expanduser().resolve()
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            engine.save_to_file(text, str(output_path))
+            # The speech engine accepts a filename and may overwrite it. Keep
+            # its output private, then create the owner's destination exclusively.
+            with tempfile.TemporaryDirectory(prefix=".omnix-speech-", dir=output_path.parent) as temporary:
+                generated = Path(temporary) / "speech.wav"
+                engine.save_to_file(text, str(generated))
+                engine.runAndWait()
+                if not generated.is_file() or generated.stat().st_size > 50_000_000:
+                    raise VoiceUnavailable("local speech output is missing or exceeds the size limit")
+                try:
+                    with wave.open(str(generated), "rb") as audio:
+                        if audio.getnframes() < 1 or audio.getframerate() < 1:
+                            raise VoiceUnavailable("local speech output is empty")
+                except (wave.Error, EOFError) as exc:
+                    raise VoiceUnavailable("local speech output is not a supported WAV") from exc
+                try:
+                    with generated.open("rb") as source, output_path.open("xb") as destination:
+                        shutil.copyfileobj(source, destination)
+                except FileExistsError:
+                    raise ValueError("choose a new WAV output path") from None
         else:
             engine.say(text)
-        engine.runAndWait()
+            engine.runAndWait()
         self._record("spoken", "local")
         return str(output_path) if output_path else None

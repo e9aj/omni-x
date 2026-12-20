@@ -529,3 +529,11 @@ Ambiguous or malformed gateway model identifiers are excluded from the free cata
 High - Exact 5050832 failed actual packaged worker loading in LPAC. The socket extension and Python core were denied in native LPAC probes, while selected system imports loaded. The precise cause remains unproven. Restricted execution remains disabled. The hosted fresh-directory startup samples were under three seconds but do not establish OS-cold performance.
 
 A gateway discovery request could inherit another provider's endpoint while using the gateway credential. Discovery now clears that endpoint unless the configured provider is OmniRoute. Synthetic transport tests verify the destination. No live credentials or inference were used for validation.
+
+### 20 December 2026 - lifecycle and dispatch controls
+
+High - Production LPAC worker loading remains unproven. The exact 7d91b70 hosted diagnostic was dispatched as run 50560003107. Restricted execution remains disabled.
+
+Authenticated orphan cleanup now pins and verifies the root process creation time before existing tree termination. Descendant selection remains subject to Windows taskkill behaviour. The shutdown request has an absolute deadline so a trickling response cannot indefinitely delay owned cleanup.
+
+Gateway inference rechecks free catalogue evidence for unpaid requests and declared tool support before tool dispatch. Gateway pricing remains dependent on the configured service. Speech file output requires separate approval and exclusive creation. No live provider, microphone or speech engine was used for these tests.

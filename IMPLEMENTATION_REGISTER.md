@@ -965,3 +965,11 @@ Exact 5050832 passed Security and failed Windows Desktop. CI Linux jobs passed a
 Three hosted product samples with fresh user-data directories measured accessible input at 963, 1,175 and 1,121 ms, median 1,121 ms. Reused-directory samples were 1,090, 956 and 896 ms, median 956 ms. OS caches, antivirus and runner load were uncontrolled. These samples do not establish OS-cold performance. Exact 27d8acf passed 1,726 Python tests with 47 skipped.
 
 Gateway discovery now clears a different provider's endpoint before using the gateway credential. Ranking ignores malformed capability and context metadata. Focused discovery and probe tests and the medium/high Bandit gate passed.
+
+### 20 December 2026 - execution and lifecycle follow-up
+
+Strict Free gateway requests now refresh the exact model catalogue before inference. Gateway tool calls require a current explicit capability declaration. Unpaid SMART gateway requests also require current free evidence. Focused provider, process and queued-chat tests passed.
+
+Windows orphan cleanup pins the authenticated process identity and shutdown uses an absolute write/read deadline. The native synthetic process and trickle tests passed with Clippy. Local recording now supports explicit bounded sessions and stopping. Speech file output requires separate approval, validates generated WAV data and creates the destination exclusively. Synthetic voice tests passed without microphone access.
+
+The optional hosted LPAC dependency experiment was dispatched against exact 7d91b70 as Windows run 50560003107. Its result was in progress at this checkpoint. Production worker isolation and OS-cold startup remain unverified.

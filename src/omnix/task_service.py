@@ -49,9 +49,11 @@ def _settings_binding(settings: Settings) -> dict:
     if settings.provider == "nemotron-local":
         from .nemotron_endpoint import local_nemotron_wire_model
         from .nemotron_thinking import local_thinking_kwargs
+        from .nemotron_usage import local_usage_kwargs
         try:
             wire_model = local_nemotron_wire_model(settings)
             thinking = local_thinking_kwargs(settings)
+            usage = local_usage_kwargs(settings)
         except ValueError:
             raise RuntimeError("Current task policy is unavailable") from None
         if settings.nemotron_local_alias:
@@ -59,6 +61,8 @@ def _settings_binding(settings: Settings) -> dict:
         # Preserve existing default-route bindings while detecting explicit changes.
         if thinking:
             route.append(thinking)
+        if usage:
+            route.append(usage)
     endpoint = json.dumps(route, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return {"version": 1, "provider": settings.provider, "model": settings.model,
             "endpoint_sha256": hashlib.sha256(endpoint).hexdigest(),

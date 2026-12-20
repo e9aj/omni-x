@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import NemotronCatalogueCandidates from "./NemotronCatalogueCandidates";
 import NemotronThinkingReview from "./NemotronThinkingReview";
+import NemotronUsageReview from "./NemotronUsageReview";
 
 export default function NemotronLocalEndpoint({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState("");
@@ -85,6 +86,9 @@ export default function NemotronLocalEndpoint({ onSaved }: { onSaved: () => void
       <button type="button" disabled={busy || alias === savedAlias} onClick={() => setAlias(savedAlias)}>Restore saved binding</button>
     </form>
     {saved && <NemotronThinkingReview key={`${saved}:${savedAlias}`} endpoint={saved}
+      model={savedAlias || "nvidia/nemotron-3-ultra-550b-a55b"}
+      disabled={busy || endpoint.trim() !== saved || alias.trim() !== savedAlias} onSaved={onSaved} />}
+    {saved && <NemotronUsageReview key={`usage:${saved}:${savedAlias}`} endpoint={saved}
       model={savedAlias || "nvidia/nemotron-3-ultra-550b-a55b"}
       disabled={busy || endpoint.trim() !== saved || alias.trim() !== savedAlias} onSaved={onSaved} />}
     <p role="status">{message}</p>

@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 queue_policy = queue_policy_sha256(settings)
             except (RuntimeError, ValueError, TypeError):
                 queue_policy = None
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "nemotron_local_thinking": settings.nemotron_local_thinking, "workforce_knowledge_route": reviewed_route, "queue_policy_sha256": queue_policy})
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "nemotron_local_thinking": settings.nemotron_local_thinking, "nemotron_local_usage_enabled": bool(settings.nemotron_local_usage_endpoint), "workforce_knowledge_route": reviewed_route, "queue_policy_sha256": queue_policy})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -1113,6 +1113,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/v1/provider/nemotron-local/endpoint":
                 from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, validate_nemotron_alias, validate_nemotron_endpoint
                 from .nemotron_thinking import clear_local_thinking
+                from .nemotron_usage import clear_local_usage
                 body = self._body()
                 if set(body) not in ({"endpoint"}, {"endpoint", "alias", "confirmed"}):
                     raise ValueError("local Nemotron endpoint request is invalid")
@@ -1130,10 +1131,12 @@ class Handler(BaseHTTPRequestHandler):
                         validate_nemotron_alias(alias)
                     if alias != settings.nemotron_local_alias:
                         clear_local_thinking(settings)
+                        clear_local_usage(settings)
                     settings.nemotron_local_alias = alias
                     settings.nemotron_local_alias_endpoint = endpoint if alias else ""
                 elif endpoint != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT):
                     clear_local_thinking(settings)
+                    clear_local_usage(settings)
                     settings.nemotron_local_alias = ""
                     settings.nemotron_local_alias_endpoint = ""
                 settings.nemotron_local_endpoint = endpoint
@@ -1161,6 +1164,23 @@ class Handler(BaseHTTPRequestHandler):
                     settings.nemotron_local_thinking_model = body["model"]
                 save_settings(settings)
                 self._json(200, {"endpoint": body["endpoint"], "model": body["model"], "thinking": body["thinking"],
+                                 "saved": True, "connected": False})
+            elif self.path == "/v1/provider/nemotron-local/usage":
+                from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, local_nemotron_wire_model
+                from .nemotron_usage import clear_local_usage
+                body = self._body()
+                settings = load_settings()
+                if (set(body) != {"endpoint", "model", "enabled", "confirmed"} or body["confirmed"] is not True
+                        or type(body["enabled"]) is not bool or settings.provider != "nemotron-local" or settings.mode == "FREE"
+                        or body["endpoint"] != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT)
+                        or body["model"] != local_nemotron_wire_model(settings)):
+                    raise ValueError("review the current local Nemotron endpoint and model before saving")
+                clear_local_usage(settings)
+                if body["enabled"]:
+                    settings.nemotron_local_usage_endpoint = body["endpoint"]
+                    settings.nemotron_local_usage_model = body["model"]
+                save_settings(settings)
+                self._json(200, {"endpoint": body["endpoint"], "model": body["model"], "enabled": body["enabled"],
                                  "saved": True, "connected": False})
             elif self.path == "/v1/provider/credentials":
                 body = self._body()

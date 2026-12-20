@@ -1559,6 +1559,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_set_nemotron_local_usage(endpoint: String, model: String, enabled: bool, confirmed: bool) state {
+        if endpoint.len() > 80 || model.len() > 200 || !confirmed {
+            return Err("local Nemotron usage review is invalid".into());
+        }
+        request(&state, "POST", "/v1/provider/nemotron-local/usage", Some(json!({
+            "endpoint": endpoint, "model": model, "enabled": enabled, "confirmed": confirmed
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_provider_credentials() state {
         request(&state, "GET", "/v1/provider/credentials", None)
     }
@@ -4394,6 +4405,7 @@ fn main() {
             backend_set_provider,
             backend_set_nemotron_local_endpoint,
             backend_set_nemotron_local_thinking,
+            backend_set_nemotron_local_usage,
             backend_provider_credentials,
             backend_provider_credential_action,
             backend_set_mode,

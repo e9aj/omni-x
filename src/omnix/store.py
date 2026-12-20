@@ -440,7 +440,11 @@ class Store:
         if (len(matching) != 1 or not isinstance(matching[0].get("text"), str) or not isinstance(reason, str)
                 or not reason.strip() or len(reason) > 2000 or "\x00" in reason or _LEARNING_SECRET_MARKERS.search(reason)):
             raise ValueError("the saved rejection or criterion cannot be used for a draft")
-        draft = f"{matching[0]['text'].strip()}\nAddress the reviewed gap: {reason.strip()}"
+        if "check_binding" in reviews[-1]:
+            from .goal_failed_check_review import corrective_draft
+            draft = corrective_draft(self, ident, step)
+        else:
+            draft = f"{matching[0]['text'].strip()}\nAddress the reviewed gap: {reason.strip()}"
         if len(draft) > 500 or _LEARNING_SECRET_MARKERS.search(draft):
             raise ValueError("the reviewed gap is too long or unsuitable for a draft; revise the criterion manually")
         return {"goal_id": ident, "step_index": step_index, "step_id": step["id"], "job_id": step["job_id"],
@@ -921,8 +925,9 @@ class Store:
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before rejection")
             if _check_review_sha256 is not None:
-                from .goal_failed_check_review import failure_snapshot
-                if failure_snapshot(self, ident, expected_step_id, expected_job_id)["review_sha256"] != _check_review_sha256:
+                from .goal_failed_check_review import check_binding, failure_snapshot
+                check_snapshot = failure_snapshot(self, ident, expected_step_id, expected_job_id)
+                if check_snapshot["review_sha256"] != _check_review_sha256:
                     raise ValueError("The failed-check review changed; review it again.")
             active = self.db.execute(
                 "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
@@ -934,7 +939,10 @@ class Store:
             if not isinstance(reviews, list) or len(reviews) > 3:
                 raise ValueError("milestone rejection history is invalid")
             now = time.time()
-            reviews.append({"job_id": expected_job_id, "reason": reason.strip(), "at": now})
+            review = {"job_id": expected_job_id, "reason": reason.strip(), "at": now}
+            if _check_review_sha256 is not None:
+                review["check_binding"] = check_binding(check_snapshot)
+            reviews.append(review)
             step.update({"state": "rejected", "review_rejections": reviews})
             self.db.execute("UPDATE goals SET steps_json=?,state='paused',updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), now, ident))
@@ -2343,7 +2351,8 @@ class Store:
         try:
             from .goal_result_check import configured_goal_json_check
             if configured_goal_json_check(result, config) != "matched":
-                return None
+                from .goal_failed_check_review import pause_failed_check
+                return pause_failed_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode()).hexdigest())
             excerpt = result[:500]
             if _LEARNING_SECRET_MARKERS.search(excerpt):
                 return None

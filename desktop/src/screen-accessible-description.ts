@@ -31,3 +31,9 @@ export function reviewedScreenDescription(review: ScreenDescriptionReview, revis
   if (JSON.stringify(fresh) !== JSON.stringify(review)) throw new Error("The screenshot or description changed. Preview it again.");
   return fresh.markdown;
 }
+
+/** Return the reviewed short alternative as plain text for use in an accessibility field. */
+export function reviewedScreenShortAlternative(review: ScreenDescriptionReview, revision: number, fields: ScreenDescriptionFields): string {
+  reviewedScreenDescription(review, revision, fields);
+  return fields.summary.trim();
+}

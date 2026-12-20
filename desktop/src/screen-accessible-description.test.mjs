@@ -8,6 +8,7 @@ const script = ts.transpileModule(source, { compilerOptions: { module: ts.Module
 const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
 const { prepareScreenDescription: prepare, reviewedScreenDescription: reviewed } = module.exports;
+const { reviewedScreenShortAlternative: shortAlternative } = module.exports;
 const fields = { summary: "A line chart", detail: "The series rises from 2 to 5. <script> is a label.", order: "Read title\r\nRead axes\r\nRead values" };
 
 test("creates a text-only, escaped alternative with ordered steps", () => {
@@ -25,6 +26,15 @@ test("changed screenshot, text or forged preview cannot be staged", () => {
   assert.throws(() => reviewed(result, 8, fields), /changed/);
   assert.throws(() => reviewed(result, 7, { ...fields, detail: "Changed" }), /changed/);
   assert.throws(() => reviewed({ ...result, markdown: "changed" }, 7, fields), /changed/);
+});
+
+test("plain-text alternative requires the exact reviewed revision and fields", () => {
+  const input = { ...fields, summary: "  Chart [A] & B  " };
+  const result = prepare(7, input);
+  assert.equal(shortAlternative(result, 7, input), "Chart [A] & B");
+  assert.throws(() => shortAlternative(result, 8, input), /changed/);
+  assert.throws(() => shortAlternative(result, 7, { ...input, summary: "Different" }), /changed/);
+  assert.throws(() => shortAlternative({ ...result, markdown: "Forged" }, 7, input), /changed/);
 });
 
 test("rejects malformed, hidden and oversized descriptions without including source pixels", () => {

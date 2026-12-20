@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { diagnosisPageOffset } from "./backup-diagnosis-navigation";
 
 type State = "match" | "missing" | "different" | "unavailable";
 type Diagnosis = {
@@ -29,22 +30,23 @@ export function BackupStageDiagnosis({ connected }: { connected: boolean }) {
   const lock = useRef(false);
   const generation = useRef(0);
 
-  async function inspect(form: HTMLFormElement, next = false) {
-    if (!connected || lock.current || (next && (!result || result.next_offset === null))) return;
+  async function inspect(form: HTMLFormElement, direction?: "previous" | "next") {
+    const page = direction && result ? diagnosisPageOffset(result.offset, result.next_offset, direction) : null;
+    if (!connected || lock.current || (direction && page === null)) return;
     const input = form.elements.namedItem("diagnosisPassphrase") as HTMLInputElement;
     if (!input.reportValidity()) return;
     const passphrase = input.value;
     input.value = "";
-    const offset = next && result ? result.next_offset! : 0;
+    const offset = page ?? 0;
     const ticket = ++generation.current;
     lock.current = true; setBusy(true); setNotice("");
-    if (!next) setResult(undefined);
+    if (!direction) setResult(undefined);
     try {
       const response = await invoke<Diagnosis>("backend_backup_stage_diagnose", {
-        archive, stage, passphrase, offset, ...(next && result ? { snapshot: result.snapshot } : {}),
+        archive, stage, passphrase, offset, ...(direction && result ? { snapshot: result.snapshot } : {}),
       });
       if (ticket !== generation.current) return;
-      if (!validDiagnosis(response, offset) || (next && response.snapshot !== result?.snapshot)) throw new Error();
+      if (!validDiagnosis(response, offset) || (direction && response.snapshot !== result?.snapshot)) throw new Error();
       setResult(response);
       setNotice("Expected entries inspected locally. This does not verify the complete stage.");
     } catch {
@@ -66,8 +68,10 @@ export function BackupStageDiagnosis({ connected }: { connected: boolean }) {
         <label>Archive passphrase<input required name="diagnosisPassphrase" type="password" autoComplete="off" minLength={12} maxLength={1024} /></label>
       </fieldset>
       <button type="submit" disabled={!connected || busy}>Inspect expected entries</button>
+      {result && result.offset > 0 && <button type="button" disabled={!connected || busy}
+        onClick={event => { const form = event.currentTarget.form; if (form) void inspect(form, "previous"); }}>Inspect previous page</button>}
       {result?.next_offset != null && <button type="button" disabled={!connected || busy}
-        onClick={event => { const form = event.currentTarget.form; if (form) void inspect(form, true); }}>Inspect next page</button>}
+        onClick={event => { const form = event.currentTarget.form; if (form) void inspect(form, "next"); }}>Inspect next page</button>}
     </form>
     <p role="status">{notice}</p>
     {result && <div>

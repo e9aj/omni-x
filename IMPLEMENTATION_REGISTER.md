@@ -1456,3 +1456,7 @@ Controlled trial comparisons now display verified provider input and output toke
 Multipart and branch imports now journal bounded selectors before create. Recovery locates the exact export position and verifies source, selection and existing-note hashes before comparison. Unreadable special metadata can be explicitly removed without changing ordinary recovery locks. Focused tests and TypeScript passed. No Brain note is overwritten.
 
 Native tool results without a name can be deduplicated using an unambiguous preceding assistant call. The reproducible 500-line fixture reduced the existing estimate from 10,111 to 7,655 tokens. This is a JSON-length estimate, not provider billing. The b912a4a full Python suite and 337 frontend tests passed, and the frontend production build succeeded.
+
+### 20 December 2026 - Local recovery navigation
+
+Backup diagnosis can revisit earlier pages with a fresh passphrase and the same authenticated snapshot. Studio checkpoint review can restore selected body ranges while preserving the current title and holding the current draft. Focused Node tests and TypeScript passed. No backup or Brain note is changed by review.

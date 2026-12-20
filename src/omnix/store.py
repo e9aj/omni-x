@@ -1097,7 +1097,7 @@ class Store:
             # Reserve labels used by OMNI-X reviews and SARIF intake so a manual
             # record cannot masquerade as evidence from those guarded paths.
             source = clean["source"].casefold()
-            if source.startswith(("omni-x", "imported sarif", "imported bandit")):
+            if source.startswith(("omni-x", "imported sarif", "imported bandit", "carry-forward ")):
                 raise ValueError("manual finding source cannot use a reserved review provenance label")
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if finding_count >= 1000:
@@ -1107,6 +1107,11 @@ class Store:
             self.db.execute("UPDATE security_assessments SET updated=? WHERE id=?", (now, assessment_id))
             self.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) VALUES (?,?,'finding_recorded','A bounded finding summary was recorded',?)", (assessment_id, ident, now))
         return next(item for item in self.security_assessment(assessment_id)["findings"] if item["id"] == ident)
+
+    @_locked
+    def carry_forward_security_finding(self, assessment_id: str, body: dict) -> dict:
+        from .guardian_carry_forward import carry_forward_finding
+        return carry_forward_finding(self.db, assessment_id, body)
 
     @_locked
     def record_security_source_review(self, assessment_id: str, review: dict) -> dict:

@@ -1412,6 +1412,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"assessment": self._store().authorise_draft_security_assessment(
                         assessment_id, self._body()),
                         "execution": "owner_attested_draft_scope_unchanged_no_scanner_or_target_contact"})
+                elif len(parts) == 7 and parts[5] == "findings" and parts[6] == "carry-forward":
+                    self._json(201, {"finding": self._store().carry_forward_security_finding(assessment_id, self._body())})
                 elif len(parts) == 6 and parts[5] == "findings":
                     assessment = self._store().security_assessment(assessment_id)
                     if not assessment:

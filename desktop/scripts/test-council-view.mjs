@@ -7,7 +7,7 @@ import { createServer } from "vite";
 const server = await createServer({
   configFile: false,
   appType: "custom",
-  server: { middlewareMode: true },
+  server: { middlewareMode: true, hmr: false },
   esbuild: { jsx: "automatic" },
   optimizeDeps: { noDiscovery: true, include: [] },
 });
@@ -43,10 +43,21 @@ test("Council shows temporary-session disclosure and source evidence", () => {
       selection_basis: "discovery_and_local_probe_health",
       sources: [{ reference: "S1", url: "https://example.test", excerpt: "Evidence", sha256: "abc" }],
       citation_check: { referenced: ["S1"], unknown: [] },
-      candidates: [{ provider: "local", model: "test", content: "Response", content_truncated: false, latency_ms: 12, input_tokens: 3, output_tokens: 4 }],
+      candidates: [{ provider: "local", model: "test", content: "Response", content_truncated: false, latency_ms: 12, input_tokens: 3, output_tokens: 4, usage_reported: true }],
     },
   });
-  for (const expected of ["Temporary Council", "Evidence", "abc", "references map to S1", "7 tokens", "Compare this model response"]) {
+  for (const expected of ["Temporary Council", "Evidence", "abc", "references map to S1", "7 reported tokens", "Compare this model response"]) {
     assert.ok(html.includes(expected), expected);
   }
+});
+
+test("Council does not display unreported token counts as measured usage", () => {
+  const html = render({ councilResult: {
+    answer: "Summary", session_id: "s", mode: "standard", sources: [],
+    citation_check: { referenced: [], unknown: [] },
+    candidates: [{ provider: "local", model: "test", latency_ms: 12,
+      input_tokens: 3, output_tokens: 4, usage_reported: false }],
+  } });
+  assert.match(html, /Token usage unavailable/);
+  assert.doesNotMatch(html, /7 reported tokens/);
 });

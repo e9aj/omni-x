@@ -1226,3 +1226,9 @@ Strict Free queue batches bind the current routing, permission and execution-lim
 [Router option resolution](src/omnix/agent_backend.py) now runs once per task execution while provider errors remain non-replayable. The [local benchmark](scripts/benchmark_router_option_resolution.py) measured median 134.851 ms versus 2.616 ms for 10,000 option resolutions across seven alternating rounds. This measures local dispatch overhead only. Focused runtime and governor tests passed.
 
 The [78b48e7 CI](https://github.com/e9aj/omni-x/actions/runs/50614619971) failed on the Nemotron alias binding regression corrected in 3629099. Its [Security run](https://github.com/e9aj/omni-x/actions/runs/50614619973) passed. The [Windows run](https://github.com/e9aj/omni-x/actions/runs/50614620256) was still running at review. Exact-head validation remains required for subsequent commits.
+
+### 20 December 2026 - governed recovery and measured validation
+
+Reviewed failed Goal retries can now be prepared without dispatch, then resumed through the existing policy-bound review. Guardian report handoff and recovered Screen text can create new Brain notes with exact readback and recovery. AI Migration supports reviewed excerpt and redacted-fragment recovery. Adaptive proposals can identify a reported-token regression across comparable rated outcomes, subject to existing approval and quality checks.
+
+Exact a682e15 passed 2,387 Python tests, with 50 skipped and one native Windows test reserved for hosted validation. Exact ba29af1 passed 36 Rust tests with one ignored and Clippy. The new frontend fixture corrections preserve the reported-usage and permission assertions and exercise the editor under React's hook dispatcher. Their focused checks passed. Later exact-head hosted results remain pending.

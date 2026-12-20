@@ -3,13 +3,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
-const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
 try {
   const { default: SecurityView } = await server.ssrLoadModule("/src/SecurityView.tsx");
   const props = {
     status: { connected: false }, securityMethods: [], securityAssessments: [],
     securityTitle: "", securityTargets: "", securityAssessmentId: "",
     securityEngagement: "internal", securityAuthAttested: false,
+    securityFindingTitle: "", securityFindingSeverity: "medium", securityFindingTarget: "",
+    securityFindingSource: "", securityFindingSummary: "", securityFindingRecommendation: "",
+    securitySourcePath: "", securitySourceDirectory: "", securitySecretPath: "", securitySecretDirectory: "",
   };
   const html = renderToStaticMarkup(createElement(SecurityView, props));
   assert.match(html, /Defensive security assessment workspace/);

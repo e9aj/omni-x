@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
 const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)),
-  server: { middlewareMode: true }, appType: "custom" });
+  server: { middlewareMode: true, hmr: false }, appType: "custom" });
 try {
   const { default: Editor } = await server.ssrLoadModule("/src/WorkforceEditor.tsx");
   const calls = [];
@@ -35,7 +35,12 @@ try {
     if (!isValidElement(node)) return [];
     return [node, ...all(node.props.children)];
   }
-  const nodes = all(Editor(props));
+  // Render under React's hook dispatcher while retaining the element tree for
+  // the existing callback assertions. Direct component invocation is invalid.
+  let tree;
+  function CaptureEditor() { tree = Editor(props); return tree; }
+  renderToStaticMarkup(createElement(CaptureEditor));
+  const nodes = all(tree);
   const role = nodes.find((node) => node.type === "input" && node.props.value === "Reviewer");
   assert.ok(role);
   role.props.onChange({ target: { value: "Verifier" } });

@@ -11,21 +11,23 @@ import json
 def require_live_goal_job(store, job_id: str) -> None:
     """Fail closed on a stopped, superseded or malformed running job tree.
 
-    Non-Goal budgeted trees retain their existing policy after the ownership
-    check. A single read transaction gives all ancestors one snapshot.
+    Non-Goal budgeted trees retain their existing policy. A single read
+    transaction gives all ancestors one snapshot.
     """
     with store._lock, store.db:
         db = store.db
         db.execute("BEGIN")
         current, seen = job_id, set()
         root = None
+        all_running = True
         for _ in range(5):  # root plus the four supported delegation levels
             if not isinstance(current, str) or current in seen:
                 raise RuntimeError("Goal task ownership is unavailable; no action dispatched")
             seen.add(current)
             row = db.execute("SELECT id,state,parent_job_id,policy_json FROM jobs WHERE id=?", (current,)).fetchone()
-            if not row or row["state"] != "running":
-                raise RuntimeError("Goal task stopped or changed; no action dispatched")
+            if not row:
+                raise RuntimeError("Goal task ownership is unavailable; no action dispatched")
+            all_running = all_running and row["state"] == "running"
             root = row
             if row["parent_job_id"] is None:
                 break
@@ -46,6 +48,8 @@ def require_live_goal_job(store, job_id: str) -> None:
             if isinstance(budget, str) and db.execute("SELECT 1 FROM goals WHERE id=?", (budget,)).fetchone():
                 raise RuntimeError("Goal task ownership is unavailable; no action dispatched")
             return
+        if not all_running:
+            raise RuntimeError("Goal task stopped or changed; no action dispatched")
         if not isinstance(goal_id, str) or not isinstance(step_id, str) or policy.get("request_budget_id") != goal_id:
             raise RuntimeError("Goal task ownership is unavailable; no action dispatched")
         goal = db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone()

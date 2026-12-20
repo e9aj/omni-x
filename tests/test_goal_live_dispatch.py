@@ -131,3 +131,14 @@ def test_task_runtime_rechecks_durable_goal_at_provider_boundary(tmp_path, monke
         service.close()
         other.db.close()
         store.db.close()
+
+
+def test_non_goal_budgeted_tree_keeps_its_existing_admission_policy(tmp_path):
+    store = Store(tmp_path / "fixture.sqlite3")
+    try:
+        root = store.create_job("Synthetic workforce", policy={"request_budget_id": "workforce-fixture"})
+        child = store.create_job("Synthetic specialist", parent_job_id=root)
+        # This helper adds a Goal-specific guard. Other task policies remain in force.
+        require_live_goal_job(store, child)
+    finally:
+        store.db.close()

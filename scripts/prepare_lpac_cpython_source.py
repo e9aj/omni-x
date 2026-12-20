@@ -9,6 +9,15 @@ import re
 import subprocess
 
 CPYTHON_COMMIT = "64e080d38154391ff2d2caa1161c298bb7cd8f30"
+
+
+def use_dll_manifest_resource_id_3(original: bytes) -> bytes:
+    """Preserve the exact manifest while changing its DLL resource ID."""
+    without_core_manifest_resource(original)  # Validate the pinned resource layout.
+    updated, count = re.subn(rb'(?m)^2(?= RT_MANIFEST "python\.manifest"\r?$)', b"3", original)
+    if count != 1:
+        raise ValueError("unexpected Python core manifest resource")
+    return updated
 def without_core_manifest_resource(original: bytes) -> bytes:
     """Remove exactly the DLL's explicit manifest resource from the pinned RC file."""
     if (b"// Resource script for Python core DLL." not in original
@@ -39,7 +48,8 @@ def main() -> None:
         raise SystemExit("CPython tracked source must be clean")
     resource = source / "PC" / "python_nt.rc"
     original = resource.read_bytes()
-    updated = without_core_manifest_resource(original)
+    id3 = os.environ.get("OMNIX_LPAC_MANIFEST_ID3") == "1"
+    updated = use_dll_manifest_resource_id_3(original) if id3 else without_core_manifest_resource(original)
     resource.write_bytes(updated)
     if git("diff", "--name-only") != "PC/python_nt.rc":
         raise SystemExit("unexpected CPython source changes")

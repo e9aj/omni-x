@@ -6,6 +6,7 @@ This cannot establish that any dependency loads or that product isolation works.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -18,7 +19,8 @@ _DLL_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,76}\.dll", re.IGNORECASE)
 
 
 def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
-                      include_imports: bool = False, include_exports: bool = False) -> dict[str, object]:
+                      include_imports: bool = False, include_exports: bool = False,
+                      include_manifest_details: bool = False) -> dict[str, object]:
     """Inspect PE directories without loading an image or exposing resource data."""
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or not 1 <= max_bytes <= MAX_PE_BYTES:
         raise ValueError("PE metadata limit is invalid")
@@ -173,6 +175,7 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
 
     resource_rva, resource_size = directory(2)
     embedded = False
+    manifest_resources = []
     if resource_rva or resource_size:
         if not resource_rva or not 16 <= resource_size <= 1024 * 1024:
             raise ValueError("packaged Python PE resource directory is invalid")
@@ -196,7 +199,7 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
             if name == 24:  # RT_MANIFEST; do not read or emit manifest contents.
                 if not pointer & 0x80000000:
                     raise ValueError("packaged Python PE manifest resource is invalid")
-                for _, name_pointer in entries(pointer & 0x7FFFFFFF):
+                for resource_name, name_pointer in entries(pointer & 0x7FFFFFFF):
                     if not name_pointer & 0x80000000:
                         raise ValueError("packaged Python PE manifest resource is invalid")
                     for _, language_pointer in entries(name_pointer & 0x7FFFFFFF):
@@ -206,7 +209,10 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
                         content_rva, content_size = u32(entry), u32(entry + 4)
                         if not 1 <= content_size <= 1024 * 1024:
                             raise ValueError("packaged Python PE manifest size is invalid")
-                        offset_for(content_rva, content_size)
+                        content_offset = offset_for(content_rva, content_size)
+                        if include_manifest_details:
+                            manifest_resources.append((resource_name, hashlib.sha256(
+                                data[content_offset:content_offset + content_size]).hexdigest()))
                         embedded = True
 
     sidecar = runtime.with_name(runtime.name + ".manifest")
@@ -223,6 +229,8 @@ def inspect_python_pe(runtime: Path, *, max_bytes: int = MAX_PE_BYTES,
             "entry_point_present": entry_point_present, "tls_callback_count": tls_callback_count,
             "embedded_manifest_present": embedded, "external_manifest_present": external,
             "manifest_category": "both" if embedded and external else "embedded" if embedded else "external" if external else "none"}
+    if include_manifest_details:
+        result["manifest_resources"] = manifest_resources
     if include_imports:
         result["imports"] = sorted(imports)
     if include_exports:

@@ -7,6 +7,10 @@ on:
         description: Build a disposable pinned CPython core and check real LPAC workers
         type: boolean
         default: false
+      lpac_manifest_id3_experiment:
+        description: Compare source-built DLL manifest ID 3 in disposable LPAC workers
+        type: boolean
+        default: false
       lpac_worker_boundary_diagnostic:
         description: Build a separate instrumented worker and test synthetic LPAC boundaries
         type: boolean
@@ -38,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ ((github.event_name == 'workflow_dispatch' && inputs.lpac_cpython_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-cpython-experiment]'))) && '3.13.17' || '3.13' }}
+          python-version: ${{ ((github.event_name == 'workflow_dispatch' && (inputs.lpac_cpython_experiment || inputs.lpac_manifest_id3_experiment)) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[lpac-cpython-experiment]') || contains(github.event.head_commit.message, '[lpac-manifest-id3-experiment]')))) && '3.13.17' || '3.13' }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -1659,6 +1663,14 @@ jobs:
         timeout-minutes: 20
         env:
           OMNIX_LPAC_CPYTHON_EXPERIMENT: '1'
+        run: ./scripts/run_lpac_cpython_experiment.ps1
+      - name: Experimental CPython DLL manifest ID 3 comparison
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_manifest_id3_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-manifest-id3-experiment]'))) }}
+        shell: pwsh
+        timeout-minutes: 25
+        env:
+          OMNIX_LPAC_CPYTHON_EXPERIMENT: '1'
+          OMNIX_LPAC_MANIFEST_ID3: '1'
         run: ./scripts/run_lpac_cpython_experiment.ps1
       - name: Experimental fixed LPAC dependency comparison
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_dependency_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-dependency-experiment]'))) }}

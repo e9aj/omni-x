@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import struct
 
 import pytest
@@ -80,6 +81,17 @@ def test_pe_metadata_reports_only_validated_names_and_manifest_category(tmp_path
     assert "private fixture content" not in str(both)
     runtime.write_bytes(synthetic_pe(manifest=False))
     assert inspect_python_pe(runtime)["manifest_category"] == "external"
+
+
+def test_manifest_resource_details_are_opt_in_and_hash_exact_bytes(tmp_path):
+    runtime = tmp_path / "synthetic.dll"
+    image = synthetic_pe()
+    struct.pack_into("<I", image, 0x430, 3)
+    runtime.write_bytes(image)
+    assert "manifest_resources" not in inspect_python_pe(runtime)
+    details = inspect_python_pe(runtime, include_manifest_details=True)["manifest_resources"]
+    assert details == [(3, hashlib.sha256(b"SYNTHETC").hexdigest())]
+    assert "SYNTHETC" not in str(details)
 
 
 def test_pe_metadata_bounds_tls_callbacks_without_exposing_addresses(tmp_path: Path):

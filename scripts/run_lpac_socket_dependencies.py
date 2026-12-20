@@ -27,9 +27,10 @@ def check_manifest_free_workers(bundle: Path, environment: dict[str, str]) -> bo
     return check_host_and_protected_workers(bundle, environment, "manifest-free")
 
 
-def check_host_and_protected_workers(bundle: Path, environment: dict[str, str], label: str) -> bool:
+def check_host_and_protected_workers(bundle: Path, environment: dict[str, str], label: str,
+                                     *, collect_matrix_on_failure: bool = False) -> bool:
     """Run positive host controls and the unchanged actual protected worker checks."""
-    if label not in {"manifest-free", "core-dependencies", "instrumented-importer"}:
+    if label not in {"manifest-free", "core-dependencies", "instrumented-importer", "manifest-id3"}:
         raise ValueError("unknown diagnostic variant")
     root = environment.get("SystemRoot") or environment.get("SYSTEMROOT")
     if not root:
@@ -61,11 +62,11 @@ def check_host_and_protected_workers(bundle: Path, environment: dict[str, str], 
         print(f"LPAC {label} host control: kind={kind} result=passed")
     protected = check_protected_workers(bundle, environment)
     print(f"LPAC {label} protected workers: result={protected}")
-    if protected != "passed":
+    if protected != "passed" and not collect_matrix_on_failure:
         return False
     matrix = check_worker_matrix(bundle, environment)
     print(f"LPAC {label} worker matrix: result={'passed' if matrix else 'failed'}")
-    return matrix
+    return protected == "passed" and matrix
 
 
 def check_core_dependency_workers(bundle: Path, environment: dict[str, str]) -> bool:

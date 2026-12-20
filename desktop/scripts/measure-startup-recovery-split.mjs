@@ -13,15 +13,19 @@ function visit(chunk) {
   for (const name of chunk.imports) visit(chunks.get(name));
 }
 visit(entry);
-let bytes = 0, gzip = 0, migrationRecoveryInitial = false;
+let bytes = 0, gzip = 0, migrationRecoveryInitial = false, workflowPanelInitial = false;
 for (const name of initial) {
   const chunk = chunks.get(name);
   bytes += Buffer.byteLength(chunk.code);
   gzip += gzipSync(chunk.code, { level: 9 }).length;
   migrationRecoveryInitial ||= Object.keys(chunk.modules).some(id => /[/\\]migration-recovery\.ts$/u.test(id));
+  workflowPanelInitial ||= Object.keys(chunk.modules).some(id => /[/\\]WorkflowPanel\.tsx$/u.test(id));
 }
 console.log(JSON.stringify({ initialJsBytes: bytes, initialJsGzip9Bytes: gzip, initialChunks: initial.size,
-  migrationRecoveryInitial, scope: "Production JavaScript only; excludes WebView and runtime timing." }, null, 2));
+  migrationRecoveryInitial, workflowPanelInitial, scope: "Production JavaScript only; excludes WebView and runtime timing." }, null, 2));
 if (migrationRecoveryInitial && process.argv.includes("--require-deferred")) {
   throw new Error("Migration recovery must remain outside the initial static graph");
+}
+if (workflowPanelInitial && process.argv.includes("--require-workflow-deferred")) {
+  throw new Error("The workflow panel must remain outside the initial static graph");
 }

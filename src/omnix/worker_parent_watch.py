@@ -49,7 +49,7 @@ def watch_parent(parent_pid: int, parent_created: int | None, parent_watch_handl
         try:
             if not isinstance(parent_created, int) or windows_creation_time(handle) != parent_created:
                 raise ParentWatchError("Worker parent is unavailable")
-        except (OSError, ProviderError):
+        except Exception:
             kernel.CloseHandle.argtypes = [wintypes.HANDLE]
             kernel.CloseHandle(handle)
             raise ParentWatchError("Worker parent is unavailable") from None
@@ -61,4 +61,10 @@ def watch_parent(parent_pid: int, parent_created: int | None, parent_watch_handl
             while os.getppid() == parent_pid:
                 time.sleep(0.2)
             os._exit(1)
-    threading.Thread(target=watch, name="omnix-parent-watch", daemon=True).start()
+    try:
+        threading.Thread(target=watch, name="omnix-parent-watch", daemon=True).start()
+    except Exception:
+        if os.name == "nt":
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel.CloseHandle(handle)
+        raise ParentWatchError("Worker parent is unavailable") from None

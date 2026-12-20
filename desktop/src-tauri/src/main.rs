@@ -1329,6 +1329,15 @@ macro_rules! blocking_backend_command {
 }
 
 blocking_backend_command! {
+    backend_council_preview(mode: String, models: Vec<String>) state {
+        if models.len() > 5 || models.iter().any(|model| model.trim().is_empty() || model.len() > 200) {
+            return Err("invalid Council preview".into());
+        }
+        request(&state, "POST", "/v1/council/preview", Some(json!({ "mode": mode, "models": models })))
+    }
+}
+
+blocking_backend_command! {
     backend_council(
         prompt: String,
         mode: String,
@@ -3747,6 +3756,7 @@ fn main() {
             backend_status,
             backend_chat,
             backend_chat_stream,
+            backend_council_preview,
             backend_council,
             backend_stop,
             backend_approvals,

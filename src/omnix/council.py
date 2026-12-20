@@ -107,8 +107,7 @@ class CouncilService:
             raise ValueError("research mode requires an explicit model group")
         return min(max(1, requested), max(1, min(config.max_models, 5)))
 
-    def run(self, messages: list[dict[str, Any]], config: CouncilConfig | None = None) -> CouncilResult:
-        config = config or CouncilConfig()
+    def _resolve_routes(self, config: CouncilConfig, health: dict) -> tuple[list[ModelRef], str, int]:
         if config.free_only and (config.max_cost_usd != 0 or self.settings.allow_paid):
             raise PermissionError("FREE Council mode requires zero spending and paid inference disabled")
         if not config.free_only and (self.settings.mode == "FREE" or not self.settings.allow_paid or config.max_cost_usd <= 0):
@@ -126,7 +125,7 @@ class CouncilService:
             # answers as independent model opinions and waste request budget.
             if not config.free_only or self.settings.provider != "omniroute":
                 raise ValueError(f"{config.mode} mode requires {count} explicit model choices")
-            discovered = self._rank_discovered(self.model_health_provider())
+            discovered = self._rank_discovered(health)
             if len(discovered) < count:
                 raise ValueError(f"{config.mode} mode requires {count} distinct discovered free models without a failed availability probe")
             refs = [ModelRef("omniroute", model) for model in discovered[:count]]
@@ -138,6 +137,30 @@ class CouncilService:
             raise ValueError("Council requires distinct, valid model routes")
         if config.free_only and any(not self._free_route(ref) for ref in refs):
             raise PermissionError("FREE Council requires explicitly eligible free model routes")
+        return refs, selection_basis, count
+
+    def preview(self, config: CouncilConfig | None = None) -> dict[str, Any]:
+        """Read local routing evidence only. No provider, task or usage record is created."""
+        config = config or CouncilConfig()
+        health = self.model_health_provider()
+        if not isinstance(health, dict):
+            health = {}
+        refs, basis, _ = self._resolve_routes(config, health)
+        routes = []
+        for ref in refs:
+            row = health.get(ref.model) if ref.provider == "omniroute" and self.settings.provider == "omniroute" else None
+            row = row if isinstance(row, dict) else {}
+            tested = type(row.get("tested")) in (int, float) and row["tested"] > 0
+            available = type(row.get("available")) in (int, float) and row["available"] > 0
+            routes.append({"provider": ref.provider, "model": ref.model,
+                           "probe": "available" if tested and available else "unavailable" if tested else "untested"})
+        return {"mode": config.mode, "selection_basis": basis, "routes": routes, "read_only": True}
+
+    def run(self, messages: list[dict[str, Any]], config: CouncilConfig | None = None) -> CouncilResult:
+        config = config or CouncilConfig()
+        # Explicit and single-route selections do not depend on probe history.
+        health = self.model_health_provider() if not config.models and self.model_count(config) > 1 else {}
+        refs, selection_basis, count = self._resolve_routes(config, health if isinstance(health, dict) else {})
         started = perf_counter()
         candidates: list[Candidate] = []
         workers = max(1, min(config.max_concurrency, count))

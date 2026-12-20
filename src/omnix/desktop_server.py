@@ -857,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, result)
             elif self.path == "/v1/council":
                 self._council(self._body())
+            elif self.path == "/v1/council/preview":
+                self._council_preview(self._body())
             elif self.path == "/v1/stop":
                 with self.server.state.lock:
                     event = self.server.state.cancel_event
@@ -2237,6 +2239,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.state.stream_status = ""
                 self.server.state.stream_events.clear()
                 self.server.state.chat_finished.set()
+
+    def _council_preview(self, body: dict[str, Any]) -> None:
+        """Inspect saved local routing evidence without creating a task or contacting a provider."""
+        from .council import CouncilConfig, CouncilService, ModelRef
+        if not isinstance(body, dict) or set(body) != {"mode", "models"}:
+            raise ValueError("Council preview accepts only mode and model identifiers")
+        mode, raw_models = body["mode"], body["models"]
+        if mode not in {"standard", "council", "advanced", "research"}:
+            raise ValueError("invalid Council mode")
+        if not isinstance(raw_models, list) or len(raw_models) > 5 or any(
+            not isinstance(item, str) or not item.strip() or len(item) > 200 for item in raw_models
+        ):
+            raise ValueError("invalid Council model identifiers")
+        settings = load_settings()
+        if not config_path().exists() and settings.provider == "openai":
+            settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+        config = CouncilConfig(mode=mode, models=tuple(ModelRef(settings.provider, item.strip()) for item in raw_models),
+                               free_only=True, max_cost_usd=0.0)
+        self._json(200, CouncilService(settings, model_health_provider=self.server.tasks.store.model_health).preview(config))
 
     def _council(self, body: dict[str, Any]) -> None:
         from .council import CouncilConfig, CouncilService, ModelRef

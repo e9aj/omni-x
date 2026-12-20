@@ -1,4 +1,6 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { CouncilRoutingPreview } from "./CouncilRoutingPreview";
+import { councilModelIds } from "./council-routing-review";
 
 export type CouncilResult = {
   answer: string;
@@ -43,6 +45,7 @@ export function CouncilView({
   setCouncilPrompt, prepareEvidenceCheckPrompt, councilSources, setCouncilSources,
   setCouncilResult, councilResult, status, running, runCouncil, temporarySession,
 }: CouncilViewProps) {
+  const { models: routingModels, valid: validModels } = councilModelIds(councilModels);
   return (
           <section className="panel panel-council">
             <p className="eyebrow">Free-first inference</p>
@@ -77,6 +80,9 @@ export function CouncilView({
                   placeholder="Optional comma-separated model IDs"
                 />
               </label>
+              {!validModels && <p role="alert">Enter up to five distinct model IDs, each at most 200 characters.</p>}
+              <CouncilRoutingPreview key={JSON.stringify([councilMode, councilModels])} mode={councilMode} models={routingModels}
+                validModels={validModels} connected={status.connected} onAdopt={setCouncilModels} />
               <textarea
                 aria-label="Council prompt"
                 value={councilPrompt}
@@ -96,7 +102,7 @@ export function CouncilView({
               </section>
               <button
                 type="submit"
-                disabled={!status.connected || running || !councilPrompt.trim() || (councilMode === "research" && !councilSources.length)}
+                disabled={!status.connected || running || !validModels || !councilPrompt.trim() || (councilMode === "research" && !councilSources.length)}
               >
                 {running ? "Working…" : "Run Council"}
               </button>

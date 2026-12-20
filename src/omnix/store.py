@@ -2474,14 +2474,18 @@ class Store:
             return None
         result = job["result"]
         try:
-            from .goal_result_check import configured_goal_json_check
-            if configured_goal_json_check(result, config) != "matched":
-                from .goal_failed_check_review import pause_failed_check
-                return pause_failed_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode()).hexdigest())
+            # A root result can arrive while its authorised specialists are
+            # still queued or running. Settle the exact tree before either
+            # accepting or pausing for a content mismatch. Preserve the
+            # distinction between a failed tree and a failed content check.
             from .goal_tree_settlement import prepare_goal_tree
             tree = prepare_goal_tree(self, ident, step["id"], step["job_id"])
             if tree != "settled":
                 return self.get_goal(ident) if tree in {"failed", "unavailable"} else None
+            from .goal_result_check import configured_goal_json_check
+            if configured_goal_json_check(result, config) != "matched":
+                from .goal_failed_check_review import pause_failed_check
+                return pause_failed_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode()).hexdigest())
             excerpt = result[:500]
             if _LEARNING_SECRET_MARKERS.search(excerpt):
                 return None

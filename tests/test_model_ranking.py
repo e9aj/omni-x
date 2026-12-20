@@ -48,3 +48,22 @@ def test_smart_mode_does_not_assume_gateway_models_are_free(monkeypatch):
     router.routes = router.routes[:1]
     with pytest.raises(ProviderError, match="paid-use authorisation"):
         router.complete([{"role": "user", "content": "synthetic"}])
+
+
+def test_smart_fallbacks_use_only_discovered_gateway_models_and_never_guess_other_providers():
+    health = {"selected": {"tested": 1, "available": 0},
+              "steady": {"tested": 1, "available": 1, "successes": 2, "p95_latency_ms": 30},
+              "unknown": {}}
+    settings = Settings(provider="omniroute", model="selected", mode="SMART", allow_paid=True,
+                        free_models=["selected", "unknown", "steady"])
+    router = Router(settings, model_health_provider=lambda: health)
+    assert [(route.provider, route.model) for route in router.routes] == [
+        ("omniroute", "steady"), ("omniroute", "unknown")]
+    other = Router(Settings(provider="openai", model="provider-specific", mode="SMART", allow_paid=True))
+    assert [(route.provider, route.model) for route in other.routes] == [("openai", "provider-specific")]
+
+
+def test_smart_keeps_selected_model_first_when_no_failed_probe_exists():
+    router = Router(Settings(provider="omniroute", model="selected", mode="SMART",
+                             free_models=["other", "selected"]))
+    assert [route.model for route in router.routes] == ["selected", "other"]

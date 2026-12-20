@@ -43,7 +43,7 @@ class Router:
         if requested.provider in {"chatgpt", "nvidia", "nemotron-local"}:
             return [requested]
         candidates = [requested]
-        if self.settings.mode == "FREE" and self.settings.provider == "omniroute":
+        if self.settings.mode in {"FREE", "SMART"} and self.settings.provider == "omniroute":
             health = self.model_health_provider()
             free_models = [model for model in self.settings.free_models if model]
             verified = [model for model in free_models if int((health.get(model) or {}).get("tested", 0) or 0) and not int((health.get(model) or {}).get("available", 0) or 0)]
@@ -54,12 +54,10 @@ class Router:
             requested_row = health.get(requested.model) or {}
             if not (int(requested_row.get("tested", 0) or 0) and not int(requested_row.get("available", 0) or 0)):
                 candidates.insert(0, requested)
-        if self.settings.mode == "SMART" and self.settings.allow_paid is True:
-            # OmniRoute model IDs and discovery evidence are scoped to that
-            # gateway. They cannot identify a free model at another provider.
-            for name in ("groq", "cerebras", "gemini", "omniroute"):
-                if name != requested.provider and name != "omniroute" and PROVIDERS[name].free_eligible:
-                    candidates.append(Route(name, self.settings.model))
+        # Model identifiers and account authorisations are provider-scoped.
+        # An allow-paid setting cannot establish an alternative provider's
+        # model identity or request budget. Only discovered models on the
+        # configured gateway may be selected automatically.
         if not candidates:
             # A sole explicitly unhealthy model must not crash construction or
             # be silently retried as a healthy route.

@@ -9,6 +9,8 @@ import argparse
 import gzip
 import json
 from pathlib import Path, PurePosixPath
+import platform
+import zlib
 
 
 def startup_assets(directory: Path) -> dict:
@@ -63,7 +65,9 @@ def main() -> None:
     parser.add_argument("build", type=Path, help="Vite production dist directory")
     parser.add_argument("--baseline", type=Path, help="Optional comparable baseline dist directory")
     args = parser.parse_args()
-    result = {"candidate": startup_assets(args.build)}
+    result = {"environment": {"python": platform.python_version(), "zlib": zlib.ZLIB_RUNTIME_VERSION,
+                              "gzip_level": 9},
+              "candidate": startup_assets(args.build)}
     if args.baseline:
         baseline = startup_assets(args.baseline)
         result["baseline"] = baseline

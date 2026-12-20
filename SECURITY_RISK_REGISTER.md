@@ -614,3 +614,7 @@ Workforce Brain sharing requires local review and route/source rechecks; externa
 High risk remains for production LPAC worker isolation. The 37e204b trace showed a caught or potentially fatal ctypes load error; the af52f29 hosted-only diagnostic distinguishes bounded final tracebacks from earlier caught failures. No production runtime, ACL, network or process restrictions were relaxed. Restricted execution remains disabled. Controlled worker boundary proof and exact-head Windows acceptance remain open.
 
 Guardian fix closure now rejects failed, inconclusive or pre-approval structured retests even if a new free-text verification note was recorded. Focused local regressions passed. Owner-attested retests and pixel checks remain unverified evidence.
+
+### 20 December 2026 - queue and model follow-up
+
+The queue projection now selects only eligible IDs for available worker slots. Existing atomic claims and permissions remain authoritative. Local Nemotron responses with mismatched model identity, truncated output or no final text are rejected. Hosted NVIDIA inference remains disabled without verified zero-cost eligibility. No live inference or spending was performed. Production LPAC proof remains high risk and open.

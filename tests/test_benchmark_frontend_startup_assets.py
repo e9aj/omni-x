@@ -1,6 +1,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -43,3 +45,17 @@ def test_rejects_missing_static_import(tmp_path):
     root = build(tmp_path, {"entry": {"file": "entry.js", "isEntry": True, "imports": ["missing"]}})
     with pytest.raises(ValueError, match="Invalid static import"):
         BENCHMARK.startup_assets(root)
+
+
+def test_cli_reports_compression_environment_and_comparison(tmp_path):
+    baseline, candidate = tmp_path / "baseline", tmp_path / "candidate"
+    baseline.mkdir()
+    candidate.mkdir()
+    build(baseline, {"entry": {"file": "entry.js", "isEntry": True, "imports": ["shared"]},
+                     "shared": {"file": "shared.js"}})
+    build(candidate, {"entry": {"file": "entry.js", "isEntry": True}})
+    output = subprocess.check_output([sys.executable, str(SPEC.origin), str(candidate), "--baseline", str(baseline)], text=True)
+    result = json.loads(output)
+    assert result["environment"]["gzip_level"] == 9
+    assert result["change"]["javascript"]["files"] == -1
+    assert result["change"]["javascript"]["bytes"] == -6

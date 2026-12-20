@@ -1082,3 +1082,9 @@ The [synthetic benchmark](scripts/benchmark_routing_health_lookup.py) measured 3
 The 4b9bd1f and 64f852d Goal changes pause failed configured checks and reconcile exact settled specialist trees. Failed, cancelled or unverifiable trees require review. Guardian closure now requires a passing structured retest after the current plan approval when a structured retest exists. The migration reader supports bounded visible-message fragments with fresh source verification, and Screen can check opaque-black pixels in user-selected PNG regions. These checks do not establish that all private information was removed.
 
 Voice action parsing and writing-sample analysis now load on demand. Paired local production builds measured initial JavaScript at 732,970 versus 731,356 bytes, or 206,635 versus 205,858 bytes with Python gzip. This measures assets only and does not establish a WebView2 startup improvement. Focused tests, typecheck and build passed.
+
+### 20 December 2026 - exact asset comparison and queue evidence
+
+Clean builds at 1511194 and ea57e21 measured 732,970 and 731,356 initial JavaScript bytes. The new [comparison tool](scripts/benchmark_frontend_startup_assets.py) measured gzip level 9 at 204,666 and 203,962 bytes using Python 3.15.2 and zlib 1.3.1.zlib-ng. This supersedes the preliminary default-gzip comparison above. CSS was unchanged. Dynamic chunks, fonts and images are excluded.
+
+df64954 adds local Nemotron response checks and clarifies deployment terms. 050e4e4 selects bounded queue IDs without loading prompt or result bodies. Its [synthetic benchmark](scripts/benchmark_queue_projection.py) measured 110.538 versus 36.642 ms and 10,780,394 versus 66,355 peak Python bytes for equivalent selections. These are local fixture measurements.

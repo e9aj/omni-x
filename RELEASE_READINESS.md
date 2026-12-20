@@ -769,3 +769,9 @@ The local Cargo audit reported four informational unmaintained notices and no kn
 **Not release-ready.** Exact cfbcee2 passed 2,011 Python tests with 47 skipped, 350 frontend tests, typecheck and build, 33 Rust tests with one ignored, Clippy, Bandit and npm audit. Rust used the compile-only bundle configuration. Exact e93166b passed 2,023 Python tests with 47 skipped, 352 frontend tests, typecheck/build, 33 Rust tests with one ignored and Clippy using compile-only bundle configuration. Later Screen and startup changes have focused validation; exact-head hosted results remain necessary.
 
 The hosted-only LPAC trace now distinguishes caught imports from a final bounded traceback. Actual product isolation and OS-cold input within three seconds remain unproved. The local asset comparison reduced initial JavaScript by 1,614 bytes and Python gzip by 777 bytes. It provides no cold-start timing evidence. No release or deployment is authorised. Roll back source changes by reverting their individual commits; no migration is required for these changes.
+
+### 20 December 2026 - exact local validation and asset comparison
+
+**Not release-ready.** Exact ea57e21 passed 2,035 Python tests with 47 skipped, frontend tests/typecheck/build, 33 Rust tests with one ignored, Clippy, Bandit and npm audit. Rust used compile-only bundle configuration. Hosted Windows acceptance and production LPAC boundaries remain open.
+
+The clean 1511194 to ea57e21 comparison measured 1,614 fewer initial JavaScript bytes and 704 fewer gzip bytes at level 9. CSS was unchanged. This is not a WebView2 timing measurement. Later model and queue changes require exact-head validation. No deployment or release is authorised.

@@ -490,6 +490,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": str(exc)})
         elif self.path == "/v1/workforce/learning":
             self._json(200, self.server.tasks.store.workforce_learning_overview())
+        elif urlsplit(self.path).path == "/v1/workforce/learning/proposals/rejected-inbox":
+            try:
+                from .workforce_reconsideration_inbox import reconsideration_inbox
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if set(query) - {"before"} or len(query.get("before", [])) > 1:
+                    raise ValueError("Invalid reconsideration inbox cursor.")
+                self._json(200, reconsideration_inbox(self._store(), query.get("before", [None])[0]))
+            except ValueError as exc:
+                self._json(409, {"error": str(exc)})
         elif urlsplit(self.path).path == "/v1/workforce/learning/proposals/inbox":
             try:
                 query = parse_qs(urlsplit(self.path).query)

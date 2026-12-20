@@ -2710,6 +2710,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_reconsideration_inbox(before: Option<String>) state {
+        if before.as_ref().is_some_and(|value| value.len() != 36 ||
+            !value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')) {
+            return Err("invalid reconsideration inbox cursor".into());
+        }
+        let suffix = before.map(|value| format!("?before={value}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/workforce/learning/proposals/rejected-inbox{suffix}"), None)
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_proposal_inbox(before: Option<String>) state {
         if before.as_ref().is_some_and(|value| value.len() != 36 ||
             !value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')) {
@@ -4195,6 +4206,7 @@ fn main() {
             backend_workforce_matched_page,
             backend_workforce_reconsider,
             backend_workforce_proposal_inbox,
+            backend_workforce_reconsideration_inbox,
             backend_goals,
             backend_goals_page,
             backend_goal_evidence_bindings,

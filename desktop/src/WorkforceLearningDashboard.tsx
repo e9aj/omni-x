@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction, ReactNode } from "react";
 import type { WorkforceLearning } from "./workforce-learning-types";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
 import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
+import { WorkforceReconsiderationInbox } from "./WorkforceReconsiderationInbox";
 
 type Proposal = WorkforceLearning["improvement_proposals"][number];
 type ActionProposal = Pick<Proposal, "id" | "workforce_id" | "agent_id" | "source_revision" | "agent_role" | "proposed_instruction" | "evidence_current" | "evidence_sha256" | "state">;
@@ -115,6 +116,7 @@ export default function WorkforceLearningDashboard({
         {improvementInbox.older_cursor && <button type="button" disabled={!status.connected || improvementInboxBusy} onClick={() => void loadImprovementInbox(improvementInbox.older_cursor!)}>Load older actionable proposals</button>}
       </>}
     </section>
+    <WorkforceReconsiderationInbox connected={status.connected} onChanged={onRefresh} />
     {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
   </section>
   {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">

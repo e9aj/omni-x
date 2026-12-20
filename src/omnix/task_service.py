@@ -13,7 +13,6 @@ import sqlite3
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -109,6 +108,8 @@ class TaskService:
                  approver: Callable[[str], bool] | None = None, executor: Callable[[str, str | None], str] | None = None,
                  max_workers: int = 2, cancellable_approver: Callable[[str, threading.Event], bool] | None = None,
                  settings_provider: Callable[[], Settings] | None = None):
+        if max_workers <= 0:
+            raise ValueError("max_workers must be greater than 0")
         self.settings, self.store = settings, store or Store()
         self.settings_provider = settings_provider or (lambda: self.settings)
         self.workspace, self.approver = Path(workspace or Path.cwd()).resolve(), approver
@@ -116,7 +117,8 @@ class TaskService:
         self._executor = executor
         self._max_workers = max_workers
         self._dispatch_resources = DispatchResources()
-        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="omnix-worker")
+        self._pool_lock = threading.Lock()
+        self._worker_pool = None
         self._stop = threading.Event(); self._wake = threading.Event(); self._thread: threading.Thread | None = None
         self._cancel: dict[str, threading.Event] = {}
         self._workflow_cancel: dict[str, threading.Event] = {}
@@ -146,6 +148,17 @@ class TaskService:
             # queue. Reacquire and recheck recovery when this service starts.
             self._worker_lock = WorkerLock(self.store.path)
 
+    @property
+    def _pool(self):
+        """Create execution machinery only when a job actually needs it."""
+        with self._pool_lock:
+            if self._stop.is_set():
+                raise RuntimeError("Task service is stopping")
+            if self._worker_pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                self._worker_pool = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="omnix-worker")
+            return self._worker_pool
+
     def start(self) -> None:
         with self._start_lock:
             if self._thread and self._thread.is_alive(): return
@@ -159,7 +172,12 @@ class TaskService:
         # The caller may close the shared SQLite connection immediately after
         # close() returns. Never leave the poller using it after a timed join.
         if self._thread: self._thread.join()
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        # Closing an idle service must not import or construct an executor.
+        # The stop flag prevents a concurrent first-use from creating one.
+        with self._pool_lock:
+            pool = self._worker_pool
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
         while True:
             with self._child_threads_lock:
                 children = list(self._child_threads)
@@ -1913,6 +1931,7 @@ class TaskService:
                 # Details remain in the durable child job; do not expose arbitrary
                 # exception text from a provider in the aggregate response.
                 return {"state": "cancelled" if cancel.is_set() else "failed", "role": item.get("role", "specialist")}
+        from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="omnix-swarm") as pool:
             results = list(pool.map(execute, tasks))
         state = "cancelled" if cancel.is_set() else "completed" if all(item["state"] == "completed" for item in results) else "failed"

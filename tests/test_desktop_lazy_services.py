@@ -1,9 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from omnix.desktop_server import DesktopServer, Handler
+from omnix.config import Settings
+from omnix.store import Store
+from omnix.task_service import TaskService
 
 
 def test_optional_services_initialise_once_on_first_use(monkeypatch):
@@ -63,3 +70,47 @@ def test_startup_benchmark_child_rejects_missing_synthetic_root(monkeypatch):
     monkeypatch.delenv("OMNIX_BENCHMARK_ROOT", raising=False)
     with pytest.raises(RuntimeError, match="disposable synthetic"):
         child()
+
+
+def test_task_executor_is_created_once_only_on_demand_and_closed(tmp_path):
+    store = Store(tmp_path / "lazy.sqlite3")
+    service = TaskService(Settings(), store, tmp_path, max_workers=2)
+    try:
+        assert service._worker_pool is None
+        with ThreadPoolExecutor(max_workers=8) as callers:
+            pools = list(callers.map(lambda _: service._pool, range(24)))
+        assert all(pool is pools[0] for pool in pools)
+        assert pools[0].submit(lambda: 42).result(timeout=5) == 42
+    finally:
+        service.close()
+        store.db.close()
+    with pytest.raises(RuntimeError, match="stopping"):
+        _ = service._pool
+
+
+def test_idle_task_service_closes_without_creating_executor(tmp_path):
+    store = Store(tmp_path / "idle.sqlite3")
+    service = TaskService(Settings(), store, tmp_path)
+    try:
+        service.close()
+        assert service._worker_pool is None
+        with pytest.raises(RuntimeError, match="stopping"):
+            _ = service._pool
+    finally:
+        store.db.close()
+    with pytest.raises(ValueError, match="max_workers"):
+        TaskService(Settings(), store, tmp_path, max_workers=0)
+
+
+def test_authenticated_health_does_not_load_worker_executor(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP") if key in os.environ}
+    env.update({key: str(tmp_path) for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                                              "OMNIX_DATA_DIR", "OMNIX_VAULT_DIR", "OMNIX_SKILLS_DIR")})
+    env["OMNIX_IPC_TOKEN"] = "benchmark-only"
+    code = ("import runpy,sys; "
+            "sample=runpy.run_path(sys.argv[1])['sample']; "
+            "sample(__import__('pathlib').Path(sys.argv[2])); "
+            "assert 'concurrent.futures.thread' not in sys.modules")
+    subprocess.run([sys.executable, "-I", "-B", "-c", code, str(root / "scripts/benchmark_backend_startup.py"),
+                    str(root / "src")], cwd=tmp_path, env=env, capture_output=True, text=True, check=True, timeout=30)

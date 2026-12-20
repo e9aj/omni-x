@@ -118,7 +118,7 @@ class Router:
             routes = self.routes
             if (requires_tools or tools) and self.settings.mode == "FREE" and self.settings.provider == "omniroute":
                 health = self._health_for_models(route.model for route in routes if route.provider == "omniroute")
-                routes = ordered_tool_routes(routes, health, prefer_verified=True)
+                routes = ordered_tool_routes(routes, health, prefer_verified=True, settings=self.settings)
             routes = routes[:5]
         if not routes:
             raise ProviderError("No eligible model route is available; refresh model discovery or choose another model")
@@ -147,7 +147,7 @@ class Router:
                 # each fallback. Custom callers may still supply a full catalogue.
                 health = (self.model_health_lookup(route.model) if self.model_health_lookup is not None
                           else self.model_health_provider())
-                if tool_probe_state(route, health) != "verified":
+                if tool_probe_state(route, health, self.settings) != "verified":
                     errors.append(f"{route.model}: tool calling is not verified; run a recorded probe")
                     continue
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):

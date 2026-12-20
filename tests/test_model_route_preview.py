@@ -4,6 +4,7 @@ from omnix.config import Settings
 from omnix.model_route_preview import preview_model_routes
 from omnix.routing import Router
 from omnix.providers import ProviderError
+from omnix.model_probe_scope import gateway_probe_scope
 
 
 def test_preview_uses_local_order_and_never_contacts_a_provider(monkeypatch):
@@ -39,8 +40,9 @@ def test_preview_bounds_routes_and_reports_empty_failed_catalogue():
 
 def test_tool_preview_matches_runtime_order_and_rechecks_evidence(monkeypatch):
     settings = Settings(provider="omniroute", model="first", mode="FREE", free_models=["first", "verified", "other"])
-    health = {"first": {"tested": 1, "available": 1, "tool_verified": 0},
-              "verified": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
+    scope = gateway_probe_scope(settings)
+    health = {"first": {"tested": 1, "available": 1, "tool_verified": 0, "tool_probe_scope": scope},
+              "verified": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1, "tool_probe_scope": scope}}
     monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider called"))
     monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("credential read"))
     preview = preview_model_routes(settings, health)

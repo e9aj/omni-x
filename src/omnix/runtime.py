@@ -106,7 +106,7 @@ class AgentRuntime:
             # their tool requirement and fail closed in the router.
             routes = getattr(self.router, "routes", [])
             health = self.store.model_health_for([r.model for r in routes if r.provider == "omniroute"])
-            if not any(tool_probe_state(route, health) == "verified" for route in routes
+            if not any(tool_probe_state(route, health, settings) == "verified" for route in routes
                        if route.provider == "omniroute"):
                 self.tools.tools = {}
                 self.tools_unavailable = True

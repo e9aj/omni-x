@@ -357,10 +357,12 @@ def test_free_omniroute_excludes_tool_unverified_route_for_tool_task():
 
 
 def test_free_omniroute_prefers_measured_tools_without_cross_provider_guessing(monkeypatch):
+    from omnix.model_probe_scope import gateway_probe_scope
     settings = Settings(provider="omniroute", mode="FREE", model="requested-free",
                         free_models=["requested-free", "verified-free"])
     health = {"requested-free": {"tested": 0},
-              "verified-free": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1}}
+              "verified-free": {"tested": 1, "available": 1, "tool_verified": 1, "tool_probe_verified": 1,
+                                "tool_probe_scope": gateway_probe_scope(settings)}}
     calls = []
     class FixtureClient:
         def __init__(self, selected):

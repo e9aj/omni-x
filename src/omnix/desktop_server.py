@@ -302,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             health = self._store().model_health() if discovery.reachable and discovery.free_models else {}
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {},
-                       "local_probe": model_probe_evidence(health.get(item.get("id"))) if item in discovery.free_models else None}
+                       "local_probe": model_probe_evidence(health.get(item.get("id")), settings) if item in discovery.free_models else None}
                       for item in discovery.models if isinstance(item, dict) and isinstance(item.get("id"), str)
                       and 0 < len(item["id"]) <= 200]
             self._json(200, {"reachable": discovery.reachable, "error": discovery.error, "latency_ms": discovery.latency_ms,

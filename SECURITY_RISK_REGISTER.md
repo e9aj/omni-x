@@ -642,3 +642,7 @@ Medium, open. A successful probe demonstrates one bounded response at one time. 
 ### 20 December 2026 - legacy tool evidence migration
 
 Medium, open. Legacy verification lacks reliable provenance and is no longer sufficient for tool admission. A fresh successful probe is required. The prior database is backed up before the additive migration. A valid probe remains a point-in-time observation.
+
+### 20 December 2026 - gateway probe scope
+
+Medium, open. Tool-probe evidence is bound to the configured endpoint digest and invalidated on mismatch or a failed probe. A gateway can change its upstream model or account behaviour without changing its URL. Fresh catalogue checks and tool approvals remain necessary. Existing unscoped records require a new probe. The pre-migration database backup supports rollback to a separate path.

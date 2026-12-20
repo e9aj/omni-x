@@ -12,6 +12,7 @@ from .discovery import Discovery, _valid_model_id, as_omniroute_settings, discov
 from .hermes_bridge import extract_tool_calls
 from .providers import ModelClient, ProviderError
 from .store import Store
+from .model_probe_scope import gateway_probe_scope
 
 
 class ModelProbe:
@@ -69,6 +70,7 @@ class ModelProbe:
             "declared_tool_calling": capabilities.get("tool_calling") is True,
             "available": False,
             "tool_verified": False,
+            "tool_probe_scope": gateway_probe_scope(self.settings) if tool else None,
             "successes": 0,
             "input_tokens": 0,
             "output_tokens": 0,

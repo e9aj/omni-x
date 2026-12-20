@@ -13,7 +13,7 @@ from omnix.desktop_server import Handler
 from omnix.store import Store
 
 
-def supplied(content="A synthetic note.\nSecond line."):
+def supplied(content="A synthetic note.\r\nSecond line."):
     return {"name": "meeting.md", "content": content, "sha256": hashlib.sha256(content.encode()).hexdigest()}
 
 
@@ -114,8 +114,9 @@ def test_authenticated_review_restart_and_retry(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI only")
 def test_windows_dpapi_synthetic_round_trip():
-    sealed = seal_text_attachment("synthetic-session", supplied())
+    source = supplied("First line\r\nSecond line\r\n")
+    sealed = seal_text_attachment("synthetic-session", source)
     assert sealed["sealed"]["kind"] == "dpapi"
-    assert open_text_attachment("synthetic-session", sealed)["content"] == supplied()["content"]
+    assert open_text_attachment("synthetic-session", sealed)["content"] == source["content"]
     with pytest.raises(ValueError):
         open_text_attachment("different-session", sealed)

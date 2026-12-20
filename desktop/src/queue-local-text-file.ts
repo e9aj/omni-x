@@ -7,7 +7,7 @@ export async function inspectQueueTextFile(file: Pick<File, "name" | "size" | "a
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength !== file.size) throw new Error("The selected file changed.");
   const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(content)) throw new Error("The file contains unsupported control characters.");
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(content)) throw new Error("The file contains unsupported control characters.");
   const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
   return { name: file.name, content, sha256 };
 }

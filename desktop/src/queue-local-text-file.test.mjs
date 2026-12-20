@@ -17,6 +17,8 @@ const content = "Synthetic café 🧭";
 assert.deepEqual(await inspectQueueTextFile(file("meeting.md", content)), {
   name: "meeting.md", content, sha256: createHash("sha256").update(content).digest("hex"),
 });
+const windowsText = "First line\r\nSecond line\r\n";
+assert.equal((await inspectQueueTextFile(file("windows.txt", windowsText))).content, windowsText);
 for (const invalid of [file("../outside.md", content), file("notes.exe", content), file("empty.txt", ""),
   file("large.txt", "x".repeat(4001)), file("control.txt", "bad\0text"),
   { name: "broken.txt", size: 1, arrayBuffer: async () => new Uint8Array([255]).buffer },

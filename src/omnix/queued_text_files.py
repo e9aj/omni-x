@@ -36,7 +36,7 @@ def public_text_attachment(value):
 
 
 def _text(value):
-    if (not isinstance(value, str) or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", value)
+    if (not isinstance(value, str) or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", value)
             or _LEARNING_SECRET_MARKERS.search(value)):
         raise ValueError("Queued text must contain no credentials or control characters.")
     try:

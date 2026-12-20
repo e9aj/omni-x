@@ -3318,6 +3318,10 @@ class Store:
                     current_evidence = self._current_improvement_evidence(dict(generated_proposal))
                     if current_evidence is None or current_evidence != json.loads(generated_proposal["evidence_json"]):
                         raise ValueError("approved improvement evidence changed; refresh and review before applying")
+                    from .workforce_trial_approval import validate_applied_trial_binding
+                    trial_proposal = dict(generated_proposal)
+                    trial_proposal["evidence"] = current_evidence
+                    validate_applied_trial_binding(self, trial_proposal)
                     source = json.loads(row["definition_json"])
                     source_tasks = source.get("tasks") if isinstance(source, dict) else None
                     target = next((index for index, item in enumerate(source_tasks or [])
@@ -4598,7 +4602,8 @@ class Store:
     @_locked
     def decide_workforce_improvement_proposal(self, ident: str, decision: str,
                                               expected_evidence_sha256: str | None = None,
-                                              reason_category: str | None = None) -> dict:
+                                              reason_category: str | None = None,
+                                              trial_review_sha256: str | None = None) -> dict:
         if decision not in {"approved", "rejected", "refresh", "withdraw"}:
             raise ValueError("proposal decision must be approved, rejected, withdrawn or refresh")
         if not isinstance(expected_evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256):
@@ -4609,6 +4614,9 @@ class Store:
                 raise ValueError("a fixed rejection reason category is required")
         elif reason_category is not None:
             raise ValueError("a rejection reason is only valid for rejection")
+        if trial_review_sha256 is not None and (decision != "approved" or not isinstance(trial_review_sha256, str)
+                                                or not re.fullmatch(r"[0-9a-f]{64}", trial_review_sha256)):
+            raise ValueError("invalid trial approval review")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             proposal_row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
@@ -4617,6 +4625,7 @@ class Store:
                 raise ValueError("improvement proposal is no longer reviewable")
             proposal = dict(proposal_row)
             saved = json.loads(proposal["evidence_json"])
+            proposal["evidence"] = saved
             if self._improvement_evidence_sha256(saved) != expected_evidence_sha256:
                 raise ValueError("proposal evidence changed; reload before deciding")
             if decision in {"approved", "refresh"}:
@@ -4625,9 +4634,21 @@ class Store:
                     raise ValueError("improvement signal or Workforce revision is no longer current")
                 if decision == "approved" and saved != current:
                     raise ValueError("improvement evidence changed; refresh and review the proposal")
+                if decision == "approved":
+                    from .workforce_trial_approval import trial_approval_review
+                    trial_review = trial_approval_review(self, proposal)
+                    if (trial_review["review_sha256"] if trial_review else None) != trial_review_sha256:
+                        raise ValueError("Review and approve the exact controlled trial before approving this proposal")
                 if decision == "refresh":
                     if saved == current:
-                        raise ValueError("improvement evidence is already current")
+                        from .workforce_trial_approval import validate_applied_trial_binding
+                        try:
+                            validate_applied_trial_binding(self, proposal)
+                        except ValueError:
+                            if proposal["state"] != "approved":
+                                raise
+                        else:
+                            raise ValueError("improvement evidence is already current")
                     now = time.time()
                     self.db.execute("UPDATE workforce_improvement_proposals SET evidence_json=?,state='pending',updated=? WHERE id=? AND state IN ('pending','approved')",
                                     (json.dumps(current, sort_keys=True), now, ident))
@@ -4646,6 +4667,8 @@ class Store:
                 detail = {"evidence_sha256": self._improvement_evidence_sha256(json.loads(proposal["evidence_json"]))}
                 if decision == "rejected":
                     detail["reason_category"] = reason_category
+                if decision == "approved" and trial_review_sha256 is not None:
+                    detail["trial_review_sha256"] = trial_review_sha256
                 self._record_improvement_event(ident, "withdrawn" if decision == "withdraw" else decision, detail, now)
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
@@ -4739,6 +4762,7 @@ class Store:
                 raise ValueError("improvement history contains invalid event metadata")
             fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
                       {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind in {"refreshed", "reopened"} else
+                      {"evidence_sha256", "trial_review_sha256"} if kind == "approved" and "trial_review_sha256" in detail else
                       {"evidence_sha256"} if kind in {"approved", "withdrawn"} else
                       {"evidence_sha256", "reason_category"} if kind == "rejected" and "reason_category" in detail else
                       {"evidence_sha256"} if kind == "rejected" else
@@ -4746,7 +4770,7 @@ class Store:
                       {"applied_revision", "restored_revision"} if kind == "rolled_back" and "restored_revision" in detail else {"applied_revision"})
             if not isinstance(detail, dict) or set(detail) != fields:
                 raise ValueError("improvement history contains invalid event metadata")
-            for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision", "restored_revision"):
+            for key in ("evidence_sha256", "previous_evidence_sha256", "applied_revision", "restored_revision", "trial_review_sha256"):
                 if key in detail and (not isinstance(detail[key], str) or not re.fullmatch(r"[0-9a-f]{64}", detail[key])):
                     raise ValueError("improvement history contains invalid event metadata")
             if kind in {"refreshed", "reopened"} and not isinstance(detail["approval_revoked"], bool):

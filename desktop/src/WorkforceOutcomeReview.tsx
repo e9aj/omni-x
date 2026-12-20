@@ -90,7 +90,7 @@ export function WorkforceOutcomeReviewView({ review, sourceRevision, canReconsid
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
     <HistoricalCandidateReview comparison={review.candidate_comparison} proposalId={review.proposal_id} sourceRevision={sourceRevision} />
-    <WorkforceTrial key={review.proposal_id} proposalId={review.proposal_id} />
+    <WorkforceTrial key={review.proposal_id} proposalId={review.proposal_id} onApproved={onReopened} />
     {review.monitor_rebaseline && <p role="note">Monitoring baseline reviewed in event {review.monitor_rebaseline.event_id} ·
       {review.monitor_rebaseline.current ? " current" : " superseded by newer evidence"}. Original approval evidence remains preserved.
       {!review.monitor_rebaseline.signal_still_qualifies && " The original signal no longer qualifies."}</p>}

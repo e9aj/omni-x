@@ -38,7 +38,7 @@ def lineage(store, proposal_id):
             else:
                 if (active is None or set(item) != {"trial_id", "snapshot_sha256", "reason"}
                         or item["trial_id"] != active["trial_id"]
-                        or item["reason"] != "incomplete_evidence"
+                        or item["reason"] not in {"incomplete_evidence", "superseded_evidence"}
                         or not isinstance(item["snapshot_sha256"], str)
                         or not re.fullmatch(r"[0-9a-f]{64}", item["snapshot_sha256"])):
                     raise ValueError

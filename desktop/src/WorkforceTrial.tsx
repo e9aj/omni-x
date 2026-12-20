@@ -12,10 +12,12 @@ type Status = { state: string; trial_id?: string; provider?: string; model?: str
 type Retirement = { trial_id: string; snapshot_sha256: string; attempt_count: number; max_attempts: number;
   summary: Status };
 type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> };
+type Approval = { review: { review_sha256: string; evidence_sha256: string; trial_id: string;
+  ratings: Record<Side, number> }; results: Record<Side, string> };
 const sides: Side[] = ["baseline", "candidate"];
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
-export function WorkforceTrial({ proposalId }: { proposalId: string }) {
+export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string; onApproved: () => void }) {
   const [testCase, setTestCase] = useState("");
   const [plan, setPlan] = useState<Plan>();
   const [status, setStatus] = useState<Status>();
@@ -25,6 +27,8 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
   const [ratings, setRatings] = useState<Record<Side, number>>({ baseline: 0, candidate: 0 });
   const [retirement, setRetirement] = useState<Retirement>();
   const [retireConfirmed, setRetireConfirmed] = useState(false);
+  const [approval, setApproval] = useState<Approval>();
+  const [approvalConfirmed, setApprovalConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const request = <T,>(body: Record<string, unknown>) =>
@@ -34,6 +38,7 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
     setBusy(true); setNotice("");
     try { await action(); }
     catch { setPlan(undefined); setReview(undefined); setRetirement(undefined); setRetireConfirmed(false); setConfirmed(false); setRated(false);
+      setApproval(undefined); setApprovalConfirmed(false);
       setNotice("The trial or its evidence is unavailable or changed. Refresh and review again."); }
     finally { setBusy(false); }
   }
@@ -52,7 +57,22 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
   }
   async function refresh() {
     setReview(undefined); setRated(false);
+    setApproval(undefined); setApprovalConfirmed(false);
     setStatus(await request<Status>({ action: "status" }));
+  }
+  async function previewApproval() {
+    const a = await request<Approval>({ action: "approval_preview" });
+    if (!digest(a.review.review_sha256) || !digest(a.review.evidence_sha256) ||
+        a.review.trial_id !== status?.trial_id || !sides.every(s => typeof a.results[s] === "string")) throw new Error();
+    setApproval(a); setApprovalConfirmed(false);
+  }
+  async function approve() {
+    if (!approval || !approvalConfirmed) return;
+    const result = await request<{ state: string }>({ action: "approve", review_sha256: approval.review.review_sha256, confirmed: true });
+    if (result.state !== "approved") throw new Error();
+    setApproval(undefined); setApprovalConfirmed(false);
+    setNotice("Proposal approved against this trial. Applying the instruction remains a separate action.");
+    onApproved();
   }
   async function inspect() {
     const r = await request<Review>({ action: "review" });
@@ -125,9 +145,20 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
           {sides.map(side => <span key={side}> {side}: {attempt.sides[side].state}, {attempt.sides[side].reported_tokens ?? "unknown"} reported tokens. </span>)}
         </li>)}</ol><p>Unknown usage remains unknown. Retiring does not refund or erase previous requests.</p></section>}
       {status.ratings && <p>Owner quality ratings · source {status.ratings.baseline}/5 · proposed {status.ratings.candidate}/5</p>}
+      {status.state === "rated" && <button type="button" disabled={busy} onClick={() => void run(previewApproval)}>
+        Review trial for proposal approval</button>}
     </div>}
+    {approval && <section aria-label="Controlled trial approval">
+      <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>
+      {sides.map(s => <div key={s}><h6>{s} result · {approval.review.ratings[s]}/5</h6><pre>{approval.results[s]}</pre></div>)}
+      <p>Proposal evidence <code>{approval.review.evidence_sha256}</code></p>
+      <label><input type="checkbox" checked={approvalConfirmed} disabled={busy} onChange={e => setApprovalConfirmed(e.target.checked)} />
+        I approve this proposal using the reviewed trial evidence.</label>
+      <button type="button" disabled={busy || !approvalConfirmed} onClick={() => void run(approve)}>Approve proposal</button>
+      <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); }}>Cancel approval</button>
+    </section>}
     {retirement && <section aria-label="Confirm trial retirement">
-      <p>Retire this incomplete trial? Its results and usage remain recorded. No new requests will start.</p>
+      <p>Retire this incomplete or superseded trial? Its results and usage remain recorded. No new requests will start.</p>
       {sides.map(side => <p key={side}>{side} · {retirement.summary.sides?.[side].state} · {retirement.summary.sides?.[side].reported_tokens ?? "unknown"} reported tokens</p>)}
       <label><input type="checkbox" checked={retireConfirmed} disabled={busy} onChange={e => setRetireConfirmed(e.target.checked)} />
         I reviewed the incomplete evidence and understand a retry requires separate approval.</label>

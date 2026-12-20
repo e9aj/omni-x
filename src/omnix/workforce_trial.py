@@ -29,6 +29,13 @@ def _identifier(value):
     return value
 
 
+def _trial_prompts(baseline, candidate, case):
+    return {side: "Complete the test case using the supplied specialist instruction. Return only your answer. "
+                  "Tools and delegation are unavailable.\n" +
+                  json.dumps({"instruction": instruction, "test_case": case}, ensure_ascii=False, separators=(",", ":"))
+            for side, instruction in (("baseline", baseline), ("candidate", candidate))}
+
+
 def _plan(service, ident, case):
     from .store import _LEARNING_SECRET_MARKERS
     from .task_service import _settings_binding
@@ -43,7 +50,7 @@ def _plan(service, ident, case):
             or not verified_zero_price_route(settings.provider, settings.model, settings)):
         raise ValueError("Select a verified zero-price route in Strict Free before preparing a trial")
     proposal = store.workforce_improvement_proposal(_identifier(ident))
-    if (not proposal or proposal["state"] not in {"pending", "approved"}
+    if (not proposal or proposal["state"] != "pending"
             or store._current_improvement_evidence(proposal) != proposal["evidence"]):
         raise ValueError("The proposal or its evidence changed; refresh it before a trial")
     source = store.goal_workforce_version(proposal["workforce_id"], proposal["source_revision"])
@@ -56,10 +63,7 @@ def _plan(service, ident, case):
            for s in (baseline, candidate)):
         raise ValueError("The saved instructions are unsuitable for a trial")
     # The proposal may change the prompt only, never tools, identity or routing.
-    prompts = {side: "Complete the test case using the supplied specialist instruction. Return only your answer. "
-                     "Tools and delegation are unavailable.\n" +
-                     json.dumps({"instruction": instruction, "test_case": case}, ensure_ascii=False, separators=(",", ":"))
-               for side, instruction in (("baseline", baseline), ("candidate", candidate))}
+    prompts = _trial_prompts(baseline, candidate, case)
     binding = {"proposal_id": ident, "source_revision": proposal["source_revision"],
                "evidence_sha256": proposal["evidence_sha256"], "route_sha256": _hash(route),
                "prompt_sha256": {side: _hash(prompt) for side, prompt in prompts.items()},
@@ -178,8 +182,15 @@ def _summary(store, ident):
     incomplete = (result["state"] == "settled" and any(
         side["state"] != "completed" or side["result_sha256"] is None or side["reported_tokens"] is None
         for side in result["sides"].values()))
+    proposal = store.workforce_improvement_proposal(ident) if active else None
+    superseded = bool(proposal and proposal["state"] == "pending" and result["state"] != "running"
+                      and (active.get("source_revision") != proposal["source_revision"]
+                           or active.get("evidence_sha256") != proposal["evidence_sha256"]
+                           or (result.get("ratings") is not None and isinstance(result["ratings"], dict)
+                               and result["ratings"].get("snapshot_sha256") !=
+                               _hash({k: result[k] for k in ("trial_id", "review_sha256", "sides")}))))
     result.update(attempt_count=len(attempts), max_attempts=MAX_ATTEMPTS,
-                  can_retire=bool(active and incomplete))
+                  can_retire=bool(active and (incomplete or superseded)))
     if not active:
         result["state"] = "retired"
     if len(attempts) > 1 or not active:
@@ -208,6 +219,9 @@ def workforce_trial(service, ident, body):
     if action in {"retire_preview", "retire"}:
         from .workforce_trial_retirement import retire_trial
         return retire_trial(service, ident, body)
+    if action in {"approval_preview", "approve"}:
+        from .workforce_trial_approval import review_or_approve_trial
+        return review_or_approve_trial(service.store, ident, body)
     if action not in {"status", "review", "rate"}:
         raise ValueError("Explicit trial review is required")
     store = service.store

@@ -171,6 +171,7 @@ const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
 const GoalAllowanceReview = lazy(() => import("./GoalAllowanceReview"));
 const GoalEvidenceRepair = lazy(() => import("./GoalEvidenceRepair"));
+const GoalRecoveryInspection = lazy(() => import("./GoalRecoveryInspection"));
 const GoalEvidenceImpactReview = lazy(() => import("./GoalEvidenceImpactReview"));
 const ProactiveAssistance = lazy(() => import("./ProactiveAssistance"));
 const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((module) => ({ default: module.GoalFutureMilestones })));
@@ -8005,6 +8006,7 @@ export function App() {
                           <p>Saved task reconciliation · {goalRecoveryReview.task_reconciliation.prior_attempts} prior attempts · {goalRecoveryReview.task_reconciliation.specialist_tasks} specialist tasks · {goalRecoveryReview.task_reconciliation.completed} completed · {goalRecoveryReview.task_reconciliation.failed} failed · {goalRecoveryReview.task_reconciliation.cancelled} cancelled · {goalRecoveryReview.task_reconciliation.started} recorded as started</p>
                           <p className="muted">Task usage records {goalRecoveryReview.task_reconciliation.usage_records} · input tokens {goalRecoveryReview.task_reconciliation.input_tokens} · output tokens {goalRecoveryReview.task_reconciliation.output_tokens} · {goalRecoveryReview.task_reconciliation.tasks_without_usage} tasks without usage records. Saved states and usage cannot establish whether external effects occurred. Check them independently before approving.</p>
                           <small>Task snapshot SHA-256 {goalRecoveryReview.task_reconciliation.sha256}</small>
+                          <FeatureLoadBoundary feature="Goal task inspection"><Suspense fallback={<p role="status">Loading task inspection…</p>}><GoalRecoveryInspection key={goalRecoveryReview.proposal_sha256} goalId={goal.id} proposalSha256={goalRecoveryReview.proposal_sha256} disabled={!status.connected || goalBusy} /></Suspense></FeatureLoadBoundary>
                           <p className="muted">{goalRecoveryReview.next_step}</p>
                           <p><strong>Proposed recovery plan</strong> · {goalRecoveryReview.recovery_plan}</p>
                           {goal.state === "paused" && goalRecoveryReview.attempts < 3 && (item.replan_count ?? 0) < 3 &&

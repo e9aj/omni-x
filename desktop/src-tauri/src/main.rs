@@ -2025,6 +2025,20 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_recovery_inspection(request_body: Value) state {
+        let valid = request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "list" | "page"))
+                && body.get("goal_id").and_then(Value::as_str)
+                    .is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                && body.get("proposal_sha256").and_then(Value::as_str)
+                    .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        if !valid || request_body.to_string().len() > 2048 { return Err("goal recovery inspection is invalid".into()); }
+        request(&state, "POST", "/v1/goal-recovery-inspection", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_evidence_repair(request_body: Value) state {
         let valid = request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
@@ -3780,6 +3794,7 @@ fn main() {
             backend_goal_suggest_milestones,
             backend_goal_action,
             backend_goal_recovery_proposal,
+            backend_goal_recovery_inspection,
             backend_goal_reorder_future,
             backend_goal_insert_prerequisite,
             backend_goal_remove_dependency,

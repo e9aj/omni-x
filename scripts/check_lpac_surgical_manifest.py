@@ -6,13 +6,18 @@ never shipped or used by the product. Its signature is no longer valid.
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 if __package__:
     from .check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
     from .check_lpac_packaged_backend_candidate import check_packaged_backend
     from .check_lpac_actual_worker_credentials import check_actual_worker_credentials
-    from .lpac_loader_images import without_manifest_resource
+    from .lpac_loader_images import without_manifest_resource, manifest_differential_images
+    from .check_packaged_lpac_worker import _probe_request
+    from .check_packaged_lpac_guardian import check_guardian_worker
+    from .check_packaged_lpac_worker import _check_packaged_case
+    from .check_packaged_worker_boundaries import _host_environment
     from .run_lpac_minimal_worker_probe import check_candidate
     from .run_lpac_socket_dependencies import copy_bundle
     from .verify_packaged_isolated_worker import verify_archive
@@ -20,7 +25,10 @@ else:
     from check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
     from check_lpac_packaged_backend_candidate import check_packaged_backend
     from check_lpac_actual_worker_credentials import check_actual_worker_credentials
-    from lpac_loader_images import without_manifest_resource
+    from lpac_loader_images import without_manifest_resource, manifest_differential_images
+    from check_packaged_lpac_worker import _probe_request, _check_packaged_case
+    from check_packaged_lpac_guardian import check_guardian_worker
+    from check_packaged_worker_boundaries import _host_environment
     from run_lpac_minimal_worker_probe import check_candidate
     from run_lpac_socket_dependencies import copy_bundle
     from verify_packaged_isolated_worker import verify_archive
@@ -82,12 +90,116 @@ def check_full_backend(source: Path, root: Path) -> bool:
     return check_packaged_backend(candidate)
 
 
+def prepare_manifest_variant(source: Path, root: Path, label: str, executable: str) -> Path:
+    """Change only the Python manifest in an independently verified disposable copy."""
+    if label not in ("no-settings", "minimal") or executable not in (
+            "omnix-backend.exe", "omnix-isolated-worker.exe"):
+        raise ValueError("unsupported manifest experiment")
+    original = source / "_internal" / "python313.dll"
+    if not 0 < original.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("invalid runtime size")
+    data = original.read_bytes()
+    modified = manifest_differential_images(data)[label]
+    if modified == data or len(modified) != len(data):
+        raise ValueError("invalid manifest variant")
+    destination = root / "worker"
+    copy_bundle(source, destination, executable_name=executable)
+    target = destination / "_internal" / "python313.dll"
+    if target.read_bytes() != data:
+        raise ValueError("runtime copy mismatch")
+    target.unlink()
+    with target.open("xb") as stream:
+        stream.write(modified)
+    verify_copy_identity(source, destination, (("python313.dll", target),))
+    if original.read_bytes() != data:
+        raise ValueError("original runtime changed")
+    return destination
+
+
+def host_backend_controls(bundle: Path) -> bool:
+    """Prove the same bounded provider and Guardian requests outside LPAC first."""
+    from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
+    if __package__:
+        from .run_lpac_minimal_worker_probe import response_category
+    else:
+        from run_lpac_minimal_worker_probe import response_category
+    import hashlib
+    import json
+
+    executable = bundle / "omnix-backend.exe"
+    source = 'password = "synthetic-placeholder"\n'
+    guardian = json.dumps({"version": 1, "kind": "python_secret_candidates", "source": source}).encode() + b"\n"
+    expected = {"version": 1, "sha256": hashlib.sha256(source.encode()).hexdigest(), "line_count": 1, "lines": [1]}
+    results = []
+    for kind in ("guardian", "provider"):
+        try:
+            argument = "--guardian-secret-worker" if kind == "guardian" else "--provider-worker"
+            with subprocess.Popen([str(executable), argument], env=_host_environment(), stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                try:
+                    if kind == "guardian":
+                        request, response = guardian, expected
+                    else:
+                        handle = duplicate_parent_watch_handle(process._handle)
+                        body, response = _probe_request("parent-valid", handle, os.getpid(), current_windows_creation_time())
+                        request = json.dumps(body, separators=(",", ":")).encode() + b"\n"
+                    output, error = process.communicate(request, timeout=30)
+                    valid = (process.returncode == (0 if kind == "guardian" else 1) and len(error) <= 4096
+                             and response_category(output, response) == "expected")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=10)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            valid = False
+        results.append(valid)
+        print(f"Surgical backend host control: kind={kind} result={'passed' if valid else 'failed'}", flush=True)
+    return all(results)
+
+
+def check_manifest_variants(root: Path) -> bool:
+    """Compare actual packaged workers with fixed, minimal manifest changes."""
+    sources = ((Path("dist/omnix-backend").absolute(), "omnix-backend.exe"),
+               (Path("desktop/src-tauri/binaries/isolated-worker").absolute(), "omnix-isolated-worker.exe"))
+    results = []
+    for label in ("no-settings", "minimal"):
+        for source, executable in sources:
+            kind = "backend" if executable == "omnix-backend.exe" else "isolated"
+            try:
+                with tempfile.TemporaryDirectory(prefix="omnix-manifest-variant-", dir=root) as folder:
+                    candidate = prepare_manifest_variant(source, Path(folder), label, executable)
+                    if kind == "backend":
+                        host_ok = host_backend_controls(candidate)
+                        results.append(host_ok)
+                        for operation, check in (
+                            ("provider", lambda: _check_packaged_case(candidate, "parent-valid", immutable_runtime=True)),
+                            ("guardian", lambda: check_guardian_worker(candidate, immutable_runtime=True)),
+                        ):
+                            try:
+                                check()
+                            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                                passed = False
+                            else:
+                                passed = True
+                            results.append(passed)
+                            print(f"Surgical variant: image={kind} variant={label} kind={operation} result={'passed' if passed else 'failed'}", flush=True)
+                    else:
+                        passed = check_candidate(candidate, packaged=True, winsock_diagnostic=False)
+                        results.append(passed)
+                        print(f"Surgical variant: image={kind} variant={label} result={'passed' if passed else 'failed'}", flush=True)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                results.append(False)
+                print(f"Surgical variant: image={kind} variant={label} result=unavailable", flush=True)
+    return all(results)
+
+
 def main():
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_SURGICAL_DIAGNOSTIC") != "1"):
         raise SystemExit("hosted diagnostic required")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
     source = Path("desktop/src-tauri/binaries/isolated-worker").absolute()
     results = []
     for label, prepare in (("python", prepare_copy), ("python_and_ctypes", prepare_ctypes_copy)):
@@ -105,7 +217,8 @@ def main():
                 credential_ok = check_actual_worker_credentials(candidate)
     with tempfile.TemporaryDirectory(prefix="omnix-surgical-backend-", dir=root) as folder:
         backend_ok = check_full_backend(Path("dist/omnix-backend").absolute(), Path(folder))
-    if not results[-1] or not backend_ok or not credential_ok:
+    variants_ok = check_manifest_variants(root)
+    if not results[-1] or not backend_ok or not credential_ok or not variants_ok:
         raise SystemExit("surgical LPAC worker controls failed")
 
 

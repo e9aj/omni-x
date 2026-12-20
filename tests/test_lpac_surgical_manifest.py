@@ -71,3 +71,33 @@ def test_full_backend_checks_both_real_worker_paths_and_fails_closed(tmp_path, m
     assert not diagnostic.check_full_backend(tmp_path / "source", tmp_path)
     assert calls == [("provider", candidate, "parent-valid", {"immutable_runtime": True}),
                      ("guardian", candidate, {"immutable_runtime": True})]
+
+
+@pytest.mark.parametrize("label", ["no-settings", "minimal"])
+def test_manifest_variant_changes_only_selected_runtime(tmp_path, monkeypatch, label):
+    source = tmp_path / "source"
+    internal = source / "_internal"
+    internal.mkdir(parents=True)
+    (internal / "python313.dll").write_bytes(b"original")
+    (internal / "other.dll").write_bytes(b"unchanged")
+    (source / "omnix-backend.exe").write_bytes(b"executable")
+    root = tmp_path / "diagnostic"
+    root.mkdir()
+    monkeypatch.setattr(diagnostic, "manifest_differential_images", lambda data: {
+        "no-settings": b"settings", "minimal": b"minimal!"})
+    monkeypatch.setattr(diagnostic, "copy_bundle", lambda src, dst, **kwargs: shutil.copytree(src, dst))
+    verified = []
+    monkeypatch.setattr(diagnostic, "verify_copy_identity", lambda *args: verified.append(args))
+    candidate = diagnostic.prepare_manifest_variant(source, root, label, "omnix-backend.exe")
+    assert (internal / "python313.dll").read_bytes() == b"original"
+    assert (candidate / "_internal" / "python313.dll").read_bytes() == {
+        "no-settings": b"settings", "minimal": b"minimal!"}[label]
+    assert (candidate / "_internal" / "other.dll").read_bytes() == b"unchanged"
+    assert (candidate / "omnix-backend.exe").read_bytes() == b"executable"
+    assert verified == [(source, candidate, (("python313.dll", candidate / "_internal" / "python313.dll"),))]
+
+
+@pytest.mark.parametrize(("label", "executable"), [("unknown", "omnix-backend.exe"), ("minimal", "other.exe")])
+def test_variant_rejects_unknown_selections_before_access(tmp_path, label, executable):
+    with pytest.raises(ValueError, match="unsupported"):
+        diagnostic.prepare_manifest_variant(tmp_path / "missing", tmp_path, label, executable)

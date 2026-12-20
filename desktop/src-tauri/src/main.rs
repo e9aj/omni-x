@@ -1301,6 +1301,7 @@ async fn backend_chat(
     writing_style: Option<Value>,
     instruction_selection: Option<Value>,
     reasoning_effort: Option<String>,
+    queue_policy_sha256: Option<String>,
     ephemeral_session: bool,
     app: AppHandle,
 ) -> Result<Value, String> {
@@ -1330,6 +1331,10 @@ async fn backend_chat(
     if reasoning_effort.as_deref().is_some_and(|value| !matches!(value, "low" | "medium" | "high")) {
         return Err("reasoning effort must be low, medium or high".into());
     }
+    if queue_policy_sha256.as_ref().is_some_and(|value| value.len() != 64 ||
+        !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))) {
+        return Err("invalid queue policy binding".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BackendState>();
         request(
@@ -1343,6 +1348,7 @@ async fn backend_chat(
                         "writing_style": writing_style,
                         "instruction_selection": instruction_selection,
                         "reasoning_effort": reasoning_effort,
+                        "queue_policy_sha256": queue_policy_sha256,
                         "ephemeral_session": ephemeral_session}),
             ),
         )

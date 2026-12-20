@@ -743,7 +743,7 @@ export function App() {
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
-  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; items: Array<{ id: string; content: string }>; stopBeforeAttachment: boolean } | null>(null);
+  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; policySha256: string; items: Array<{ id: string; content: string }>; stopBeforeAttachment: boolean } | null>(null);
   const queueStartLockRef = useRef(false);
   const queueSubmitSequenceRef = useRef(0);
   const queueSubmitRef = useRef<{ revision: number; sessionId: string; id: string; content: string; automatic: boolean } | null>(null);
@@ -2887,7 +2887,7 @@ export function App() {
             : "The local conversation has no exact saved user message for this queued text.";
         if (!window.confirm(`${observation} This does not establish whether the provider accepted the earlier send. Retrying may duplicate work or use additional allowance. Review the conversation and authorise a new send?`)) return;
       }
-      const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
+      const policy = await invoke<{ provider: string; model: string; mode: string; queue_policy_sha256?: string }>("backend_settings");
       if (!policy || typeof policy.provider !== "string" || typeof policy.model !== "string" || typeof policy.mode !== "string") throw new Error("Current runtime policy is unavailable; nothing was sent.");
       setProvider(policy.provider); setModel(policy.model); setRoutingMode(policy.mode);
       providerRef.current = policy.provider; modelRef.current = policy.model; routingModeRef.current = policy.mode;
@@ -2908,6 +2908,7 @@ export function App() {
       }
       const useStrictFreeBatch = autoContinueQueueRef.current && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
       if (useStrictFreeBatch) {
+        if (!/^[a-f0-9]{64}$/.test(policy.queue_policy_sha256 ?? "")) throw new Error("Current queue policy cannot be verified.");
         const plan = planPlainQueueBatch(current.queue);
         if (!samePlainQueuePlan(planPlainQueueBatch(queuedMessages), plan)) {
           stopQueueContinuation();
@@ -2916,7 +2917,7 @@ export function App() {
         }
         const authorised = plan.items;
         if (!authorised.length || authorised[0].id !== head.id || authorised[0].content !== head.content) throw new Error("The queued batch could not be authorised against the current FIFO order.");
-        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, items: authorised, stopBeforeAttachment: plan.boundary === "attachment" };
+        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, policySha256: policy.queue_policy_sha256!, items: authorised, stopBeforeAttachment: plan.boundary === "attachment" };
         autoQueueRemainingRef.current = authorised.length;
       } else {
         autoQueueBatchRef.current = null;
@@ -3056,6 +3057,9 @@ export function App() {
       return;
     }
     const sendingQueuedId = queuedDraftId;
+    const queueBatch = autoQueueBatchRef.current;
+    const queuePolicySha256 = sendingQueuedId && autoContinueQueueRef.current && queueBatch?.sessionId === sessionId &&
+      queueBatch.items[0]?.id === sendingQueuedId ? queueBatch.policySha256 : null;
     const instructionSelectionForSend = sendingQueuedId ? null : chatInstructionSelection;
     const sendingQueueSessionId = sessionId;
     const sendingQueueItem = sendingQueuedId ? queuedMessages.find((item) => item.id === sendingQueuedId) : undefined;
@@ -3134,6 +3138,7 @@ export function App() {
         communicationPreference: profile.communication,
         writingStyle: writingStyleEnabled && learnedWritingStyle ? toBackendWritingStyleProfile(learnedWritingStyle) : null,
         instructionSelection: instructionSelectionForSend,
+        queuePolicySha256,
         reasoningEffort: supportsReasoningEffort(provider, model)
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
@@ -3238,8 +3243,8 @@ export function App() {
                   stopQueueContinuation();
                   return;
                 }
-                const policy = await invoke<{ provider: string; model: string; mode: string }>("backend_settings");
-                if (!policy || policy.provider !== batch.provider || policy.model !== batch.model || policy.mode !== "FREE") {
+                const policy = await invoke<{ provider: string; model: string; mode: string; queue_policy_sha256?: string }>("backend_settings");
+                if (!policy || policy.provider !== batch.provider || policy.model !== batch.model || policy.mode !== "FREE" || policy.queue_policy_sha256 !== batch.policySha256) {
                   stopQueueContinuation();
                   setQueueDraftError("Automatic queue continuation stopped because current provider or routing policy changed.");
                   return;

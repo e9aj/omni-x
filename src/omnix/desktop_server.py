@@ -228,7 +228,12 @@ class Handler(BaseHTTPRequestHandler):
                 reviewed_route = knowledge_route(settings)
             except (RuntimeError, ValueError):
                 reviewed_route = None
-            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "nemotron_local_thinking": settings.nemotron_local_thinking, "workforce_knowledge_route": reviewed_route})
+            from .queue_policy import queue_policy_sha256
+            try:
+                queue_policy = queue_policy_sha256(settings)
+            except (RuntimeError, ValueError, TypeError):
+                queue_policy = None
+            self._json(200, {"mode": settings.mode, "provider": settings.provider, "model": settings.model, "runtime": settings.runtime, "content_preference": settings.content_preference, "allow_paid": settings.allow_paid, "nemotron_local_endpoint": settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT, "nemotron_local_alias": settings.nemotron_local_alias, "nemotron_local_thinking": settings.nemotron_local_thinking, "workforce_knowledge_route": reviewed_route, "queue_policy_sha256": queue_policy})
         elif self.path == "/v1/provider/credentials":
             from .providers import PROVIDERS
             from .secrets import has_secret
@@ -2397,6 +2402,13 @@ class Handler(BaseHTTPRequestHandler):
         settings = load_settings()
         if not config_path().exists() and settings.provider == "openai":
             settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+        if body.get("queue_policy_sha256") is not None:
+            from .queue_policy import validate_queue_policy
+            try:
+                validate_queue_policy(settings, body["queue_policy_sha256"])
+            except (RuntimeError, ValueError, TypeError):
+                self._json(409, {"error": "The queued batch policy changed. Review the queue and authorise it again."})
+                return
         if reasoning_effort is not None:
             from .providers import supports_reasoning_effort
             if not supports_reasoning_effort(settings.provider, settings.model):

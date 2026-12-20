@@ -928,8 +928,15 @@ def test_stopping_goal_cancels_specialists_after_root_completion(tmp_path, stop_
         assert not store.finish_running_job(grandchild, "completed", result="late result")
 
         if stop_action == "pause":
-            reviewed = accept_current(service, goal["id"], "Owner checked the first result after stopping specialists.",
-                                           stopped["steps"][0]["criterion_ids"], step_index=0)
+            with pytest.raises(ValueError, match="exact owner review"):
+                accept_current(service, goal["id"], "Owner checked the first result after stopping specialists.",
+                               stopped["steps"][0]["criterion_ids"], step_index=0)
+            tree = store.goal_result_review_page(goal["id"], stopped["steps"][0]["id"], root)["tree"]
+            assert tree["status"] == "failed"
+            reviewed = service.goal_action(goal["id"], "accept_reviewed_tree",
+                "Owner reviewed the cancelled specialists and checked the root result.",
+                stopped["steps"][0]["criterion_ids"], step_index=0,
+                proposal_sha256=tree["review_sha256"], **accepted_result_binding(store, goal["id"], 0))
             assert reviewed["goal"]["state"] == "paused" and reviewed["task_id"] is None
             assert reviewed["goal"]["steps"][1]["job_id"] is None
             resumed = service.goal_action(goal["id"], "resume")

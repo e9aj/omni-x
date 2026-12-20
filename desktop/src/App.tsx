@@ -223,6 +223,7 @@ type GoalHistoryEvent = GoalItem["history"][number];
 type OlderGoalHistory = { events: GoalHistoryEvent[]; cursor: number | null; notice: string };
 type GoalRecoveryProposal = { goal_id: string; step_index: number; step_id: string; job_id: string; task_state: "failed" | "cancelled"; failure_category: "cancelled" | "duplicate_criterion" | "deadline" | "interrupted_restart" | "not_recorded_started" | "execution_failed"; attempts: number; retry_available: boolean; execution_started: boolean; request_budget: { limit: number; used: number }; token_budget: { limit: number; reserved: number; reported: number; unreported: number }; task_reconciliation: { version: number; sha256: string; prior_attempts: number; specialist_tasks: number; completed: number; failed: number; cancelled: number; started: number; tasks_without_usage: number; usage_records: number; input_tokens: number; output_tokens: number }; proposal_sha256: string; next_step: string; recovery_plan_version: number; recovery_plan: string };
 type GoalExecutionPreview = { goal_id: string; goal_state: string; step_index: number; step_id: string | null; step_state: string | null; job_id: string | null; next_action: "finished" | "review_checkpoint" | "revise_milestone" | "review_failed_task" | "review_result" | "wait_for_task" | "review_exhausted_allowance" | "review_and_start" | "review_and_resume" | "await_queue" | "review_workforce_binding"; request_allowance: { limit: number; used: number }; token_allowance: { limit: number; reserved: number; reported: number; unreported: number }; workforce: { id: string; revision: string; specialist_count: number; requested_tools: string[] } | null; prior_evidence_issue: { step_index: number; status: "legacy_owner_evidence" | "changed_or_missing" | "upstream_review_required" } | null; runtime_mode: string; paid_use_enabled_now: boolean; disclosure: string };
+type GoalTaskTree = { status: "settled" | "pending" | "failed" | "unavailable"; review_sha256: string | null; tasks: Array<{ id: string; parent_job_id: string | null; state: string; depth: number }> };
 function goalPreviewWorkforceMatches(preview: GoalExecutionPreview, goal: GoalItem): boolean {
   return ((preview.workforce?.id ?? null) === (goal.workforce_id ?? null) &&
           (preview.workforce?.revision ?? null) === (goal.workforce_revision ?? null)) ||
@@ -864,7 +865,8 @@ export function App() {
   const [goalPaidAuthorized, setGoalPaidAuthorized] = useState(false);
   const [goalWorkforceBinding, setGoalWorkforceBinding] = useState("");
   const [goalEvidence, setGoalEvidence] = useState<Record<string, string>>({});
-  const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string; digest: string; offset: number; total: number; next: number | null } | null>(null);
+  const [goalResultReview, setGoalResultReview] = useState<{ goalId: string; stepId: string; jobId: string; result: string; digest: string; offset: number; total: number; next: number | null; tree: GoalTaskTree } | null>(null);
+  const [goalTreeAcknowledged, setGoalTreeAcknowledged] = useState(false);
   const [goalResultExcerpt, setGoalResultExcerpt] = useState("");
   const [goalJsonCheckInput, setGoalJsonCheckInput] = useState({ pointer: "", expected: "" });
   const [goalJsonCheck, setGoalJsonCheck] = useState<{ goalId: string; stepId: string; jobId: string; digest: string; pointer: string; expected: string; status: "matched" | "different" | "path_missing" | "not_valid_json" } | null>(null);
@@ -5438,20 +5440,26 @@ export function App() {
   }
   async function loadGoalResult(goal: GoalItem, step: GoalStep, offset = 0, digest?: string) {
     if (!step.job_id || goalBusy) return;
-    setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalJsonCheck(null);
+    setGoalBusy(true); setModelsError(undefined); setGoalResultReview(null); setGoalResultExcerpt(""); setGoalJsonCheck(null); setGoalTreeAcknowledged(false);
     if (!digest) setGoalJsonCheckInput({ pointer: "", expected: "" });
     try {
-      const page = await invoke<{ goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number; total_characters: number; text: string; next_offset: number | null }>("backend_goal_result_review", {
+      const page = await invoke<{ goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number; total_characters: number; text: string; next_offset: number | null; tree: GoalTaskTree }>("backend_goal_result_review", {
         id: goal.id, stepId: step.id, jobId: step.job_id, offset, expectedSha256: digest ?? null,
       });
       if (page?.goal_id !== goal.id || page.step_id !== step.id || page.job_id !== step.job_id || page.offset !== offset ||
           !/^[0-9a-f]{64}$/.test(page.result_sha256) || (digest && page.result_sha256 !== digest) ||
+          !page.tree || !["settled", "pending", "failed", "unavailable"].includes(page.tree.status) ||
+          (page.tree.status === "unavailable" ? page.tree.review_sha256 !== null : !/^[0-9a-f]{64}$/.test(page.tree.review_sha256 ?? "")) ||
+          !Array.isArray(page.tree.tasks) || page.tree.tasks.length > 128 ||
+          (page.tree.status !== "unavailable" && !page.tree.tasks.some(task => task.id === step.job_id && task.parent_job_id === null)) ||
+          !page.tree.tasks.every(task => /^[0-9a-f-]{36}$/.test(task.id) && (task.parent_job_id === null || /^[0-9a-f-]{36}$/.test(task.parent_job_id)) &&
+            ["queued", "running", "completed", "failed", "cancelled"].includes(task.state) && Number.isInteger(task.depth) && task.depth >= 0 && task.depth <= 4) ||
           typeof page.text !== "string" || !page.text || !Number.isSafeInteger(page.total_characters) || page.total_characters <= offset ||
           (page.next_offset !== null && (!Number.isSafeInteger(page.next_offset) || page.next_offset <= offset || page.next_offset >= page.total_characters))) {
         throw new Error("The saved goal result page changed or is unavailable. Load it again.");
       }
       setGoalResultReview({ goalId: goal.id, stepId: step.id, jobId: step.job_id, result: page.text, digest: page.result_sha256,
-        offset, total: page.total_characters, next: page.next_offset });
+        offset, total: page.total_characters, next: page.next_offset, tree: page.tree });
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
@@ -5496,15 +5504,19 @@ export function App() {
     const evidence = goalEvidence[reviewKey] ?? "";
     const selected = goalSelectedCriteria[reviewKey] ?? step.criterion_ids;
     const excerpt = goalResultExcerpt.trim();
-    if (goalBusy || !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id || !evidence.trim() || excerpt.length < 8 || excerpt.length > 500 || !review.result.includes(excerpt)) return;
+    if (goalBusy || !review || review.goalId !== goal.id || review.stepId !== step.id || review.jobId !== step.job_id ||
+        !(review.tree.status === "settled" || review.tree.status === "failed" && goalTreeAcknowledged && review.tree.review_sha256) ||
+        !evidence.trim() || excerpt.length < 8 || excerpt.length > 500 || !review.result.includes(excerpt)) return;
     setGoalBusy(true);
     try {
       const resultSha256 = review.digest;
-      await invoke("backend_goal_action", { id: goal.id, action: "accept_verified", evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id, resultSha256, resultExcerpt: excerpt });
+      await invoke("backend_goal_action", { id: goal.id, action: review.tree.status === "failed" ? "accept_reviewed_tree" : "accept_verified",
+        evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id,
+        resultSha256, resultExcerpt: excerpt, ...(review.tree.status === "failed" ? { proposalSha256: review.tree.review_sha256 } : {}) });
       const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
       setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
-      setGoalResultReview(null); setGoalResultExcerpt(""); setGoalBindingReview(null); setModelsError(undefined);
+      setGoalResultReview(null); setGoalResultExcerpt(""); setGoalTreeAcknowledged(false); setGoalBindingReview(null); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
     finally { setGoalBusy(false); }
   }
@@ -8106,6 +8118,15 @@ export function App() {
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load exact task result for cited evidence</button>
                         {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div className="candidate" role="group" aria-label="Exact milestone result review">
                           <p className="muted">Review the saved result pages and cite a literal excerpt from the displayed page. OMNI-X stores hashes and the excerpt position, not a second copy of the result.</p>
+                          <div role="status">
+                            {goalResultReview.tree.status === "settled" ? "The exact milestone and all recorded specialist tasks completed." :
+                              goalResultReview.tree.status === "pending" ? "Specialist tasks are still running or queued. Reload the result after they settle." :
+                              goalResultReview.tree.status === "failed" ? "A specialist task failed or was cancelled. Review the task history and any effects before deciding whether the root result is sufficient. Acceptance may continue an active goal." :
+                              "The exact specialist tree could not be verified within the review limit. Acceptance is unavailable."}
+                            {goalResultReview.tree.tasks.filter(task => task.state !== "completed").map(task => <p key={task.id}><code>{task.id}</code> · {task.state}</p>)}
+                          </div>
+                          {goalResultReview.tree.status === "failed" && <label><input type="checkbox" checked={goalTreeAcknowledged}
+                            onChange={event => setGoalTreeAcknowledged(event.target.checked)} /> I reviewed the listed incomplete specialist tasks and accept this root result despite them.</label>}
                           {goalResultPageControls(goal, item)}
                           <textarea aria-label="Exact completed task result" readOnly rows={10} value={goalResultReview.result} />
                           <fieldset disabled={goalBusy || !status.connected}>
@@ -8126,7 +8147,9 @@ export function App() {
                               setGoalEvidence((values) => ({ ...values, [reviewKey]: text }));
                             }} /></Suspense></FeatureLoadBoundary>}
                           <label>Literal excerpt from this result<input aria-label="Cited result excerpt" minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label>
-                          <button type="button" disabled={!status.connected || goalBusy || !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
+                          <button type="button" disabled={!status.connected || goalBusy ||
+                            !(goalResultReview.tree.status === "settled" || goalResultReview.tree.status === "failed" && goalTreeAcknowledged) ||
+                            !goalEvidence[reviewKey]?.trim() || selectedCriteria.length === 0 || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void acceptGoalWithResult(goal, item, index)}>Record evidence linked to exact result</button>
                           <button type="button" onClick={() => { setGoalResultReview(null); setGoalResultExcerpt(""); }}>Clear loaded result from this window</button>
                         </div>}
                         <label>Why this result does not meet the criterion<textarea rows={2} maxLength={2000} value={goalRejectionDraft[`${goal.id}:${item.id}`] ?? ""} onChange={(event) => setGoalRejectionDraft((values) => ({ ...values, [`${goal.id}:${item.id}`]: event.target.value }))} placeholder="Describe the missing evidence or incomplete work" /></label>

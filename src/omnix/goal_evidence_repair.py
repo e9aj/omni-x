@@ -44,11 +44,15 @@ def goal_evidence_repair(service, body):
             step = steps[index]
             binding = step.get("result_binding")
             history = step.get("evidence_revisions", [])
+            from .goal_tree_settlement import goal_tree_review
+            tree = goal_tree_review(store, body["goal_id"], body["step_id"], body["job_id"])
+            tree_changed = (isinstance(binding, dict) and bool(tree["review_sha256"])
+                            and binding.get("specialist_tree_sha256") != tree["review_sha256"])
             if (step["id"] != body["step_id"] or step.get("job_id") != body["job_id"] or step["state"] != "accepted"
                     or not isinstance(binding, dict) or binding.get("method") != "exact_result_excerpt"
                     or binding.get("job_id") != body["job_id"]
                     or not isinstance(binding.get("result_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", binding["result_sha256"])
-                    or binding["result_sha256"] == body["result_sha256"]
+                    or binding["result_sha256"] == body["result_sha256"] and not tree_changed
                     or not isinstance(history, list) or len(history) >= 3
                     or set(step.get("accepted_criteria", [])) != set(step["criterion_ids"]) or not isinstance(step.get("evidence"), str)):
                 raise ValueError("This milestone cannot be re-reviewed as changed evidence.")
@@ -71,10 +75,8 @@ def goal_evidence_repair(service, body):
                 raise ValueError("The exact goal-owned result changed or is unavailable.")
             if automatic_digest is not None and configured_goal_json_check(job["result"], config) != "matched":
                 raise ValueError("The changed result no longer matches the original automatic check.")
-            tree = db.execute("""WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION
-                SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id)
-                SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id""", (body["job_id"],)).fetchall()
-            if any(item["state"] in {"queued", "running"} or item["id"] in service._inflight for item in tree):
+            if (tree["status"] not in {"settled", "failed"} or automatic_digest is not None and tree["status"] != "settled"
+                    or any(item["id"] in service._inflight for item in tree["tasks"])):
                 raise ValueError("Wait for the goal task tree to settle before reviewing evidence.")
             if len(body["excerpt"]) < 8 and (automatic_digest is None or body["excerpt"] != job["result"]):
                 raise ValueError("Short evidence must be the complete automatically checked result.")
@@ -84,6 +86,8 @@ def goal_evidence_repair(service, body):
             receipt = {key: body[key] for key in required if key not in {"action", "review_sha256", "confirmed"}}
             receipt["evidence"] = body["evidence"].strip()
             receipt["previous_result_sha256"] = binding["result_sha256"]
+            receipt["specialist_tree_sha256"] = tree["review_sha256"]
+            receipt["specialist_tree_status"] = tree["status"]
             if automatic_digest is not None:
                 receipt["automatic_check_sha256"] = automatic_digest
             receipt["review_sha256"] = _sha(json.dumps([dict(row), receipt], sort_keys=True, ensure_ascii=False, separators=(",", ":")))
@@ -103,7 +107,10 @@ def goal_evidence_repair(service, body):
                 step["accepted_at"] = now
                 step["result_binding"] = {"method": "exact_result_excerpt", "job_id": body["job_id"],
                     "result_sha256": body["result_sha256"], "excerpt_sha256": _sha(body["excerpt"]),
-                    "excerpt_start": position, "excerpt_length": len(body["excerpt"])}
+                    "excerpt_start": position, "excerpt_length": len(body["excerpt"]),
+                    "specialist_tree_sha256": tree["review_sha256"]}
+                if tree["status"] == "failed":
+                    step["result_binding"]["owner_reviewed_incomplete_specialists"] = True
                 if automatic_digest is not None:
                     step["result_binding"]["automatic_check_sha256"] = automatic_digest
                 # Later results may have used the previous evidence in their

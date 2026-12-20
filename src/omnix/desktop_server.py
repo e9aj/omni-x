@@ -1957,13 +1957,16 @@ class Handler(BaseHTTPRequestHandler):
                     if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                         raise ValueError("goal modification fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"], workforce_id=body["workforce_id"], workforce_revision=body["workforce_revision"])
-                elif action == "accept_verified":
-                    if set(body) != {"action", "evidence", "accepted_criteria", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}:
+                elif action in {"accept_verified", "accept_reviewed_tree"}:
+                    fields = {"action", "evidence", "accepted_criteria", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}
+                    if action == "accept_reviewed_tree":
+                        fields.add("proposal_sha256")
+                    if set(body) != fields:
                         raise ValueError("goal result binding fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, body["evidence"], body["accepted_criteria"],
                         step_index=body["step_index"], expected_step_id=body["expected_step_id"],
                         expected_job_id=body["expected_job_id"], result_sha256=body["result_sha256"],
-                        result_excerpt=body["result_excerpt"])
+                        result_excerpt=body["result_excerpt"], proposal_sha256=body.get("proposal_sha256"))
                 elif action == "rebind_legacy":
                     if set(body) != {"action", "step_index", "expected_step_id", "expected_job_id", "result_sha256", "result_excerpt"}:
                         raise ValueError("historical goal result review fields are invalid")

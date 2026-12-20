@@ -668,14 +668,18 @@ class TaskService:
                     event.set()
             self._wake.set()
             return {"goal": updated}
-        if action == "accept_verified":
+        if action in {"accept_verified", "accept_reviewed_tree"}:
             if isinstance(step_index, bool) or not isinstance(step_index, int):
                 raise ValueError("milestone index is required for evidence review")
             if any(value is None for value in (expected_step_id, expected_job_id, result_sha256, result_excerpt)):
                 raise ValueError("exact result binding is required for verified acceptance")
+            if action == "accept_reviewed_tree" and (not isinstance(proposal_sha256, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", proposal_sha256)):
+                raise ValueError("exact specialist tree review is required")
             goal = self.store.accept_goal_step(goal_id, step_index, evidence, accepted_criteria or [],
                 expected_step_id=expected_step_id, expected_job_id=expected_job_id,
-                result_sha256=result_sha256, result_excerpt=result_excerpt)
+                result_sha256=result_sha256, result_excerpt=result_excerpt,
+                _reviewed_tree_sha256=proposal_sha256 if action == "accept_reviewed_tree" else None)
             try:
                 task_id = self._queue_goal_cursor_if_ready(goal)
             except Exception:

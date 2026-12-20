@@ -2251,9 +2251,11 @@ class Store:
         if offset >= len(result):
             raise ValueError("goal result review offset is outside the result")
         page = result[offset:offset + 4000]
+        from .goal_tree_settlement import goal_tree_review
+        tree = goal_tree_review(self, ident, step_id, job_id)
         return {"goal_id": ident, "step_id": step_id, "job_id": job_id, "result_sha256": digest,
                 "offset": offset, "total_characters": len(result), "text": page,
-                "next_offset": offset + len(page) if offset + len(page) < len(result) else None}
+                "next_offset": offset + len(page) if offset + len(page) < len(result) else None, "tree": tree}
 
     @_locked
     def check_goal_result_json(self, ident: str, step_id: str, job_id: str, expected_sha256: str,
@@ -2371,7 +2373,7 @@ class Store:
     def accept_goal_step(self, ident: str, step_index: int, evidence: str, accepted_criteria: list[str],
                          *, expected_step_id: str | None = None, expected_job_id: str | None = None,
                          result_sha256: str | None = None, result_excerpt: str | None = None,
-                         _automatic_check: bool = False) -> dict:
+                         _automatic_check: bool = False, _reviewed_tree_sha256: str | None = None) -> dict:
         if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000 or _LEARNING_SECRET_MARKERS.search(evidence):
             raise ValueError("acceptance evidence must contain 1 to 2000 characters and no credential")
         if not isinstance(accepted_criteria, list) or len(accepted_criteria) > 10 or any(not isinstance(item, str) for item in accepted_criteria):
@@ -2399,17 +2401,21 @@ class Store:
                 raise ValueError("review changed upstream evidence before accepting this milestone")
             if step.get("state") != "completed":
                 raise ValueError("milestone must be completed and not already reviewed")
+            if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
+                raise ValueError("goal milestone changed; reload before accepting evidence")
             job = self.db.execute("SELECT state,result,policy_json,parent_job_id FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
                 raise ValueError("milestone must have a completed task result before evidence review")
-            active = self.db.execute(
-                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
-                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
-                (step["job_id"],)).fetchone()
-            if active:
+            from .goal_tree_settlement import goal_tree_review
+            tree = goal_tree_review(self, ident, expected_step_id, expected_job_id)
+            tree_status = tree["status"]
+            if tree_status == "pending":
                 raise ValueError("specialist tasks must settle before owner evidence review")
-            if step.get("id") != expected_step_id or step.get("job_id") != expected_job_id:
-                raise ValueError("goal milestone changed; reload before accepting evidence")
+            if tree_status == "failed" and (_automatic_check or not isinstance(_reviewed_tree_sha256, str)
+                    or _reviewed_tree_sha256 != tree["review_sha256"]):
+                raise ValueError("the failed specialist tree requires exact owner review or milestone replanning")
+            if tree_status == "unavailable" or (_reviewed_tree_sha256 is not None and _reviewed_tree_sha256 != tree["review_sha256"]):
+                raise ValueError("the exact milestone specialist tree failed or is unavailable; review and reject before replanning")
             self._require_prior_goal_bindings_locked(ident, step_index)
             digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
             if digest != result_sha256:
@@ -2422,10 +2428,12 @@ class Store:
             binding = {"method": "exact_result_excerpt", "job_id": expected_job_id,
                        "result_sha256": digest,
                        "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
-                       "excerpt_start": position, "excerpt_length": len(result_excerpt)}
+                       "excerpt_start": position, "excerpt_length": len(result_excerpt),
+                       "specialist_tree_sha256": tree["review_sha256"]}
+            if tree_status == "failed":
+                binding["owner_reviewed_incomplete_specialists"] = True
             if _automatic_check:
                 from .goal_result_check import configured_goal_json_check, configured_goal_json_criterion
-                from .goal_tree_settlement import goal_tree_status
                 config = step.get("automatic_json_check")
                 policy = json.loads(job["policy_json"] or "{}")
                 if (row["state"] != "active" or job["parent_job_id"] is not None
@@ -2434,7 +2442,7 @@ class Store:
                         or step.get("criterion_ids") != [config.get("criterion_id")]
                         or criteria[step_index]["text"] != configured_goal_json_criterion(config)
                         or configured_goal_json_check(job["result"], config) != "matched"
-                        or goal_tree_status(self, ident, expected_step_id, expected_job_id) != "settled"):
+                        or tree_status != "settled"):
                     raise ValueError("automatic goal verification no longer matches its approved checkpoint")
                 binding["automatic_check_sha256"] = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             allowed = set(step["criterion_ids"])
@@ -2495,12 +2503,12 @@ class Store:
             job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (expected_job_id,)).fetchone()
             if not job or job["state"] != "completed" or not isinstance(job["result"], str):
                 raise ValueError("historical task result is unavailable")
-            active = self.db.execute(
-                "WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id) "
-                "SELECT 1 FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running') LIMIT 1",
-                (expected_job_id,)).fetchone()
-            if active:
+            from .goal_tree_settlement import goal_tree_review
+            tree = goal_tree_review(self, ident, expected_step_id, expected_job_id)
+            if tree["status"] == "pending":
                 raise ValueError("specialist tasks must settle before historical review")
+            if tree["status"] != "settled":
+                raise ValueError("historical specialist tree must be verified before linking evidence")
             digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
             position = job["result"].find(result_excerpt)
             if digest != result_sha256 or position < 0:
@@ -2508,7 +2516,8 @@ class Store:
             step["result_binding"] = {"method": "exact_result_excerpt", "job_id": expected_job_id,
                                       "result_sha256": digest,
                                       "excerpt_sha256": hashlib.sha256(result_excerpt.encode("utf-8")).hexdigest(),
-                                      "excerpt_start": position, "excerpt_length": len(result_excerpt)}
+                                      "excerpt_start": position, "excerpt_length": len(result_excerpt),
+                                      "specialist_tree_sha256": tree["review_sha256"]}
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), now, ident))
@@ -2549,6 +2558,12 @@ class Store:
                                 and len(excerpt) == length
                                 and hashlib.sha256(excerpt.encode("utf-8")).hexdigest() == binding["excerpt_sha256"]):
                             status = "current"
+                            from .goal_tree_settlement import goal_tree_review
+                            tree = goal_tree_review(self, ident, step["id"], job_id)
+                            if (not binding.get("specialist_tree_sha256") or tree["review_sha256"] != binding["specialist_tree_sha256"]
+                                    or tree["status"] not in {"settled", "failed"}
+                                    or tree["status"] == "failed" and binding.get("owner_reviewed_incomplete_specialists") is not True):
+                                status = "changed_or_missing"
                             if "automatic_check_sha256" in binding:
                                 from .goal_result_check import configured_goal_json_check, configured_goal_json_criterion
                                 config = step.get("automatic_json_check")

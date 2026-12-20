@@ -2,33 +2,57 @@
 
 import json
 import time
+import hashlib
 
 
-def goal_tree_status(store, goal_id, step_id, job_id):
-    """Check ownership and terminal states. Call while holding the store lock."""
+def goal_tree_review(store, goal_id, step_id, job_id):
+    """Read bounded task states for the exact Goal root, without task content."""
+    unavailable = {"status": "unavailable", "tasks": [], "review_sha256": None}
     root = store.db.execute("SELECT state,parent_job_id,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
     try:
         policy = json.loads(root["policy_json"] or "{}") if root else None
     except (ValueError, TypeError):
-        return "unavailable"
+        return unavailable
     if (not root or root["state"] != "completed" or root["parent_job_id"] is not None
             or not isinstance(policy, dict) or policy.get("goal_id") != goal_id
             or policy.get("goal_step_id") != step_id):
-        return "unavailable"
+        return unavailable
     # Delegation is limited to four levels. Bound breadth too, and require
     # owner review if the saved tree exceeds either limit or contains a cycle.
     rows = store.db.execute(
         "WITH RECURSIVE tree(id,depth) AS (SELECT id,0 FROM jobs WHERE id=? "
         "UNION SELECT j.id,t.depth+1 FROM jobs j JOIN tree t ON j.parent_job_id=t.id WHERE t.depth<4 LIMIT 130) "
-        "SELECT t.id,t.depth,j.state,EXISTS(SELECT 1 FROM jobs c WHERE c.parent_job_id=t.id) AS has_child "
+        "SELECT t.id,t.depth,j.parent_job_id,j.state,j.updated,"
+        "CASE WHEN length(j.policy_json)<=1000000 THEN j.policy_json ELSE NULL END AS policy_json,"
+        "CASE WHEN length(j.result)<=1000000 THEN j.result ELSE NULL END AS result,"
+        "CASE WHEN length(j.error)<=1000000 THEN j.error ELSE NULL END AS error,"
+        "(coalesce(length(j.result),0)>1000000 OR coalesce(length(j.error),0)>1000000 "
+        "OR coalesce(length(j.policy_json),0)>1000000) AS oversized,"
+        "EXISTS(SELECT 1 FROM jobs c WHERE c.parent_job_id=t.id) AS has_child "
         "FROM tree t JOIN jobs j ON j.id=t.id", (job_id,)).fetchall()
     if len(rows) > 128 or any(row["depth"] == 4 and row["has_child"] for row in rows):
-        return "unavailable"
+        return unavailable
+    if any(row["oversized"] or row["state"] not in {"queued", "running", "completed", "failed", "cancelled"} for row in rows):
+        return unavailable
+    rows = sorted(rows, key=lambda row: (row["depth"], row["id"]))
+    tasks = [{key: row[key] for key in ("id", "parent_job_id", "state", "depth")} for row in rows]
+    bindings = [[*task.values(), row["updated"], hashlib.sha256(json.dumps(
+        [row["policy_json"], row["result"], row["error"]], ensure_ascii=False).encode()).hexdigest()]
+        for task, row in zip(tasks, rows)]
+    digest = hashlib.sha256(json.dumps([goal_id, step_id, job_id, bindings], sort_keys=True,
+                                        separators=(",", ":")).encode()).hexdigest()
     if any(row["state"] in {"queued", "running"} for row in rows):
-        return "pending"
-    if any(row["state"] in {"failed", "cancelled"} for row in rows):
-        return "failed"
-    return "settled" if all(row["state"] == "completed" for row in rows) else "unavailable"
+        status = "pending"
+    elif any(row["state"] in {"failed", "cancelled"} for row in rows):
+        status = "failed"
+    else:
+        status = "settled"
+    return {"status": status, "tasks": tasks, "review_sha256": digest}
+
+
+def goal_tree_status(store, goal_id, step_id, job_id):
+    """Check ownership and terminal states. Call while holding the store lock."""
+    return goal_tree_review(store, goal_id, step_id, job_id)["status"]
 
 
 def prepare_goal_tree(store, goal_id, step_id, job_id):

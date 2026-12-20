@@ -23,7 +23,7 @@ def goal_evidence_repair(service, body):
                    for key in ("goal_id", "step_id", "job_id"))
             or type(body.get("step_index")) is not int or not 0 <= body["step_index"] < 10
             or not isinstance(body.get("result_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", body["result_sha256"])
-            or not isinstance(body.get("excerpt"), str) or not body["excerpt"].strip() or not 8 <= len(body["excerpt"]) <= 500
+            or not isinstance(body.get("excerpt"), str) or not body["excerpt"].strip() or not 1 <= len(body["excerpt"]) <= 500
             or not isinstance(body.get("evidence"), str) or not 20 <= len(body["evidence"].strip()) <= 2000
             or any("\x00" in body[key] or _LEARNING_SECRET_MARKERS.search(body[key]) for key in ("excerpt", "evidence"))):
         raise ValueError("Invalid evidence review fields.")
@@ -76,6 +76,8 @@ def goal_evidence_repair(service, body):
                 SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id""", (body["job_id"],)).fetchall()
             if any(item["state"] in {"queued", "running"} or item["id"] in service._inflight for item in tree):
                 raise ValueError("Wait for the goal task tree to settle before reviewing evidence.")
+            if len(body["excerpt"]) < 8 and (automatic_digest is None or body["excerpt"] != job["result"]):
+                raise ValueError("Short evidence must be the complete automatically checked result.")
             position = job["result"].find(body["excerpt"])
             if position < 0:
                 raise ValueError("The cited excerpt is absent from the exact result.")

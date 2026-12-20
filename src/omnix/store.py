@@ -2196,7 +2196,7 @@ class Store:
                 or config.get("criterion_id") != step["criterion_ids"][0]):
             return None
         job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (step["job_id"],)).fetchone()
-        if not job or job["state"] != "completed" or not isinstance(job["result"], str) or len(job["result"]) < 8:
+        if not job or job["state"] != "completed" or not isinstance(job["result"], str) or not job["result"].strip():
             return None
         result = job["result"]
         try:
@@ -2225,7 +2225,7 @@ class Store:
         if (not isinstance(expected_step_id, str) or len(expected_step_id) != 36
                       or not isinstance(expected_job_id, str) or len(expected_job_id) != 36
                       or not isinstance(result_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", result_sha256)
-                      or not isinstance(result_excerpt, str) or not 8 <= len(result_excerpt) <= 500
+                      or not isinstance(result_excerpt, str) or not (1 if _automatic_check is True else 8) <= len(result_excerpt) <= 500
                       or not result_excerpt.strip() or "\x00" in result_excerpt
                       or _LEARNING_SECRET_MARKERS.search(result_excerpt)):
             raise ValueError("exact result binding requires current milestone, task, digest and bounded excerpt")
@@ -2260,6 +2260,8 @@ class Store:
             digest = hashlib.sha256(job["result"].encode("utf-8")).hexdigest()
             if digest != result_sha256:
                 raise ValueError("completed task result changed; review it again")
+            if len(result_excerpt) < 8 and (not _automatic_check or result_excerpt != job["result"]):
+                raise ValueError("short evidence must be the complete automatically checked result")
             position = job["result"].find(result_excerpt)
             if position < 0:
                 raise ValueError("cited excerpt is not present in the completed task result")
@@ -2375,7 +2377,10 @@ class Store:
                 position, length = binding.get("excerpt_start"), binding.get("excerpt_length")
                 if (binding.get("method") == "exact_result_excerpt" and binding.get("job_id") == job_id
                         and isinstance(position, int) and not isinstance(position, bool) and position >= 0
-                        and isinstance(length, int) and not isinstance(length, bool) and 8 <= length <= 500
+                        and isinstance(length, int) and not isinstance(length, bool)
+                        and (8 <= length <= 500 or 1 <= length < 8 and position == 0
+                             and isinstance(binding.get("automatic_check_sha256"), str)
+                             and re.fullmatch(r"[0-9a-f]{64}", binding["automatic_check_sha256"]))
                         and isinstance(binding.get("result_sha256"), str)
                         and isinstance(binding.get("excerpt_sha256"), str)):
                     job = self.db.execute("SELECT state,result FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -2383,6 +2388,7 @@ class Store:
                         result = job["result"]
                         excerpt = result[position:position + length]
                         if (hashlib.sha256(result.encode("utf-8")).hexdigest() == binding["result_sha256"]
+                                and (length >= 8 or len(result) == length)
                                 and len(excerpt) == length
                                 and hashlib.sha256(excerpt.encode("utf-8")).hexdigest() == binding["excerpt_sha256"]):
                             status = "current"

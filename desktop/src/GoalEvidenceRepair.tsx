@@ -33,12 +33,15 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
     } catch (error) { setPage(null); setNotice(String(error)); }
     finally { setBusy(false); }
   }
-  const valid = !!page && reviewedThrough >= page.total_characters && excerpt.trim().length >= 8 && excerpt.trim().length <= 500 && page.text.includes(excerpt.trim()) &&
+  const shortResult = !!page && page.total_characters < 8;
+  const cited = shortResult ? excerpt : excerpt.trim();
+  const valid = !!page && reviewedThrough >= page.total_characters &&
+    (shortResult ? cited === page.text && !!cited.trim() : cited.length >= 8 && cited.length <= 500 && page.text.includes(cited)) &&
     evidence.trim().length >= 20 && evidence.trim().length <= 2000;
   async function review(save: boolean) {
     if (disabled || busy || !valid || !page || save && (!receipt || !confirmed)) return;
     const body = { action: save ? "save" : "preview", goal_id: goalId, step_index: index, step_id: stepId, job_id: jobId,
-      result_sha256: page.result_sha256, excerpt: excerpt.trim(), evidence: evidence.trim(),
+      result_sha256: page.result_sha256, excerpt: cited, evidence: evidence.trim(),
       ...(save && receipt ? { review_sha256: receipt.review_sha256, confirmed: true } : {}) };
     setBusy(true); setNotice("");
     try {
@@ -50,7 +53,7 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
       } else {
         const result = await invoke<Receipt>("backend_goal_evidence_repair", { requestBody: body });
         if (result.goal_id !== goalId || result.step_id !== stepId || result.job_id !== jobId || result.step_index !== index ||
-            result.result_sha256 !== page.result_sha256 || result.excerpt !== excerpt.trim() || result.evidence !== evidence.trim() ||
+            result.result_sha256 !== page.result_sha256 || result.excerpt !== cited || result.evidence !== evidence.trim() ||
             result.automatic_check_sha256 !== undefined && !/^[a-f0-9]{64}$/.test(result.automatic_check_sha256) ||
             !/^[a-f0-9]{64}$/.test(result.review_sha256) || !/^[a-f0-9]{64}$/.test(result.previous_result_sha256)) throw new Error("Invalid evidence preview.");
         setReceipt(result);
@@ -70,6 +73,7 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
         <textarea aria-label="Current saved result" readOnly rows={8} value={page.text} />
         <button type="button" disabled={!page.offset} onClick={() => void load(Math.max(0, page.offset - 4000), page.result_sha256)}>Previous result page</button>
         <button type="button" disabled={page.next_offset === null} onClick={() => { if (page.next_offset !== null) void load(page.next_offset, page.result_sha256); }}>Next result page</button>
+        {shortResult && <button type="button" onClick={() => { setExcerpt(page.text); clearReview(); }}>Use complete short result as excerpt</button>}
         <label>Literal excerpt on this page<input value={excerpt} maxLength={500} onChange={(event) => { setExcerpt(event.target.value); clearReview(); }} /></label>
         <label>New owner evidence<textarea value={evidence} maxLength={2000} onChange={(event) => { setEvidence(event.target.value); clearReview(); }} /></label>
         <button type="button" disabled={!valid} onClick={() => void review(false)}>Preview re-review</button>

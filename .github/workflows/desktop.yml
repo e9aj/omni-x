@@ -1658,6 +1658,14 @@ jobs:
           OMNIX_LPAC_DIAGNOSTIC_APPROVED: '1'
           OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
         run: python scripts/lpac_isolated_loader_trace.py
+      - name: Compare the narrow worker with a disposable manifest-only DLL copy
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-surgical-manifest]') }}
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          OMNIX_LPAC_SURGICAL_DIAGNOSTIC: '1'
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
+        run: python scripts/check_lpac_surgical_manifest.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

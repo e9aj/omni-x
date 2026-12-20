@@ -1,0 +1,34 @@
+import shutil
+
+import pytest
+
+from scripts import check_lpac_surgical_manifest as diagnostic
+
+
+def test_surgical_copy_preserves_original_and_other_files(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    internal = source / "_internal"
+    internal.mkdir(parents=True)
+    (source / "omnix-isolated-worker.exe").write_bytes(b"synthetic executable")
+    (internal / "python313.dll").write_bytes(b"original")
+    (internal / "other.dll").write_bytes(b"unchanged")
+    root = tmp_path / "diagnostic"
+    root.mkdir()
+    monkeypatch.setattr(diagnostic, "without_manifest_resource", lambda data: data + b"-removed")
+    monkeypatch.setattr(diagnostic, "copy_bundle", lambda src, dst, **kwargs: shutil.copytree(src, dst))
+    monkeypatch.setattr(diagnostic, "verify_archive", lambda executable: None)
+    copy = diagnostic.prepare_copy(source, root)
+    assert (internal / "python313.dll").read_bytes() == b"original"
+    assert (copy / "_internal" / "python313.dll").read_bytes() == b"original-removed"
+    assert (copy / "_internal" / "other.dll").read_bytes() == b"unchanged"
+    assert (copy / "omnix-isolated-worker.exe").read_bytes() == b"synthetic executable"
+
+
+def test_unchanged_manifest_is_rejected_before_copy(tmp_path, monkeypatch):
+    internal = tmp_path / "source" / "_internal"
+    internal.mkdir(parents=True)
+    (internal / "python313.dll").write_bytes(b"original")
+    monkeypatch.setattr(diagnostic, "without_manifest_resource", lambda data: data)
+    with pytest.raises(ValueError):
+        diagnostic.prepare_copy(internal.parent, tmp_path)
+    assert not (tmp_path / "isolated-worker").exists()

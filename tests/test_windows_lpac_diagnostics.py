@@ -175,3 +175,31 @@ def test_fatal_trace_uses_last_chained_traceback_and_correlates_only_named_targe
     assert "private" not in str(result)
     limited = classify_lpac_boot(trace + b"x" * 4096, b"", 1, "exit")
     assert limited["fatal_traceback"] == "at_limit" and limited["fatal_target"] == "unavailable"
+
+
+@pytest.mark.parametrize(("path", "site"), [
+    ("C:/private/ctypes/__init__.py", "stdlib_ctypes"),
+    ("C:/private/socket.py", "stdlib_socket"),
+    ("C:/private/ssl.py", "stdlib_ssl"),
+    ("C:/private/hashlib.py", "stdlib_hashlib"),
+    ("C:/private/notctypes/__init__.py", "other"),
+])
+def test_fatal_stdlib_site_is_a_fixed_suffix(path, site):
+    trace = f'Traceback (most recent call last):\n  File "{path}", line 4, in <module>\nImportError: cannot import name private\n'
+    result = classify_lpac_boot(trace.encode(), b"", 1, "exit")
+    assert result["fatal_site"] == site and result["fatal_import_reason"] == "missing_symbol"
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    ("ImportError: cannot import name x from partially initialized module y", "circular_import"),
+    ("ModuleNotFoundError: No module named 'private'", "missing_module"),
+    ("ImportError: DLL load failed while importing _ctypes: Access is denied.", "dll_load"),
+    ("ImportError: private detail", "unclassified"),
+    ("ValueError: private detail", "unavailable"),
+])
+def test_fatal_import_reason_is_fixed(error, reason):
+    trace = ("Traceback (most recent call last):\n" + error + "\n").encode()
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["fatal_import_reason"] == reason
+    assert "private" not in str(result)

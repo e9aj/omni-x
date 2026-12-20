@@ -181,7 +181,7 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
     unconfirmed. No frame names or exception text are returned verbatim.
     """
     result = {"fatal_traceback": "absent", "fatal_error": "unavailable", "fatal_site": "unavailable",
-              "fatal_operation": "unavailable", "fatal_target": "unavailable",
+              "fatal_operation": "unavailable", "fatal_target": "unavailable", "fatal_import_reason": "unavailable",
               "fatal_extension_cause": "unavailable", "fatal_winerror": "unavailable",
               "fatal_probe_correlation": "unavailable"}
     if at_limit:
@@ -204,6 +204,18 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
     if kind not in errors:
         return result
     result["fatal_error"] = kind
+    if kind in {"importerror", "modulenotfounderror"}:
+        if "partially initialized module" in line:
+            reason = "circular_import"
+        elif line.startswith("importerror: cannot import name "):
+            reason = "missing_symbol"
+        elif kind == "modulenotfounderror" or line.startswith("importerror: no module named "):
+            reason = "missing_module"
+        elif "dll load failed" in line:
+            reason = "dll_load"
+        else:
+            reason = "unclassified"
+        result["fatal_import_reason"] = reason
     frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line \d+(?:, in ([^\r\n]{1,80}))?', trace[:trace.find(line)])
     if frames:
         path, operation = frames[-1]
@@ -215,7 +227,11 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
                  "worker_parent_watch.py": "parent_watch", "process_identity.py": "process_identity",
                  "<frozen importlib._bootstrap>": "importlib_bootstrap",
                  "<frozen importlib._bootstrap_external>": "importlib_external"}
-        result["fatal_site"] = sites.get(path.rsplit("/", 1)[-1], "other")
+        stdlib_sites = {"ctypes/__init__.py": "stdlib_ctypes", "socket.py": "stdlib_socket",
+                        "ssl.py": "stdlib_ssl", "hashlib.py": "stdlib_hashlib"}
+        stdlib_site = next((label for suffix, label in stdlib_sites.items()
+                            if path == suffix or path.endswith("/" + suffix)), None)
+        result["fatal_site"] = stdlib_site or sites.get(path.rsplit("/", 1)[-1], "other")
         operations = {"<module>": "module", "install": "install", "exec_module": "exec_module",
                       "create_module": "create_module", "_find_and_load": "find_and_load",
                       "_find_and_load_unlocked": "find_and_load_unlocked", "_load_unlocked": "load_unlocked",

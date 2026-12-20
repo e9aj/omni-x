@@ -120,9 +120,17 @@ def _nvidia_text_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]
     return result
 
 
-def _nvidia_reject_tool_response(result: Any) -> None:
+def _nvidia_response_model(model: Any, expected: str) -> None:
+    # Some compatible local servers omit the model field. When supplied, it
+    # must agree with the exact advertised ID selected for this request.
+    if model is not None and model != expected:
+        raise ProviderError("NVIDIA response model differs from the selected model; result was not accepted")
+
+
+def _nvidia_reject_tool_response(result: Any, expected: str) -> None:
     if not isinstance(result, dict):
-        return
+        raise ProviderError("NVIDIA response is invalid")
+    _nvidia_response_model(result.get("model"), expected)
     if "tool_calls" in result or "function_call" in result:
         raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
     for choice in result.get("choices", []) if isinstance(result.get("choices"), list) else []:
@@ -132,6 +140,14 @@ def _nvidia_reject_tool_response(result: Any) -> None:
         if (choice.get("finish_reason") in ("tool_calls", "function_call")
                 or isinstance(message, dict) and ("tool_calls" in message or "function_call" in message)):
             raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
+        if choice.get("finish_reason") == "length":
+            raise ProviderError("NVIDIA response reached the token limit before completion")
+    choices = result.get("choices")
+    if (not isinstance(choices, list) or not choices or not isinstance(choices[0], dict)
+            or not isinstance(choices[0].get("message"), dict)
+            or not isinstance(choices[0]["message"].get("content"), str)
+            or not choices[0]["message"]["content"].strip()):
+        raise ProviderError("NVIDIA response has no final text content")
 
 
 def _anthropic_usage(usage: Any) -> dict[str, Any]:
@@ -316,7 +332,7 @@ class ModelClient:
         self._verify_gateway_route(tools=bool(tools))
         result = self._post(url, body, self._auth_headers())
         if self.provider.name in {"nvidia", "nemotron-local"}:
-            _nvidia_reject_tool_response(result)
+            _nvidia_reject_tool_response(result, self.local_nemotron_model if self.provider.name == "nemotron-local" else self.settings.model)
         return result
 
     def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
@@ -389,6 +405,8 @@ class ModelClient:
                             raise ValueError("invalid event")
                         if part.get("error"):
                             raise ProviderError("Provider reported a streaming error")
+                        if self.provider.name in {"nvidia", "nemotron-local"}:
+                            _nvidia_response_model(part.get("model"), self.local_nemotron_model if self.provider.name == "nemotron-local" else self.settings.model)
                         if self.provider.name in {"nvidia", "nemotron-local"} and ("tool_calls" in part or "function_call" in part):
                             raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
                         model = part.get("model") or model
@@ -401,6 +419,8 @@ class ModelClient:
                                      or "tool_calls" in message or "function_call" in message
                                      or choice.get("finish_reason") in ("tool_calls", "function_call"))):
                                 raise ProviderError("NVIDIA tool-call response is unsupported; no tool was executed")
+                            if self.provider.name in {"nvidia", "nemotron-local"} and choice.get("finish_reason") == "length":
+                                raise ProviderError("NVIDIA response reached the token limit before completion")
                             if choice.get("index", 0) != 0:
                                 continue
                             text = delta.get("content")
@@ -426,6 +446,8 @@ class ModelClient:
             raise ProviderError("Provider stream failed or timed out") from exc
         if not done:
             raise ProviderError("Provider stream ended before completion")
+        if self.provider.name in {"nvidia", "nemotron-local"} and not "".join(chunks).strip():
+            raise ProviderError("NVIDIA response has no final text content")
         return {"model": model, "choices": [{"message": {"role": "assistant", "content": "".join(chunks), "tool_calls": [calls[i] for i in sorted(calls)]}}], "usage": usage}
 
     def list_models(self) -> list[dict[str, Any]]:

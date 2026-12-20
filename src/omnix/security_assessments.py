@@ -403,7 +403,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
             # Resolve only literal imports. If a name is rebound or imported
             # twice, leave it unclassified instead of guessing its runtime
             # target. This is a heuristic review, never source execution.
-            known_modules = {"os", "subprocess", "pickle", "yaml", "hashlib"}
+            known_modules = {"os", "subprocess", "pickle", "yaml", "hashlib", "ssl"}
             imported: dict[str, tuple[str, str | None, int]] = {}
             ambiguous: set[str] = set()
 
@@ -457,6 +457,12 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
                         rule_ids.add("python.pickle-deserialization")
                     if module == "yaml" and member == "load":
                         rule_ids.add("python.unsafe-yaml-load")
+                    if module == "ssl" and member == "_create_unverified_context":
+                        # Require an explicit, unambiguous import for this rule.
+                        name = (function.id if isinstance(function, ast.Name) else
+                                function.value.id if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name) else None)
+                        if name in imported:
+                            rule_ids.add("python.disabled-tls-verification")
                     if module == "hashlib" and member in {"md5", "sha1"}:
                         rule_ids.add("python.weak-digest")
                     if any(keyword.arg == "verify" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False
@@ -487,7 +493,7 @@ def review_python_source(root, relative_path: object, *, max_bytes: int = 2_000_
     matches.sort(key=lambda finding: (finding["line"], finding["rule_id"]))
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     return {"path": relative_path.replace("\\", "/"), "sha256": digest, "bytes": len(source.encode("utf-8")),
-            "line_count": len(lines), "rule_set": "omnix-python-patterns-v3", "findings": matches}
+            "line_count": len(lines), "rule_set": "omnix-python-patterns-v4", "findings": matches}
 
 
 _REQUIREMENT_RULES = {
@@ -1279,7 +1285,7 @@ def review_python_directory(root, relative_directory: object, *, secret_candidat
     if not scanned:
         raise ValueError("source review found no readable Python files within the bounded workspace subtree")
     return {"path": portable + "/**/*.py", "sha256": tree_digest.hexdigest(), "bytes": total_bytes,
-            "line_count": total_lines, "rule_set": "omnix-python-secret-candidates-v1" if secret_candidates else "omnix-python-patterns-v3", "findings": findings,
+            "line_count": total_lines, "rule_set": "omnix-python-secret-candidates-v1" if secret_candidates else "omnix-python-patterns-v4", "findings": findings,
             "files_scanned": scanned, "skipped_files": skipped + omitted,
             "traversal_truncated": traversal_truncated or bool(walk_errors)}
 
@@ -1670,7 +1676,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
             review = json.loads(event.get("detail", "{}"))
         except (TypeError, ValueError):
             continue
-        allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3"}
+        allowed_rules = {"omnix-python-secret-candidates-v1"} if event.get("kind") == "secret_review_completed" else {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-patterns-v4"}
         if (isinstance(review, dict) and review.get("rule_set") in allowed_rules
                 and isinstance(review.get("path"), str) and len(review["path"]) <= 400
                 and ("path_sha256" not in review or isinstance(review["path_sha256"], str)

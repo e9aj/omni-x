@@ -1,6 +1,6 @@
 export type SecurityReviewComparison = {
   path: string;
-  rule_set: "omnix-python-patterns-v2" | "omnix-python-patterns-v3" | "omnix-python-secret-candidates-v1";
+  rule_set: "omnix-python-patterns-v2" | "omnix-python-patterns-v3" | "omnix-python-patterns-v4" | "omnix-python-secret-candidates-v1";
   baseline_sha256: string;
   current_sha256: string;
   baseline_candidate_count: number;
@@ -44,7 +44,7 @@ export function parseSecurityReviewComparison(value: unknown, path: string, kind
   const keys = ["path", "rule_set", "baseline_sha256", "current_sha256", "baseline_candidate_count",
     "current_candidate_count", "status", "finding_states_changed", "provenance"];
   const canonical = path.trim().replaceAll("\\", "/");
-  const validRule = kind === "source" ? ["omnix-python-patterns-v2", "omnix-python-patterns-v3"] : ["omnix-python-secret-candidates-v1"];
+  const validRule = kind === "source" ? ["omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-patterns-v4"] : ["omnix-python-secret-candidates-v1"];
   const count = (item: unknown) => Number.isSafeInteger(item) && typeof item === "number" && item >= 0 && item <= 50;
   if (!envelope || Object.keys(envelope).sort().join("|") !== "comparison|execution" ||
       envelope.execution !== "bounded_read_only_local_python_comparison_no_code_or_network_execution" ||
@@ -80,7 +80,7 @@ export function parseSecurityDirectoryReviewComparison(value: unknown, directory
     "current_skipped_files", "baseline_traversal_truncated", "current_traversal_truncated", "status",
     "finding_states_changed", "provenance"];
   const canonical = `${directory.trim().replaceAll("\\", "/")}/**/*.py`;
-  const validRule = kind === "source" ? ["omnix-python-patterns-v2", "omnix-python-patterns-v3"] : ["omnix-python-secret-candidates-v1"];
+  const validRule = kind === "source" ? ["omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-patterns-v4"] : ["omnix-python-secret-candidates-v1"];
   const bounded = (item: unknown, minimum: number, maximum: number) => typeof item === "number" && Number.isSafeInteger(item) && item >= minimum && item <= maximum;
   const validCounts = data && bounded(data.baseline_candidate_count, 0, 50) && bounded(data.current_candidate_count, 0, 50)
     && bounded(data.baseline_files_scanned, 1, 100) && bounded(data.current_files_scanned, 1, 100)

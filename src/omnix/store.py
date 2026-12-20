@@ -1327,7 +1327,7 @@ class Store:
 
     @_locked
     def record_security_source_review(self, assessment_id: str, review: dict) -> dict:
-        if (not isinstance(review, dict) or review.get("rule_set") not in {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-secret-candidates-v1"}
+        if (not isinstance(review, dict) or review.get("rule_set") not in {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-patterns-v4", "omnix-python-secret-candidates-v1"}
                 or not isinstance(review.get("path"), str) or len(review["path"]) > 400
                 or not isinstance(review.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", review["sha256"])
                 or isinstance(review.get("bytes"), bool) or not isinstance(review.get("bytes"), int) or not 0 <= review["bytes"] <= 4_000_000

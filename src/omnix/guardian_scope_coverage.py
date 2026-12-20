@@ -50,7 +50,7 @@ def assessment_scope_coverage(assessment: dict) -> dict:
             raise ValueError("saved assessment activity is outside its recorded scope")
         if kind in {"source_review_completed", "secret_review_completed", "dependency_review_completed"}:
             allowed = {
-                "source_review_completed": {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3"},
+                "source_review_completed": {"omnix-python-patterns-v1", "omnix-python-patterns-v2", "omnix-python-patterns-v3", "omnix-python-patterns-v4"},
                 "secret_review_completed": {"omnix-python-secret-candidates-v1"},
                 "dependency_review_completed": {"omnix-requirements-heuristics-v1", "omnix-pyproject-heuristics-v1",
                                                 "omnix-package-json-heuristics-v1", "omnix-package-lock-corroboration-v1"},

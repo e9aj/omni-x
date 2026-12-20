@@ -611,7 +611,7 @@ def test_local_python_pattern_review_is_single_file_bounded_and_does_not_store_s
     source = tmp_path / "fixture.py"
     source.write_text('result = eval(user_input)\npassword = "example-secret-value-12345"\n', encoding="utf-8")
     review = review_python_source(tmp_path, "fixture.py")
-    assert review["rule_set"] == "omnix-python-patterns-v3"
+    assert review["rule_set"] == "omnix-python-patterns-v4"
     assert review["bytes"] < 2_000_000 and len(review["findings"]) == 2
     assert {item["rule_id"] for item in review["findings"]} == {"python.dynamic-evaluation", "python.hardcoded-secret"}
     assert all("example-secret-value" not in item["summary"] for item in review["findings"])
@@ -915,7 +915,7 @@ def test_report_keeps_provenance_after_on_screen_audit_window_rolls_over(tmp_pat
     assert report_assessment["report_events_truncated"] == []
     assert len(report_assessment["report_events"]) == 2
     report = report_markdown(report_assessment)
-    assert "omnix-python-patterns-v3" in report and "fixture.py" in report
+    assert "omnix-python-patterns-v4" in report and "fixture.py" in report
     assert "Owner-attested renewals: 1" in report
     assert "result = eval" not in report
     with store.db:
@@ -2584,3 +2584,17 @@ def test_assessment_schema_migration_preserves_existing_database(tmp_path):
         assert backup.execute("SELECT value FROM preserved_user_data").fetchone()[0] == "keep"
     finally:
         backup.close(); store.db.close()
+
+
+def test_local_source_review_detects_imported_unverified_tls_context(tmp_path):
+    from omnix.security_assessments import review_python_source
+    fixture = tmp_path / "tls_fixture.py"
+    fixture.write_text("import ssl as tls\nfrom ssl import _create_unverified_context as unsafe\n"
+                       "a = tls._create_unverified_context()\nb = unsafe()\n", encoding="utf-8")
+    review = review_python_source(tmp_path, fixture.name)
+    assert review["rule_set"] == "omnix-python-patterns-v4"
+    assert [(f["rule_id"], f["line"]) for f in review["findings"]] == [
+        ("python.disabled-tls-verification", 3), ("python.disabled-tls-verification", 4)]
+    assert all("_create_unverified_context" not in f["summary"] for f in review["findings"])
+    fixture.write_text("import ssl as tls\ntls = replacement\ntls._create_unverified_context()\n", encoding="utf-8")
+    assert not review_python_source(tmp_path, fixture.name)["findings"]

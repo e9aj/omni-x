@@ -6,9 +6,11 @@ import MigrationDifferenceReview from "./MigrationDifferenceReview";
 import { parseLocatedConversation, type MigrationLocatedConversation } from "./migration-recovery-locator";
 import { compareMigrationExcerptRecovery } from "./migration-excerpt-recovery";
 import MigrationRedactedRecovery from "./MigrationRedactedRecovery";
+import MigrationAlternateRecovery, { type MigrationAlternateRecoveryRequest } from "./MigrationAlternateRecovery";
 
-export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled }: {
+export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
+  onRecover: (request: MigrationAlternateRecoveryRequest) => Promise<boolean>;
 }) {
   const [result, setResult] = useState<Comparison>();
   const [busy, setBusy] = useState(false);
@@ -72,6 +74,8 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       <MigrationDifferenceReview key={result.existingSha256} original={result.expected} existing={result.existing} />
       <label>Original reviewed import<textarea className="document-preview" readOnly value={result.expected} /></label>
       <label>Existing Brain note<textarea className="document-preview" readOnly value={result.existing} /></label>
+      {!note.excerpt && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}:${selectedId}`}
+        context={{ note, existingSha256, sourcePath, sourceSha256, conversationId: selectedId }} disabled={disabled || busy} onRecover={onRecover} />}
       <button type="button" onClick={() => { setResult(undefined); setNotice("Comparison cleared from this view."); }}>Clear comparison</button>
     </>}
     {notice && <p role="status">{notice}</p>}

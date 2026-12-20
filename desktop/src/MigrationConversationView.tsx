@@ -104,6 +104,7 @@ type Props = {
   reviewDifferentUnconfirmedMigrationNote: (path: string) => Promise<void>;
   migrationRecoveryReview: { note: UnconfirmedMigrationNote; content: string; sha256: string; } | undefined;
   keepReviewedDifferentMigrationNote: () => Promise<void>;
+  recoverReviewedMigrationToNewNote: (request: import("./MigrationAlternateRecovery").MigrationAlternateRecoveryRequest) => Promise<boolean>;
   setMigrationRecoveryReview: Dispatch<SetStateAction<{ note: UnconfirmedMigrationNote; content: string; sha256: string; } | undefined>>;
   migrationSelectionPlan: MigrationSelectionPlan | null;
   migrationPlanIssue: string;
@@ -198,6 +199,7 @@ export default function MigrationConversationView({
   reviewDifferentUnconfirmedMigrationNote,
   migrationRecoveryReview,
   keepReviewedDifferentMigrationNote,
+  recoverReviewedMigrationToNewNote,
   setMigrationRecoveryReview,
   migrationSelectionPlan,
   migrationPlanIssue,
@@ -301,6 +303,7 @@ export default function MigrationConversationView({
                   note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
                   sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
                   conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
+                  onRecover={recoverReviewedMigrationToNewNote}
                 /></MigrationFragmentRecovery></Suspense></MigrationWindowRecovery></Suspense></MigrationMultiWindowRecovery></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>

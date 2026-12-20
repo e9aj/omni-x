@@ -4391,6 +4391,45 @@ export function App() {
       setMigrationBusy(false);
     }
   }
+  async function recoverReviewedMigrationToNewNote(request: import("./MigrationAlternateRecovery").MigrationAlternateRecoveryRequest): Promise<boolean> {
+    const { note, existingSha256, sourcePath, sourceSha256, conversationId, destination } = request;
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue ||
+        !migrationSourceVerified || sourcePath !== migrationPath.trim() || sourceSha256 !== migrationSourceHash ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes) ||
+        !migrationUnconfirmedNotes.some((entry) => migrationTools!.migrationRecoveryMatches([entry], [note]))) return false;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let pending: UnconfirmedMigrationNote | undefined;
+    try {
+      const { recoverMigrationToNewDestination } = await import("./migration-alternate-recovery");
+      const size = await recoverMigrationToNewDestination({ note, existingSha256, sourcePath, sourceSha256, conversationId, destination,
+        inspect: (path, id, sha256) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 }),
+        read: (path) => invoke("backend_brain_note", { path }),
+        journal: (entry) => {
+          try { journalMigrationNotes([entry]); }
+          catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No create was attempted."); }
+          pending = entry;
+        },
+        create: (path, id, sha256, target, digest) => invoke("backend_brain_import_conversation", {
+          path, conversationId: id, sourceSha256: sha256, destination: target, reviewedSha256: digest,
+        }),
+        settle: (entry) => {
+          try { settleMigrationNotes([entry.path], [...migrationUnconfirmedNotes, entry]); }
+          catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("The new note remains locked until recovery can be checked."); }
+        },
+      });
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+      setMigrationImportedPath(destination);
+      setMigrationRecoveryReview(undefined);
+      setMigrationStatus(`Created and verified ${destination}. The original note and its recovery lock remain unchanged.`);
+      void refreshBrainGraph().catch(() => undefined);
+      return true;
+    } catch (error) {
+      setMigrationStatus(pending ? `The new create could not be confirmed: ${String(error)} Check its recovery lock before retrying.` : `Recovery was not started: ${String(error)}`);
+      return false;
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     if (!selected || !migrationFullReview || migrationBusy || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationFullReview.source_sha256)) return;
@@ -7775,6 +7814,7 @@ export function App() {
   reviewDifferentUnconfirmedMigrationNote,
   migrationRecoveryReview,
   keepReviewedDifferentMigrationNote,
+  recoverReviewedMigrationToNewNote,
   setMigrationRecoveryReview,
   migrationSelectionPlan,
   migrationPlanIssue,

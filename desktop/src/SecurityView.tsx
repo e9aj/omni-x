@@ -17,6 +17,7 @@ import { GuardianCarryForward } from "./GuardianCarryForward";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
 import GuardianFindingHistory from "./GuardianFindingHistory";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
+import GuardianWorklistTaskDraft from "./GuardianWorklistTaskDraft";
 import { GuardianRetestNote } from "./GuardianRetestNote";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
@@ -346,6 +347,9 @@ export default function SecurityView({
                     <button type="button" disabled={!status.connected || securityBusy} onClick={() => void saveSecurityRemediationWorklist(selectedSecurityAssessment)}>Save reviewed metadata worklist CSV</button>
                     <p>{securityWorklist.data.unresolved_count} unresolved · {securityWorklist.data.overdue_count} overdue · {securityWorklist.data.critical_or_high_count} critical or high</p>
                     <p className="muted">As of {securityWorklist.data.as_of_utc} UTC. Derived from saved assessor records; findings and remediation are not independently verified.</p>
+                    {selectedSecurityAssessment.state !== "closed" && securityWorklist.data.items.length > 0 && <GuardianWorklistTaskDraft
+                      key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}:${securityWorklist.data.as_of_utc}`}
+                      assessment={selectedSecurityAssessment} worklist={securityWorklist.data} disabled={!status.connected || securityBusy} onStage={stageGuardianTask} />}
                     <label>Filter by next review action<select aria-label="Filter remediation worklist by next action" value={securityActionFilter} onChange={(event) => setSecurityActionFilter(event.target.value as SecurityNextAction | "all")}><option value="all">All actions</option>{(Object.keys(SECURITY_NEXT_ACTIONS) as SecurityNextAction[]).map((action) => <option key={action} value={action}>{SECURITY_NEXT_ACTIONS[action]}</option>)}</select></label>
                     <p className="muted">Suggested actions use the saved state and current plan or verification record. Open a finding to review it and make any change explicitly. The CSV includes the full worklist regardless of this filter.</p>
                     {securityWorklist.data.items.length === 0 ? <p>No unresolved findings.</p> : <ol>{securityWorklist.data.items.filter((entry) => securityActionFilter === "all" || entry.next_action === securityActionFilter).map((entry) => <li key={entry.finding_id}>{entry.severity} · {entry.state} · {entry.timing.replace("_", " ")}{entry.due_date ? ` · ${entry.due_date}` : ""} · {SECURITY_NEXT_ACTIONS[entry.next_action]} <button type="button" onClick={() => focusSecurityFinding(entry.finding_id)}>View finding</button></li>)}</ol>}

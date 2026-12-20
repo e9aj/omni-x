@@ -134,6 +134,7 @@ const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
 const MigrationRecoveryComparison = lazy(() => import("./MigrationRecoveryComparison"));
 const MigrationWindowRecovery = lazy(() => import("./MigrationWindowRecovery"));
+const MigrationMultiWindowRecovery = lazy(() => import("./MigrationMultiWindowRecovery"));
 const MigrationVisibleSearch = lazy(() => import("./MigrationVisibleSearch"));
 const MigrationImportPreflight = lazy(() => import("./MigrationImportPreflight"));
 const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
@@ -4487,6 +4488,64 @@ export function App() {
 
   const migrationRedactedContext = useRef({ full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue });
   migrationRedactedContext.current = { full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue };
+  async function importReviewedMultiWindow(draft: import("./migration-multi-window").MultiWindowDraft, destination: string) {
+    const context = migrationRedactedContext.current;
+    const first = draft.pages[0]?.window;
+    const current = () => {
+      const latest = migrationRedactedContext.current;
+      return !!first && !latest.issue && latest.verified && latest.path === context.path &&
+        latest.hash === first.source_sha256 && latest.full?.conversation_id === first.conversation_id &&
+        latest.full.source_sha256 === first.source_sha256;
+    };
+    if (!first || !status.connected || migrationBusy || migrationImportInFlightRef.current || !current() ||
+        !destination || destination.length > 400 || /[\u0000-\u001f\u007f]/u.test(destination) ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) {
+      setMigrationStatus("The reviewed passages or destination are no longer available. Review them again."); return;
+    }
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let writeStarted = false;
+    try {
+      const { previewMultiWindowDraft } = await import("./migration-multi-window");
+      const { recordMultiWindowRecovery, forgetMultiWindowRecovery } = await import("./migration-multi-window-recovery");
+      const checked = previewMultiWindowDraft(draft.pages);
+      if (checked.note !== draft.note || checked.title !== draft.title) throw new Error("The reviewed passages changed.");
+      const digest = await noteDigest(checked.note);
+      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      if (!current()) throw new Error("The migration review changed. No import was attempted.");
+      const pending = { path: destination, conversation_id: first.conversation_id,
+        source_sha256: first.source_sha256, content_sha256: digest };
+      try { recordMultiWindowRecovery(localStorage, pending, checked, migrationUnconfirmedNotes); }
+      catch { throw new Error("Combined comparison metadata could not be saved. No import was attempted."); }
+      try { journalMigrationNotes([pending]); }
+      catch {
+        try { forgetMultiWindowRecovery(localStorage, pending); } catch { /* Ordinary journal remains authoritative. */ }
+        setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+        throw new Error("Recovery could not be saved. No import was attempted.");
+      }
+      writeStarted = true;
+      const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>(
+        "backend_brain_import_multi_window", { path: context.path, conversationId: first.conversation_id,
+          sourceSha256: first.source_sha256, pages: checked.pages.map(page => ({ offset: page.window.offset, passages: page.passages })),
+          noteSha256: digest, destination });
+      if (!result || result.path !== destination || result.title !== checked.title || result.source_sha256 !== first.source_sha256 ||
+          result.note_sha256 !== digest || result.size !== new TextEncoder().encode(checked.note).length) {
+        throw new Error("Combined import confirmation was invalid.");
+      }
+      await verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
+      try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      try { forgetMultiWindowRecovery(localStorage, pending); } catch { /* Orphan comparison metadata cannot unlock a note. */ }
+      setMigrationImportedPath(destination);
+      if (current()) setMigrationFullReview(undefined);
+      setMigrationStatus(`Created and verified the exact combined passages at ${destination}. No provider was called.`);
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+    } catch (error) {
+      if (writeStarted && current()) setMigrationSourceVerified(false);
+      setMigrationStatus(writeStarted ? `The combined import outcome could not be confirmed: ${String(error)} Check the exact Brain note before retrying.` : String(error));
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function importReviewedMessageWindow(draft: import("./migration-message-window").WindowDraft, destination: string) {
     const context = migrationRedactedContext.current;
     const current = () => {
@@ -7748,7 +7807,7 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
                 {migrationReviewError && <p role="alert" aria-live="assertive">{migrationReviewError}</p>}
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} path={migrationPath.trim()} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} onImportRedacted={importReviewedRedactedConversation} onImportWindow={importReviewedMessageWindow} /></Suspense></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} path={migrationPath.trim()} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} onImportRedacted={importReviewedRedactedConversation} onImportWindow={importReviewedMessageWindow} onImportMultiWindow={importReviewedMultiWindow} /></Suspense></div>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <Suspense fallback={<p role="status">Loading saved-note check…</p>}><MigrationSavedNoteCheck key={`${migrationPath.trim()}:${migrationSourceHash}:${migrationSelection}`} source={migrationFullReview} sourcePath={migrationPath.trim()} disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
                 {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export{migrationSourceVerified ? "." : ", pending source recheck."}</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}
@@ -7778,7 +7837,11 @@ export function App() {
                 <h4>Existing note at {migrationRecoveryReview.note.path}</h4>
                 <p>Keeping this note releases only the recovery lock. The note stays unchanged and future imports cannot overwrite it.</p>
                 <textarea className="document-preview" aria-label="Exact existing Brain note" readOnly value={migrationRecoveryReview.content} />
-                <Suspense fallback={<p role="status">Loading recovery comparison…</p>}><MigrationWindowRecovery
+                <Suspense fallback={<p role="status">Loading combined recovery comparison…</p>}><MigrationMultiWindowRecovery
+                  note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
+                  sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
+                  disabled={!status.connected || migrationBusy || !migrationSourceVerified}
+                ><Suspense fallback={<p role="status">Loading recovery comparison…</p>}><MigrationWindowRecovery
                   note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
                   sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
                   disabled={!status.connected || migrationBusy || !migrationSourceVerified}
@@ -7786,7 +7849,7 @@ export function App() {
                   note={migrationRecoveryReview.note} existingSha256={migrationRecoveryReview.sha256}
                   sourcePath={migrationPath.trim()} sourceSha256={migrationSourceVerified ? migrationSourceHash : ""}
                   conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
-                /></MigrationWindowRecovery></Suspense>
+                /></MigrationWindowRecovery></Suspense></MigrationMultiWindowRecovery></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>
               </section>}

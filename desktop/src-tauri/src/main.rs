@@ -2193,6 +2193,30 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_multi_window(path: String, conversation_id: String, source_sha256: String,
+        pages: Vec<Value>, note_sha256: String, destination: String) state {
+        let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        let valid_page = |page: &Value| page.as_object().is_some_and(|fields| fields.len() == 2
+            && fields.get("offset").and_then(Value::as_u64).is_some_and(|v| v <= 100_000 && v % 4 == 0)
+            && fields.get("passages").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.len() <= 4
+                && parts.iter().all(|p| p.as_object().is_some_and(|f| f.len() == 3
+                    && f.get("index").and_then(Value::as_u64).is_some_and(|v| v < 4)
+                    && f.get("start").and_then(Value::as_u64).is_some_and(|v| v <= 40_000)
+                    && f.get("end").and_then(Value::as_u64).is_some_and(|v| v <= 40_000)))));
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256)
+            || !valid_hash(&note_sha256) || destination.trim().is_empty() || destination.len() > 400
+            || !(2..=3).contains(&pages.len()) || !pages.iter().all(valid_page) {
+            return Err("combined message import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/multi-window", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
+            "pages": pages, "note_sha256": note_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_import_message_window(path: String, conversation_id: String, source_sha256: String,
         offset: u32, passages: Vec<Value>, note_sha256: String, destination: String) state {
         let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
@@ -4017,6 +4041,7 @@ fn main() {
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,
             backend_brain_import_message_window,
+            backend_brain_import_multi_window,
             backend_custom_instructions,
             backend_goal_dispatch_window,
             backend_goal_allowance_review,

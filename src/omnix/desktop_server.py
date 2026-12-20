@@ -1111,6 +1111,16 @@ class Handler(BaseHTTPRequestHandler):
                 result = import_conversation(DocumentExtractor(workspace_dir()), vault, body["path"], body["conversation_id"],
                                              body["source_sha256"], body["destination"], body["reviewed_sha256"])
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/multi-window":
+                from .document_intelligence import DocumentExtractor
+                from .migration_multi_window import import_reviewed_multi_window
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"path", "conversation_id", "source_sha256", "pages", "note_sha256", "destination"}:
+                    raise ValueError("combined message import request is invalid")
+                vault = _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                result = import_reviewed_multi_window(DocumentExtractor(workspace_dir()), vault, body["path"],
+                    body["conversation_id"], body["source_sha256"], body["pages"], body["note_sha256"], body["destination"])
+                self._json(201, result)
             elif self.path == "/v1/brain/import/conversations/message-window":
                 from .document_intelligence import DocumentExtractor
                 from .migration_message_window import import_reviewed_window

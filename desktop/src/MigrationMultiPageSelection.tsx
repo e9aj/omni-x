@@ -2,17 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkedMessageWindow, type MessagePassage, type MigrationMessageWindow } from "./migration-message-window";
 import { previewMultiWindowDraft, recheckMultiWindowDraft, type MultiWindowDraft } from "./migration-multi-window";
+import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import MigrationPassagePlanTransfer from "./MigrationPassagePlanTransfer";
 
 type Selection = { window: MigrationMessageWindow; passages: MessagePassage[] };
 
-export default function MigrationMultiPageSelection({ path, id, sha, disabled, onStage }: {
+export default function MigrationMultiPageSelection({ path, id, sha, disabled, onStage, onImport }: {
   path: string; id: string; sha: string; disabled: boolean; onStage: (note: string, title: string) => boolean;
+  onImport: (draft: MultiWindowDraft, destination: string) => Promise<void>;
 }) {
   const [page, setPage] = useState<MigrationMessageWindow>();
   const [selections, setSelections] = useState<Selection[]>([]);
   const [draft, setDraft] = useState<MultiWindowDraft>();
   const [reviewed, setReviewed] = useState(false);
+  const [reviewPage, setReviewPage] = useState(0);
+  const [highestPage, setHighestPage] = useState(0);
+  const [destination, setDestination] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const request = useRef(0);
@@ -21,7 +27,7 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
   live.current = { context, disabled };
   useEffect(() => {
     request.current++; setPage(undefined); setSelections([]); setDraft(undefined);
-    setReviewed(false); setBusy(false); setNotice("");
+    setReviewed(false); setReviewPage(0); setHighestPage(0); setDestination(""); setConfirming(false); setBusy(false); setNotice("");
     return () => { request.current++; };
   }, [context]);
   async function read(offset: number) {
@@ -64,10 +70,11 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
     });
     setDraft(undefined); setReviewed(false); setNotice("");
   }
+  useEffect(() => { setReviewPage(0); setHighestPage(0); setConfirming(false); }, [draft]);
   function preview() {
     try {
       setDraft(previewMultiWindowDraft(selections)); setReviewed(false);
-      setNotice("Review the complete proposed draft before opening it in Studio.");
+      setNotice("Review the complete proposed text before opening Studio or creating a Brain note.");
     } catch (error) { setDraft(undefined); setReviewed(false); setNotice(error instanceof Error ? error.message : "Selection could not be reviewed."); }
   }
   async function stage() {
@@ -89,9 +96,30 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
       }
     } finally { if (ticket === request.current) setBusy(false); }
   }
+  async function importDraft() {
+    const allShown = draft && migrationFullReviewPagesShown(draft.note, highestPage);
+    if (!draft || !reviewed || !allShown || disabled || busy || !destination.trim()) return;
+    if (!confirming) { setConfirming(true); return; }
+    const ticket = ++request.current;
+    const current = () => ticket === request.current && live.current.context === context && !live.current.disabled;
+    setBusy(true); setNotice("Rechecking every selected page in the local export…");
+    try {
+      const checked = await recheckMultiWindowDraft(draft, read, current);
+      if (!current()) return;
+      setConfirming(false);
+      await onImport(checked, destination.trim());
+    } catch {
+      if (current()) {
+        setPage(undefined); setSelections([]); setDraft(undefined); setReviewed(false); setConfirming(false);
+        setNotice("A selected page or the export changed. Selections were cleared; inspect it again.");
+      }
+    } finally { if (ticket === request.current) setBusy(false); }
+  }
+  const shown = draft ? migrationFullReviewPage(draft.note, reviewPage) : undefined;
+  const allShown = !!draft && migrationFullReviewPagesShown(draft.note, highestPage);
   return <details className="candidate">
     <summary>Combine visible passages across pages</summary>
-    <p className="muted">Select passages from up to three local message pages, totalling at most 8,000 characters. Only selected visible text enters an unsaved Studio draft. Nothing is sent or saved here.</p>
+    <p className="muted">Select passages from up to three local message pages, totalling at most 8,000 characters. Only selected visible text can enter an unsaved Studio draft or a new Brain note. No provider is called.</p>
     <fieldset disabled={disabled || busy}>
       <legend>Cross-page selection</legend>
       {!page && <button type="button" onClick={() => void navigate(0)}>Load first message page</button>}
@@ -128,9 +156,24 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
       </li>)}</ul>}
       <button type="button" disabled={selections.length < 2} onClick={preview}>Preview combined passages</button>
       {draft && <>
-        <label>Exact proposed Studio draft<textarea className="document-preview" readOnly rows={12} value={draft.note} /></label>
-        <label className="checkbox-row"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the complete proposed draft.</label>
-        <button type="button" disabled={!reviewed} onClick={() => void stage()}>Open reviewed combined draft in Studio</button>
+        {shown && <>
+          <p>Exact proposed note · page {shown.page + 1} of {shown.pages}</p>
+          <label>Proposed note text<textarea className="document-preview" readOnly rows={12} value={shown.text} /></label>
+          <button type="button" disabled={!shown.page} onClick={() => setReviewPage(shown.page - 1)}>Previous review page</button>
+          <button type="button" disabled={shown.page + 1 >= shown.pages} onClick={() => {
+            const next = shown.page + 1; setReviewPage(next); setHighestPage(Math.max(highestPage, next));
+          }}>Next review page</button>
+        </>}
+        <label className="checkbox-row"><input type="checkbox" checked={reviewed} disabled={!allShown} onChange={(event) => {
+          setReviewed(event.target.checked); setConfirming(false);
+        }} /> I reviewed the complete proposed note.</label>
+        <button type="button" disabled={!reviewed || !allShown} onClick={() => void stage()}>Open reviewed combined draft in Studio</button>
+        <label>New Brain note path<input value={destination} maxLength={400} placeholder="Imports/combined-passages.md"
+          onChange={(event) => { setDestination(event.target.value); setConfirming(false); }} /></label>
+        {confirming && <p role="status">Create this exact reviewed note at {destination.trim()}? Existing notes will be preserved.</p>}
+        <button type="button" disabled={!reviewed || !allShown || !destination.trim()} onClick={() => void importDraft()}>
+          {confirming ? "Confirm combined passage import" : "Review combined passage import"}</button>
+        {confirming && <button type="button" onClick={() => setConfirming(false)}>Cancel import</button>}
         <button type="button" onClick={() => { setDraft(undefined); setReviewed(false); }}>Discard preview</button>
       </>}
       <MigrationPassagePlanTransfer path={path} id={id} sha={sha} draft={draft} reviewed={reviewed}

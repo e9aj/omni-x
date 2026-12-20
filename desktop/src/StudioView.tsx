@@ -5,6 +5,7 @@ import type { UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable } from "./studio-matrix-recovery";
 import { StudioMatrixScenario } from "./StudioMatrixScenario";
 import { StudioMatrixScoreScenario } from "./StudioMatrixScoreScenario";
+import { StudioMatrixThreshold } from "./StudioMatrixThreshold";
 import { StudioChecklist } from "./StudioChecklist";
 import { StudioMatrixExport } from "./StudioMatrixExport";
 import { StudioMatrixImport } from "./StudioMatrixImport";
@@ -118,6 +119,8 @@ export default function StudioView({ stageLocalDraft, studioSaving, newStudioDra
               <StudioMatrixScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(criterion, weight) => editMatrixCriterion(criterion, { weight })} />
               <StudioMatrixScoreScenario matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
+                onApply={(criterion, scores) => editMatrixCriterion(criterion, { scores })} />
+              <StudioMatrixThreshold matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}
                 onApply={(criterion, scores) => editMatrixCriterion(criterion, { scores })} />
               <StudioMatrixExport matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading} />
               <StudioMatrixCarry matrix={{ title: matrixTitle, options: matrixOptions, criteria: matrixCriteria }} disabled={matrixSaving || matrixLoading}

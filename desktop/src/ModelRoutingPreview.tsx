@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { parseModelRoutePreview, type ModelRoutePolicy, type ModelRoutePreview } from "./model-route-preview";
+import { parseModelRoutePreview, type ModelRoutePolicy, type ModelRoutePreview, type ToolProbe } from "./model-route-preview";
 
 const labels: Record<ModelRoutePolicy, string> = {
   hosted_disabled: "Hosted inference disabled", request_approval_required: "Request approval required",
   strict_free_blocked: "Blocked by Strict Free", paid_authorisation_required: "Paid use not authorised",
   local_policy_allows: "Permitted by saved local policy",
+};
+const toolLabels: Record<ToolProbe, string> = {
+  unsupported: "Tool calling disabled for this route", unverified: "No saved tool verification",
+  verified: "Saved tool probe passed", probe_rejected: "Saved probe does not verify tool calling",
 };
 
 export default function ModelRoutingPreview({ connected }: { connected: boolean }) {
@@ -32,6 +36,11 @@ export default function ModelRoutingPreview({ connected }: { connected: boolean 
         {route.probe && <small> · saved probe {route.probe.available ? "available" : "unavailable"} · p95 {route.probe.p95_latency_ms ?? "unknown"}{route.probe.p95_latency_ms === null ? "" : " ms"}</small>}
       </li>)}</ol> : <p>No eligible saved routes remain.</p>}
       {preview.truncated && <p>Only the first five routes are shown.</p>}
+      <h4>Tool-request route order</h4>
+      <p className="muted">Strict Free prefers saved verified tool probes. Untested routes may be attempted under current policy. These results do not grant tool permissions or verify a live model.</p>
+      {preview.tool_routes.length ? <ol>{preview.tool_routes.map(route => <li key={`${route.provider}/${route.model}`}>
+        {route.provider}/{route.model} · {toolLabels[route.tool_probe]} · {labels[route.policy]}
+      </li>)}</ol> : <p>No saved tool-request routes remain.</p>}
     </div>}
   </section>;
 }

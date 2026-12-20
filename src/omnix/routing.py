@@ -12,6 +12,7 @@ from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 from .model_ranking import evidence_rank
 from .discovery import _valid_model_id
+from .model_tool_routes import ordered_tool_routes, tool_probe_state
 
 
 @dataclass(frozen=True)
@@ -117,12 +118,7 @@ class Router:
             routes = self.routes
             if (requires_tools or tools) and self.settings.mode == "FREE" and self.settings.provider == "omniroute":
                 health = self._health_for_models(route.model for route in routes if route.provider == "omniroute")
-                # Prefer measured tool-capable routes over an untested model
-                # for tool tasks. Preserve the original order within each tier.
-                def tool_tier(route):
-                    row = (health.get(route.model) or {}) if route.provider == "omniroute" else {}
-                    return 0 if int(row.get("tool_verified", 0) or 0) and int(row.get("available", 0) or 0) else 1
-                routes = sorted(routes, key=tool_tier)
+                routes = ordered_tool_routes(routes, health, prefer_verified=True)
             routes = routes[:5]
         if not routes:
             raise ProviderError("No eligible model route is available; refresh model discovery or choose another model")
@@ -145,14 +141,13 @@ class Router:
                 if not zero_price:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
                     continue
-            if requires_tools and route.provider == "omniroute":
+            if (requires_tools or tools) and route.provider == "omniroute":
                 # Admission remains fresh for each attempted route. The store's
                 # indexed lookup avoids materialising every model's history for
                 # each fallback. Custom callers may still supply a full catalogue.
                 health = (self.model_health_lookup(route.model) if self.model_health_lookup is not None
                           else self.model_health_provider())
-                model_row = health.get(route.model, {})
-                if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):
+                if tool_probe_state(route, health) == "probe_rejected":
                     errors.append(f"{route.model}: tool calling is not verified")
                     continue
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):

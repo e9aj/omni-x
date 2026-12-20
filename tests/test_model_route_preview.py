@@ -2,6 +2,8 @@ import pytest
 
 from omnix.config import Settings
 from omnix.model_route_preview import preview_model_routes
+from omnix.routing import Router
+from omnix.providers import ProviderError
 
 
 def test_preview_uses_local_order_and_never_contacts_a_provider(monkeypatch):
@@ -33,3 +35,36 @@ def test_preview_bounds_routes_and_reports_empty_failed_catalogue():
     assert len(result["routes"]) == 5 and result["truncated"]
     failed = {model: {"tested": 1, "available": 0} for model in settings.free_models}
     assert preview_model_routes(settings, failed)["routes"] == []
+
+
+def test_tool_preview_matches_runtime_order_and_rechecks_evidence(monkeypatch):
+    settings = Settings(provider="omniroute", model="first", mode="FREE", free_models=["first", "verified", "other"])
+    health = {"first": {"tested": 1, "available": 1, "tool_verified": 0},
+              "verified": {"tested": 1, "available": 1, "tool_verified": 1}}
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider called"))
+    monkeypatch.setattr("omnix.routing.get_secret", lambda *_: pytest.fail("credential read"))
+    preview = preview_model_routes(settings, health)
+    assert [r["model"] for r in preview["routes"]][0] == "first"
+    assert [(r["model"], r["tool_probe"]) for r in preview["tool_routes"]] == [
+        ("verified", "verified"), ("first", "probe_rejected"), ("other", "unverified")]
+    calls = []
+    class FixtureClient:
+        def __init__(self, selected):
+            calls.append(selected.model)
+        def complete(self, *_args):
+            return {"choices": [{"message": {"content": "fixture"}}]}
+    monkeypatch.setattr("omnix.routing.ModelClient", FixtureClient)
+    router = Router(settings, model_health_provider=lambda: health)
+    _, route = router.complete([{"role": "user", "content": "fixture"}], tools=[{"type": "function"}])
+    assert route.model == "verified" and calls == ["verified"]
+    # The preview is not an authorisation. A changed probe is checked at dispatch.
+    health["verified"]["tool_verified"] = 0
+    health["other"] = {"tested": 1, "available": 1, "tool_verified": 0}
+    with pytest.raises(ProviderError, match="tool calling is not verified"):
+        router.complete([{"role": "user", "content": "fixture"}], tools=[{"type": "function"}])
+    assert calls == ["verified"]
+
+
+def test_disabled_tool_provider_is_visible_but_never_enabled():
+    result = preview_model_routes(Settings(provider="nemotron-local", model="fixture", mode="SMART"), {})
+    assert result["tool_routes"][0]["tool_probe"] == "unsupported"

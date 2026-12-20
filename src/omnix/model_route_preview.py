@@ -5,6 +5,20 @@ from .discovery import _valid_model_id
 from .model_evidence import model_probe_evidence
 from .providers import PROVIDERS, verified_zero_price_route
 from .routing import Router
+from .model_tool_routes import ordered_tool_routes, tool_probe_state
+
+
+def _policy(route, settings):
+    free = verified_zero_price_route(route.provider, route.model, settings)
+    if route.provider == "nvidia":
+        return "hosted_disabled"
+    if route.provider == "chatgpt":
+        return "request_approval_required"
+    if settings.mode == "FREE" and not free:
+        return "strict_free_blocked"
+    if not free and not settings.allow_paid:
+        return "paid_authorisation_required"
+    return "local_policy_allows"
 
 
 def preview_model_routes(settings, health: dict) -> dict:
@@ -15,18 +29,14 @@ def preview_model_routes(settings, health: dict) -> dict:
     for route in router.routes[:5]:
         if route.provider not in PROVIDERS or not _valid_model_id(route.model):
             continue
-        free = verified_zero_price_route(route.provider, route.model, settings)
-        if route.provider == "nvidia":
-            policy = "hosted_disabled"
-        elif route.provider == "chatgpt":
-            policy = "request_approval_required"
-        elif settings.mode == "FREE" and not free:
-            policy = "strict_free_blocked"
-        elif not free and not settings.allow_paid:
-            policy = "paid_authorisation_required"
-        else:
-            policy = "local_policy_allows"
+        policy = _policy(route, settings)
         probe = model_probe_evidence(health.get(route.model)) if route.provider == "omniroute" and settings.provider == "omniroute" else None
         routes.append({"provider": route.provider, "model": route.model, "policy": policy, "probe": probe})
+    tool_routes = ordered_tool_routes(router.routes, health,
+        prefer_verified=settings.mode == "FREE" and settings.provider == "omniroute")
+    tools = [{"provider": route.provider, "model": route.model, "policy": _policy(route, settings),
+              "tool_probe": tool_probe_state(route, health)}
+             for route in tool_routes[:5]
+             if route.provider in PROVIDERS and _valid_model_id(route.model)]
     return {"read_only": True, "mode": settings.mode, "routes": routes,
-            "truncated": len(router.routes) > 5}
+            "truncated": len(router.routes) > 5, "tool_routes": tools}

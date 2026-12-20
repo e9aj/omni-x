@@ -22,4 +22,7 @@ assert.equal(trialComparisonRows({ ...fixture, applied_revision: hash }, "propos
 const unknown = { ...fixture, metrics: { ...fixture.metrics, candidate: { ...fixture.metrics.candidate, duration_seconds: null } },
   candidate_minus_source: { ...fixture.candidate_minus_source, duration_seconds: null } };
 assert.equal(trialComparisonRows(unknown, "proposal", trial)[1].delta, "Unavailable");
+const split = { baseline: { input: 5, output: 3 }, candidate: { input: 11, output: 3 } };
+assert.equal(trialComparisonRows({ ...fixture, token_breakdown: split }, "proposal", trial).length, 3);
+assert.throws(() => trialComparisonRows({ ...fixture, token_breakdown: { ...split, candidate: { input: 12, output: 3 } } }, "proposal", trial));
 console.log("Workforce controlled comparison checks passed");

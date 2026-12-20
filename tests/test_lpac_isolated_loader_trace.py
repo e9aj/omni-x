@@ -72,3 +72,63 @@ def test_entrypoint_refuses_local_execution_without_raw_details(monkeypatch, cap
     assert capsys.readouterr().out == (
         "Isolated worker loader unavailable (selection:invalid_state); no raw trace was emitted.\n"
     )
+
+
+@pytest.mark.parametrize("missing_kind", [None, "guardian", "--provider-broker-worker"])
+def test_worker_loader_evidence_is_attributed_separately(tmp_path, monkeypatch, capsys, missing_kind):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import sys
+    from scripts import lpac_isolated_loader_trace as trace
+
+    (tmp_path / "omnix-isolated-worker.exe").touch()
+    (tmp_path / "_internal").mkdir()
+
+    class Capture:
+        def __init__(self):
+            self.kind = None
+
+        def attach(self, pid, handle):
+            self.kind = pid
+
+        def finish(self):
+            return {"worker_count": int(self.kind is not None), "capture_complete": True,
+                    "statuses": [{"failure_status_candidate": self.kind}]}
+
+    def run_case(executable, argument, request, **options):
+        if argument != missing_kind:
+            options["diagnostic_attach"](argument, 1)
+        return 0, b"expected", b"private diagnostic text"
+
+    modules = {
+        "check_packaged_lpac_protocol_boundaries": SimpleNamespace(
+            _run_case=run_case, protocol_cases=lambda *_: [(None, "guardian", b"request", 0, {})]),
+        "run_lpac_minimal_worker_probe": SimpleNamespace(
+            _broker_request=lambda *_: b"request", _host_broker=lambda *_: None,
+            response_category=lambda *_: "expected"),
+        "verify_packaged_isolated_worker": SimpleNamespace(verify_archive=lambda *_: None),
+        "check_packaged_worker_boundaries": SimpleNamespace(_host_environment=lambda: {}),
+        "omnix.process_identity": SimpleNamespace(current_windows_creation_time=lambda: 1),
+        "omnix.windows_lpac_diagnostics": SimpleNamespace(classify_lpac_boot=lambda *_: {
+            key: "unavailable" for key in ("stage", "stderr_category", "loadlibrary_cause",
+                "fatal_site", "fatal_import_reason", "fatal_wsa_status")}),
+    }
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(trace, "require_hosted", lambda: None)
+    monkeypatch.setattr(trace, "LoaderCapture", Capture)
+    monkeypatch.setattr(trace, "temporary_image_loader_snaps", lambda *_: nullcontext())
+    monkeypatch.setattr(trace, "verify_capture_control", lambda: {"passed": True})
+    monkeypatch.setattr(trace.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=b"expected", stderr=b""))
+    if missing_kind:
+        with pytest.raises(LoaderDiagnosticUnavailable, match="evidence:missing_loader_status"):
+            trace.run(tmp_path)
+    else:
+        trace.run(tmp_path)
+    output = capsys.readouterr().out
+    assert "kind=guardian " in output and "kind=broker " in output
+    if missing_kind is None:
+        assert '"failure_status_candidate": "guardian"' in output
+        assert '"failure_status_candidate": "--provider-broker-worker"' in output
+    assert "private diagnostic text" not in output

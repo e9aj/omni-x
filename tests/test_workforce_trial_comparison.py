@@ -37,6 +37,7 @@ def test_exact_rated_comparison_and_unknown_time(trial_fixture, monkeypatch, mis
     assert comparison["trial_id"] == status["trial_id"]
     assert comparison["metrics"]["baseline"] == {"quality": 3, "duration_seconds": 4, "reported_tokens": 8}
     assert comparison["metrics"]["candidate"] == {"quality": 4, "duration_seconds": None if missing_time else 2, "reported_tokens": 14}
+    assert comparison["token_breakdown"] == {"baseline": {"input": 5, "output": 3}, "candidate": {"input": 11, "output": 3}}
     assert comparison["candidate_minus_source"] == {"quality": 1, "duration_seconds": None if missing_time else -2,
                                                      "reported_tokens": 6}
     assert comparison == workforce_trial(service, ident, {"action": "comparison"})

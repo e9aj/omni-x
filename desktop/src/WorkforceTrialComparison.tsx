@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { trialComparisonRows, type TrialComparison } from "./workforce-trial-comparison";
+import { trialComparisonRows, trialTokenBreakdown, type TrialComparison } from "./workforce-trial-comparison";
 import { trialMonitorAlignment } from "./workforce-trial-monitor-alignment";
 import type { AppliedMonitor } from "./workforce-applied-monitor";
 
@@ -34,6 +34,10 @@ export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision,
         <tbody>{trialComparisonRows(comparison, proposalId, trialId ?? comparison.trial_id, appliedRevision).map(row => <tr key={row.field}>
           <th>{row.label}<br /><small>{row.direction}</small></th><td>{row.source}</td><td>{row.proposed}</td><td>{row.delta}</td>
         </tr>)}</tbody></table>
+      {trialTokenBreakdown(comparison) && <table><thead><tr><th>Provider usage</th><th>Source</th><th>Proposed</th></tr></thead>
+        <tbody>{(["input", "output"] as const).map(field => <tr key={field}><th>{field} tokens</th>
+          <td>{comparison.token_breakdown?.baseline?.[field] ?? "Unavailable"}</td>
+          <td>{comparison.token_breakdown?.candidate?.[field] ?? "Unavailable"}</td></tr>)}</tbody></table>}
       <p className="muted">One controlled test case and your recorded ratings. Elapsed time is measured for each job;
         token counts come from provider usage reports. These observations do not establish general improvement.
         Approval and application remain separate.</p>

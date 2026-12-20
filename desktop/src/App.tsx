@@ -120,6 +120,7 @@ const CouncilView = lazy(() => import("./CouncilView").then((module) => ({ defau
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenPngReadback = lazy(() => import("./ScreenPngReadback"));
+const ScreenOriginalComparison = lazy(() => import("./ScreenOriginalComparison"));
 const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
@@ -8338,6 +8339,11 @@ export function App() {
                   <button type="button" onClick={() => updateScreenRedactionQueue([])}>Clear redaction queue</button>
                 </div>}
                 {screenRedactReview && <div className="candidate" aria-label="Exact opaque screenshot redaction preview"><p className="muted">{screenRedactReview.regions ? `All ${screenRedactReview.regions.length} queued regions are` : `The selected ${screenRedactReview.bounds.width} × ${screenRedactReview.bounds.height} pixel area is`} opaque black in this exact local preview. Check that private details are fully covered. The current image and reviewed text are unchanged. A source remains restorable only until you choose Forget original.</p><img className="clipboard-image-preview" src={screenRedactReview.url} alt="Exact local screenshot with selected region covered by opaque black pixels; not saved or sent" /><button type="button" onClick={applyReviewedScreenshotRedaction}>Apply reviewed image redaction</button><button type="button" onClick={() => { clearScreenRedactReview(); setClipboardImageStatus("Image redaction preview discarded. The screenshot and reviewed text were kept."); }}>Discard image redaction preview</button></div>}
+                {screenOriginalAvailable && screenImageHistoryRef.current.getOriginal() && clipboardImageBlobRef.current &&
+                  <Suspense fallback={<p role="status">Loading original review…</p>}><ScreenOriginalComparison
+                    key={clipboardImageRevisionRef.current} original={screenImageHistoryRef.current.getOriginal()!}
+                    current={{ blob: clipboardImageBlobRef.current, url: clipboardImageUrl, ...screenImageSize }}
+                    revision={clipboardImageRevisionRef.current} disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving} /></Suspense>}
                 {screenOriginalAvailable && <><button type="button" onClick={restoreOriginalScreenshot}>Restore original screenshot</button><button type="button" onClick={discardRestorableScreenshotOriginal}>Forget original in this window</button></>}
               </fieldset>}
               {clipboardImageUrl && screenImageSize && <fieldset className="screen-crop-controls" disabled={screenResizeBusy || screenCropBusy || screenOcrBusy || screenNoteSaving}>

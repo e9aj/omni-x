@@ -9,6 +9,9 @@ export class ScreenImageHistory {
 
   get canRestore(): boolean { return this.original !== null; }
 
+  /** Inspect the already-retained source without extending its lifetime. */
+  getOriginal(): Readonly<ReviewedImage> | null { return this.original; }
+
   acceptCrop(previous: ReviewedImage): void {
     if (this.sourceDiscarded) this.revokeUrl(previous.url);
     else if (!this.original) this.original = previous;

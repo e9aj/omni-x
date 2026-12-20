@@ -1648,6 +1648,16 @@ jobs:
           }
           python scripts/lpac_loader_snaps.py
           if ($LASTEXITCODE -ne 0) { throw 'Redacted hosted loader diagnostic did not produce usable evidence' }
+      - name: Trace the narrow packaged worker on the disposable hosted runner
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-isolated-loader-trace]') }}
+        shell: pwsh
+        timeout-minutes: 6
+        env:
+          OMNIX_LPAC_ONEDIR: desktop/src-tauri/binaries/isolated-worker
+          OMNIX_LPAC_LOADER_DIAGNOSTIC: '1'
+          OMNIX_LPAC_DIAGNOSTIC_APPROVED: '1'
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
+        run: python scripts/lpac_isolated_loader_trace.py
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

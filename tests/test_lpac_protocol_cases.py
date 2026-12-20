@@ -48,11 +48,12 @@ def test_owned_probe_pipe_writes_all_bytes_and_passes_parent_watch(monkeypatch, 
     monkeypatch.setattr(protocol.os, "read", lambda *_: b"")
     result = protocol._run_case(Path("fixture.exe"), "--provider-broker-worker",
                                 lambda handle: str(handle).encode() + b"-request\n", parent_watch=True,
-                                immutable_runtime=immutable_runtime)
+                                immutable_runtime=immutable_runtime, diagnostic_attach=write)
     assert result == (0, b"", b"")
     assert b"".join(written) == b"99-request\n"
     assert options[0]["parent_watch"] is True
     assert options[0]["immutable_runtime"] is immutable_runtime
+    assert options[0]["diagnostic_attach"] is write
 
 
 def test_synthetic_protocol_cases_against_real_unisolated_workers():

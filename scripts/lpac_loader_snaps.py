@@ -20,6 +20,7 @@ from pathlib import Path
 
 
 _IMAGE = "omnix-backend.exe"
+_IMAGES = frozenset((_IMAGE, "omnix-isolated-worker.exe"))
 _SLS = 0x2
 _STATUS = re.compile(r"\b0x[0-9a-fA-F]{8}\b")
 _KNOWN = ("python313.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll",
@@ -106,7 +107,7 @@ def classify_loader_stage(text: str) -> tuple[str, str, str] | None:
 
 
 @contextmanager
-def temporary_image_loader_snaps():
+def temporary_image_loader_snaps(image: str = _IMAGE):
     """Set and restore only the per-image SLS bit on a disposable hosted VM."""
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -115,14 +116,16 @@ def temporary_image_loader_snaps():
             or not os.environ.get("RUNNER_TEMP")):
         raise RuntimeError("hosted loader diagnostic requires explicit approval and opt-in")
     import winreg
-    with _temporary_image_loader_flag(winreg):
+    with _temporary_image_loader_flag(winreg, image):
         yield
 
 
 @contextmanager
-def _temporary_image_loader_flag(winreg):
+def _temporary_image_loader_flag(winreg, image: str = _IMAGE):
     """Injectable registry boundary for synthetic restoration tests."""
-    path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" + "\\" + _IMAGE
+    if image not in _IMAGES:
+        raise ValueError("unsupported diagnostic image")
+    path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" + "\\" + image
     access = winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY
     created = False
     try:

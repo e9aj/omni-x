@@ -30,6 +30,11 @@ def test_preview_labels_policy_without_claiming_live_eligibility(provider, mode,
     assert result["routes"][0]["policy"] == expected
 
 
+def test_preview_marks_nemotron_free_endpoint_disabled():
+    settings = Settings(provider="openrouter", model="nvidia/nemotron-3-ultra-550b-a55b:free", mode="FREE")
+    assert preview_model_routes(settings, {})["routes"][0]["policy"] == "hosted_disabled"
+
+
 def test_preview_bounds_routes_and_reports_empty_failed_catalogue():
     settings = Settings(provider="omniroute", model="m0", mode="FREE", free_models=[f"m{i}" for i in range(8)])
     result = preview_model_routes(settings, {})

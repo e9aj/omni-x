@@ -4,6 +4,30 @@ from omnix.config import Settings
 from omnix.providers import ModelClient, ProviderError
 
 
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "openrouter", "groq", "gemini"])
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_direct_smart_client_requires_paid_authorisation_before_transport(monkeypatch, provider, method):
+    client = ModelClient(Settings(provider=provider, model="paid-fixture", mode="SMART", allow_paid=False),
+                         credential_override="synthetic-fixture")
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr(client, "_anthropic", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr(client, "_anthropic_stream", lambda *_: pytest.fail("stream sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="explicit paid-use authorisation"):
+        getattr(client, method)([{"role": "user", "content": "synthetic fixture"}])
+
+
+@pytest.mark.parametrize("mode", ["FREE", "SMART"])
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_nemotron_free_endpoint_blocks_private_context_before_transport(monkeypatch, mode, method):
+    client = ModelClient(Settings(provider="openrouter", model="nvidia/nemotron-3-ultra-550b-a55b:free",
+                                 mode=mode, allow_paid=True), credential_override="synthetic-fixture")
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="personal or confidential"):
+        getattr(client, method)([{"role": "user", "content": "synthetic private context"}])
+
+
 @pytest.mark.parametrize("provider,model,base", [
     ("openai", "gpt-test", ""),
     ("anthropic", "claude-test", ""),

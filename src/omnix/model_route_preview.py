@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from .discovery import _valid_model_id
 from .model_evidence import model_probe_evidence
-from .providers import PROVIDERS, verified_zero_price_route
+from .providers import PROVIDERS, restricted_hosted_model, verified_zero_price_route
 from .routing import Router
 from .model_tool_routes import ordered_tool_routes, tool_probe_state
 
 
 def _policy(route, settings):
     free = verified_zero_price_route(route.provider, route.model, settings)
-    if route.provider == "nvidia":
+    if route.provider == "nvidia" or restricted_hosted_model(route.provider, route.model):
         return "hosted_disabled"
     if route.provider == "chatgpt":
         return "request_approval_required"

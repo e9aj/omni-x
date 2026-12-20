@@ -45,6 +45,14 @@ PROVIDERS = {
 NVIDIA_NEMOTRON_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 
 
+def restricted_hosted_model(provider: str, model: str) -> bool:
+    """Identify hosted routes without a verified private-data admission path."""
+    # OpenRouter's free Ultra endpoint prohibits personal and confidential
+    # information. Normal OMNI-X requests can include history and workspace
+    # context, so the general inference path cannot safely use this endpoint.
+    return provider == "openrouter" and model.casefold() == NVIDIA_NEMOTRON_MODEL + ":free"
+
+
 def verified_zero_price_route(provider: str, model: str, settings: Settings) -> bool:
     """Recognise only explicitly scoped zero-price routes.
 
@@ -259,6 +267,8 @@ class ModelClient:
         # caller bypasses the router. A loopback service can also forward work.
         if self.provider.name == "nvidia":
             raise ProviderError("NVIDIA hosted inference is disabled until account pricing and enforceable budget admission are verified")
+        if restricted_hosted_model(self.provider.name, self.settings.model):
+            raise ProviderError("This hosted model is disabled because its terms prohibit personal or confidential data")
         if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
             raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
         if self.provider.name == "nemotron-local" and self.settings.allow_paid is not True:
@@ -268,6 +278,9 @@ class ModelClient:
         if (self.provider.name == "omniroute" and self.settings.allow_paid is not True
                 and not verified_zero_price_route(self.provider.name, self.settings.model, self.settings)):
             raise ProviderError("Gateway model requires verified free eligibility or explicit paid-use authorisation")
+        if (self.provider.kind != "chatgpt" and self.settings.allow_paid is not True
+                and not verified_zero_price_route(self.provider.name, self.settings.model, self.settings)):
+            raise ProviderError("Provider inference requires verified zero-cost eligibility or explicit paid-use authorisation")
 
     def _require_local_nemotron_transport(self, url: str, headers: dict[str, str], body=None) -> None:
         if self.provider.name != "nemotron-local":
@@ -331,8 +344,7 @@ class ModelClient:
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
-        if self.settings.mode == "FREE":
-            self._require_inference_admission()
+        self._require_inference_admission()
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
             raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":
@@ -369,8 +381,7 @@ class ModelClient:
         No retry is attempted here: replaying a partially displayed response can
         duplicate output or actions. The runtime still owns all tool dispatch.
         """
-        if self.settings.mode == "FREE":
-            self._require_inference_admission()
+        self._require_inference_admission()
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
             raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":

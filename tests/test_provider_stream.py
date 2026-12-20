@@ -48,7 +48,7 @@ def test_openai_stream_requests_and_retains_final_usage(monkeypatch):
         sent.append(json.loads(request.data))
         return io.BytesIO(payload)
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=open_stream))
-    client = ModelClient(Settings(provider="openai", model="gpt-5.2"), credential_override="synthetic-fixture")
+    client = ModelClient(Settings(provider="openai", model="gpt-5.2", allow_paid=True), credential_override="synthetic-fixture")
     result = client.stream([{"role": "user", "content": "synthetic"}])
     assert sent[0]["stream_options"] == {"include_usage": True}
     assert result["choices"][0]["message"]["content"] == "Hello"
@@ -60,7 +60,7 @@ def test_custom_openai_endpoint_does_not_assume_stream_usage_support(monkeypatch
     payload = event({"choices": [{"delta": {"content": "fixture"}}]}) + b"data: [DONE]\n\n"
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(
         open=lambda request, timeout: sent.append(json.loads(request.data)) or io.BytesIO(payload)))
-    client = ModelClient(Settings(provider="openai", base_url="https://api.openai.com/v1/custom"),
+    client = ModelClient(Settings(provider="openai", base_url="https://api.openai.com/v1/custom", allow_paid=True),
                          credential_override="synthetic-fixture")
     client.stream([])
     assert "stream_options" not in sent[0]
@@ -93,7 +93,7 @@ def test_anthropic_stream_reconstructs_tool_calls_and_history(monkeypatch):
         sent.append(json.loads(request.data))
         return io.BytesIO(payload)
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=open_stream))
-    client = ModelClient(Settings(provider="anthropic", base_url="http://127.0.0.1:20128/v1"))
+    client = ModelClient(Settings(provider="anthropic", base_url="http://127.0.0.1:20128/v1", allow_paid=True))
     messages = [{"role": "user", "content": "read"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "old", "function": {"name": "read_file", "arguments": '{"path":"old.txt"}'}}]}, {"role": "tool", "tool_call_id": "old", "content": "old content"}]
     deltas = []
     result = client.stream(messages, on_delta=deltas.append)
@@ -110,14 +110,14 @@ def test_anthropic_stream_rejects_truncated_response(monkeypatch):
     monkeypatch.setattr("omnix.providers.get_secret", lambda _: True)
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(event({"type": "ping"}))))
     with pytest.raises(ProviderError, match="before completion"):
-        ModelClient(Settings(provider="anthropic")).stream([])
+        ModelClient(Settings(provider="anthropic", allow_paid=True)).stream([])
 
 
 def test_anthropic_missing_usage_is_not_reported_as_zero(monkeypatch):
     monkeypatch.setattr("omnix.providers.get_secret", lambda _: True)
     payload = event({"type": "message_start", "message": {"usage": {"input_tokens": 8}}}) + event({"type": "message_stop"})
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(payload)))
-    result = ModelClient(Settings(provider="anthropic")).stream([])
+    result = ModelClient(Settings(provider="anthropic", allow_paid=True)).stream([])
     assert result["usage"] == {"prompt_tokens": 8}
 
 

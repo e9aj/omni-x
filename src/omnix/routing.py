@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .config import Settings
-from .providers import ModelClient, ProviderError, PROVIDERS, supports_reasoning_effort, supports_tool_calling, verified_zero_price_route
+from .providers import ModelClient, ProviderError, PROVIDERS, restricted_hosted_model, supports_reasoning_effort, supports_tool_calling, verified_zero_price_route
 from .provider_process import execute_provider, ProviderCleanupError
 from .secrets import get_secret
 from .model_ranking import evidence_rank
@@ -130,6 +130,9 @@ class Router:
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("Task timeout exceeded")
             provider = PROVIDERS[route.provider]
+            if restricted_hosted_model(route.provider, route.model):
+                errors.append(f"{route.provider}: hosted model prohibits personal or confidential data")
+                continue
             if (requires_tools or tools) and not supports_tool_calling(route.provider, route.model):
                 errors.append(f"{route.provider}: tool calling is not verified for this model")
                 continue

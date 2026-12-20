@@ -31,7 +31,7 @@ def test_openai_compatible_provider(monkeypatch):
     monkeypatch.setenv("TEST_PROVIDER_KEY", "test-key")
     monkeypatch.setattr("omnix.providers.PROVIDERS", {"test": __import__("omnix.providers", fromlist=["Provider"]).Provider("test", f"http://127.0.0.1:{server.server_port}", "TEST_PROVIDER_KEY")})
     try:
-        client = ModelClient(Settings(provider="test", model="test-model"))
+        client = ModelClient(Settings(provider="test", model="test-model", allow_paid=True))
         result = client.complete([{"role": "user", "content": "hello"}])
         assert result["choices"][0]["message"]["content"] == "hello"
     finally:
@@ -134,7 +134,7 @@ def test_nemotron_normalises_runtime_and_council_text_roles_without_changing_sou
     [{"role": "user", "content": "Question"}, {"role": "assistant", "content": "Answer"}],
 ])
 @pytest.mark.parametrize("method", ["complete", "stream"])
-def test_nemotron_rejects_unsupported_message_history_before_transport(monkeypatch, invalid, method):
+def test_nemotron_rejects_unsupported_message_history_before_transport(monkeypatch, invalid, method, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("invalid NVIDIA request reached network"))
@@ -148,7 +148,7 @@ def test_nemotron_rejects_unsupported_message_history_before_transport(monkeypat
     [{"role": "user", "content": "word"}] * 201,
     [{"role": "user", "content": "x" * 1_000_001}],
 ])
-def test_nemotron_rejects_unbounded_message_history_before_transport(monkeypatch, messages):
+def test_nemotron_rejects_unbounded_message_history_before_transport(monkeypatch, messages, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("unbounded NVIDIA request reached network"))
@@ -220,7 +220,7 @@ def test_nemotron_rejects_unsolicited_sse_tool_delta_even_on_secondary_choice(mo
 
 
 @pytest.mark.parametrize("method", ["complete", "stream"])
-def test_nemotron_unverified_tool_calling_fails_before_network_request(monkeypatch, method):
+def test_nemotron_unverified_tool_calling_fails_before_network_request(monkeypatch, method, mock_hosted_protocol_admission):
     from omnix.providers import supports_tool_calling
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
@@ -257,7 +257,7 @@ def test_nemotron_reasoning_preference_maps_to_documented_nim_values(monkeypatch
     ("temperature", float("nan")), ("top_p", 0), ("top_p", -0.1),
     ("top_p", 2), ("top_p", None),
 ])
-def test_nemotron_rejects_undocumented_sampling_range_before_network(monkeypatch, method, field, value):
+def test_nemotron_rejects_undocumented_sampling_range_before_network(monkeypatch, method, field, value, mock_hosted_protocol_admission):
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-not-a-real-credential")
     monkeypatch.setattr("omnix.providers.get_secret", lambda _name: None)
     monkeypatch.setattr(ModelClient, "_post", lambda *_args, **_kwargs: pytest.fail("invalid NVIDIA request reached network"))

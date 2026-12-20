@@ -526,6 +526,8 @@ export function App() {
   const newlyImportedProfileIdRef = useRef<string | null>(null);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
   const [workspaceProfileNotice, setWorkspaceProfileNotice] = useState("");
+  const workspaceProfileExportActiveRef = useRef(false);
+  const [workspaceProfileExportBusy, setWorkspaceProfileExportBusy] = useState(false);
   const workspaceActivationRef = useRef(false);
   const [workspaceActivationBusy, setWorkspaceActivationBusy] = useState(false);
   const [workspacePreferenceUndo, setWorkspacePreferenceUndo] = useState<WorkspacePreferenceUndo | null>(null);
@@ -3392,15 +3394,22 @@ export function App() {
       setWorkspaceProfileNotice(`Saved “${name}” on this device; local persistence confirmed.`);
     } catch (error) { setWorkspaceProfileNotice(error instanceof Error ? error.message : "Profile persistence is unconfirmed."); }
   }
-  function exportWorkspaceProfile(item: WorkspaceProfile) {
-    const payload = JSON.stringify(exportableWorkspaceProfile(item), null, 2);
-    const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `omnix-profile-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace"}.json`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    setWorkspaceProfileNotice(`Exported “${item.name}” without provider, account, path or team identifiers.`);
+  async function exportWorkspaceProfile(item: WorkspaceProfile) {
+    if (workspaceProfileExportActiveRef.current) return;
+    workspaceProfileExportActiveRef.current = true;
+    setWorkspaceProfileExportBusy(true);
+    try {
+      const profileJson = JSON.stringify(exportableWorkspaceProfile(item));
+      const saved = await invoke<boolean>("save_workspace_profile_export", { profileJson });
+      if (saved === true) setWorkspaceProfileNotice(`Exported “${item.name}” without provider, account, path or team identifiers.`);
+      else if (saved === false) setWorkspaceProfileNotice("Profile export cancelled. No file was created.");
+      else setWorkspaceProfileNotice("Profile export could not be confirmed. Check the selected destination.");
+    } catch {
+      setWorkspaceProfileNotice("Profile export could not be confirmed. Check the destination before retrying. Choose a new .json file in a local folder without redirects.");
+    } finally {
+      workspaceProfileExportActiveRef.current = false;
+      setWorkspaceProfileExportBusy(false);
+    }
   }
   async function reviewWorkspaceProfile() {
     const revision = ++workspaceProfileImportRevisionRef.current;
@@ -8570,7 +8579,7 @@ export function App() {
                       {item.brainNotePath ? ` · Brain note ${item.brainNotePath}` : ""}</small>
                     <div>
                       <button type="button" disabled={workspaceActivationBusy} aria-label={`Apply workspace profile: ${item.name}`} onClick={() => void applyWorkspaceProfile(item)}>Apply</button>
-                      <button type="button" aria-label={`Export workspace profile: ${item.name}`} onClick={() => exportWorkspaceProfile(item)}>Export</button>
+                      <button type="button" disabled={workspaceProfileExportBusy} aria-label={`Export workspace profile: ${item.name}`} onClick={() => void exportWorkspaceProfile(item)}>Export</button>
                       <button type="button" aria-label={`Delete workspace profile: ${item.name}`} onClick={() => deleteWorkspaceProfile(item)}>Delete</button>
                     </div>
                     <FeatureLoadBoundary feature="Workspace preference update"><Suspense fallback={<p role="status">Loading preference review…</p>}>

@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
+. (Join-Path $PSScriptRoot 'windows_profile_export_journey.ps1')
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -TypeDefinition @'
 using System;
@@ -1369,8 +1370,24 @@ function Test-DesktopSettingsPersistence {
   Invoke-DesktopButton "Apply workspace profile: $portableName" -ForcePointer
   Confirm-DesktopDialog 'OK'
   if (-not (Test-DesktopTextIncludesAll @('Applied', 'No agent or workflow was executed'))) { throw 'Portable profile application did not confirm that it ran no agent or workflow' }
-  Invoke-DesktopButton "Export workspace profile: $portableName" -ForcePointer
+  $profileExportPath = Join-Path $env:RUNNER_TEMP ('omnix-profile-' + [guid]::NewGuid().ToString('N') + '.json')
+  Save-DesktopWorkspaceProfile "Export workspace profile: $portableName" $profileExportPath
   if (-not (Test-DesktopTextIncludesAll @('Exported', 'without provider', 'team identifiers'))) { throw 'Profile export did not confirm its non-sensitive portable field scope' }
+  $exportedProfile = Get-Content -LiteralPath $profileExportPath -Raw -Encoding utf8 | ConvertFrom-Json
+  $expectedKeys = @('version', 'name', 'appearance', 'sidebarCollapsed', 'communication', 'reasoning')
+  $actualKeys = @($exportedProfile.PSObject.Properties.Name)
+  $appearanceKeys = @('theme', 'density', 'fontSize', 'sidebarWidth', 'contextWidth', 'contextVisible', 'reducedMotion', 'accent')
+  if ($actualKeys.Count -ne $expectedKeys.Count -or @($actualKeys | Where-Object { $_ -cnotin $expectedKeys }).Count -or
+      @($exportedProfile.appearance.PSObject.Properties.Name).Count -ne $appearanceKeys.Count -or
+      @($exportedProfile.appearance.PSObject.Properties.Name | Where-Object { $_ -cnotin $appearanceKeys }).Count) {
+    throw 'Profile export included unsupported fields'
+  }
+  foreach ($key in @('version', 'name', 'sidebarCollapsed', 'communication', 'reasoning')) {
+    if ($exportedProfile.$key -cne $portableProfile[$key]) { throw "Profile export changed $key" }
+  }
+  foreach ($key in $appearanceKeys) {
+    if ($exportedProfile.appearance.$key -cne $portableProfile.appearance[$key]) { throw "Profile export changed appearance $key" }
+  }
   $unsafePortable = [ordered]@{
     version = $portableProfile.version; name = 'Rejected UI acceptance'; appearance = $portableProfile.appearance
     sidebarCollapsed = $portableProfile.sidebarCollapsed; communication = $portableProfile.communication; reasoning = $portableProfile.reasoning

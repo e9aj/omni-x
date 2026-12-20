@@ -30,6 +30,15 @@ def _bootstrap_probe_error(sample: str) -> tuple[str, str]:
     return "unavailable", "unavailable"
 
 
+def _bootstrap_probe_winerror(sample: str, target: str) -> str:
+    """Accept only a fixed Win32 code for the same instrumented import."""
+    allowed = {"2", "3", "5", "32", "80", "126", "127", "193", "577", "1114", "14000", "14001"}
+    for name, code in re.findall(r"(?m)^omnix_lpac_importer_winerror:([a-z0-9_]{1,40}):(\d{1,5})\r?$", sample):
+        if name == target and name in _PROBE_TARGETS and code in allowed:
+            return code
+    return "unavailable"
+
+
 def _bootstrap_probe_marker(sample: str) -> str:
     """Accept only fixed markers from the separate hosted instrumented build."""
     found = re.findall(r"(?m)^omnix_lpac_importer_probe:([a-z_]{1,40})\r?$", sample)
@@ -233,6 +242,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "bootstrap_importer_line": bootstrap_importer_line,
             "bootstrap_probe_marker": _bootstrap_probe_marker(sample),
             "bootstrap_probe_target": probe_target, "bootstrap_probe_reason": probe_reason,
+            "bootstrap_probe_winerror": _bootstrap_probe_winerror(sample, probe_target),
             "bootstrap_capture": "at_limit" if len(stderr) >= _MAX_CAPTURE else "below_limit",
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,

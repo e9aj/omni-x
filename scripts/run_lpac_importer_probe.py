@@ -15,6 +15,7 @@ try:
     from .check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
     from .check_lpac_extension_load import _plain_file_or_directory, probe_socket_extension
     from .check_lpac_ctypes_manifest import check_ctypes_manifest
+    from .check_lpac_ctypes_dependencies import check_ctypes_dependencies
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from prepare_lpac_importer_probe import prepare_package
@@ -22,6 +23,7 @@ except ImportError:
     from check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
     from check_lpac_extension_load import _plain_file_or_directory, probe_socket_extension
     from check_lpac_ctypes_manifest import check_ctypes_manifest
+    from check_lpac_ctypes_dependencies import check_ctypes_dependencies
 
 
 def verify_embedded_importer(executable: Path, source: Path, reader_factory=None) -> None:
@@ -48,6 +50,8 @@ def verify_embedded_importer(executable: Path, source: Path, reader_factory=None
     # deserialising or executing the archive's code.
     if not all(marker in payload for marker in markers):
         raise ValueError("instrumented importer was not embedded")
+    if b"OMNIX_LPAC_IMPORTER_WINERROR:" not in payload:
+        raise ValueError("instrumented WinError probe was not embedded")
 
 
 def prepare_worker_variant(root: Path, source: Path, environment: dict[str, str]) -> Path:
@@ -75,6 +79,8 @@ def observe_ctypes(bundle: Path, rustc: str, system_root: str) -> str:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
         observation, _ = probe_socket_extension(bundle, rustc, system_root, preload_core=True, ctypes=True)
         check_ctypes_manifest(bundle, dict(os.environ), rustc, system_root)
+        for line in check_ctypes_dependencies(bundle, dict(os.environ), rustc, system_root):
+            print(line)
         return observation
     finally:
         if previous is None:

@@ -54,6 +54,16 @@ def _omnix_probe_error(error):
                   "missing_symbol" if "cannot import name" in message else "unclassified")
         if sys.stderr is not None:
             sys.stderr.write("OMNIX_LPAC_IMPORTER_ERROR:" + target + ":" + reason + "\\n")
+            # CPython often exposes only formatted text. Report a number only
+            # when the exception or its explicit error-code format supplies it.
+            code = getattr(error, "winerror", None)
+            allowed = (2, 3, 5, 32, 80, 126, 127, 193, 577, 1114, 14000, 14001)
+            if type(code) is not int or code not in allowed:
+                prefix = "dll load failed with error code "
+                digits = message[len(prefix):].split(" ", 1)[0] if message.startswith(prefix) else ""
+                code = int(digits) if digits.isascii() and digits.isdigit() and len(digits) <= 5 else None
+            if code in allowed:
+                sys.stderr.write("OMNIX_LPAC_IMPORTER_WINERROR:" + target + ":" + str(code) + "\\n")
             sys.stderr.flush()
     except Exception:
         pass

@@ -66,6 +66,29 @@ def test_instrumentation_reports_only_allowlisted_native_import_cause(monkeypatc
     assert invalid["bootstrap_probe_target"] == invalid["bootstrap_probe_reason"] == "unavailable"
 
 
+def test_instrumentation_reports_only_explicit_allowlisted_winerror(monkeypatch, capsys):
+    import sys
+    monkeypatch.setitem(sys.modules, "pyimod01_archive", SimpleNamespace())
+    namespace = {}
+    exec(compile(probe.instrument_source(SOURCE), "synthetic.py", "exec"), namespace)
+    report = namespace["_omnix_probe_error"]
+    report(ImportError("DLL load failed with error code 126 while importing _ctypes", name="_ctypes"))
+    error = ImportError("private detail", name="_socket")
+    error.winerror = 5
+    report(error)
+    error.winerror = 12345
+    report(error)
+    output = capsys.readouterr().err
+    assert "private" not in output and "12345" not in output
+    assert "OMNIX_LPAC_IMPORTER_WINERROR:_ctypes:126" in output
+    assert "OMNIX_LPAC_IMPORTER_WINERROR:_socket:5" in output
+    result = classify_lpac_boot(output.encode(), b"", 1, "exit")
+    assert result["bootstrap_probe_target"] == "_ctypes"
+    assert result["bootstrap_probe_winerror"] == "126"
+    forged = b"OMNIX_LPAC_IMPORTER_ERROR:_ctypes:dll_load\nOMNIX_LPAC_IMPORTER_WINERROR:_socket:5\n"
+    assert classify_lpac_boot(forged, b"", 1, "exit")["bootstrap_probe_winerror"] == "unavailable"
+
+
 @pytest.mark.parametrize(("statement", "marker"), [
     ("_TOP_LEVEL_DIRECTORY = fail()", "top_path"),
     ("if fail():\n    pass", "top_condition"),

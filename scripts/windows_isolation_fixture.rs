@@ -106,9 +106,17 @@ fn staged_internal() -> Option<std::path::PathBuf> {
 // Fixed hosted diagnostic only. The load scope is limited to the DLL's own
 // directory and System32 for this call. Verify the returned image path so a
 // previously loaded same-name module cannot be mistaken for the staged file.
-fn probe_staged_vcruntime() -> i32 {
+fn probe_staged_runtime(name: &str) -> i32 {
+    // Fixed diagnostic names only, never a caller-supplied path.
+    let name = match name {
+        "vcruntime140.dll" => "vcruntime140.dll",
+        "vcruntime140_1.dll" => "vcruntime140_1.dll",
+        "python313.dll" => "python313.dll",
+        "libffi-8.dll" => "libffi-8.dll",
+        _ => return 92,
+    };
     let Some(internal) = staged_internal() else { return 91; };
-    let image = internal.join("vcruntime140.dll");
+    let image = internal.join(name);
     match fs::File::open(&image) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 89,
@@ -319,7 +327,10 @@ fn run() -> i32 {
         "runtime-actctx-external" => probe_external_activation_context(&args[2]),
         "runtime-actctx-file-control" if args[2] == "minimal" => probe_manifest_file_context(),
         "runtime-probe-symbols" if args[2] == "python313.dll" => probe_import_symbols(),
-        "runtime-load-staged-vcruntime" if args[2] == "vcruntime140.dll" => probe_staged_vcruntime(),
+        "runtime-load-staged-vcruntime" if args[2] == "vcruntime140.dll" => probe_staged_runtime("vcruntime140.dll"),
+        "runtime-load-staged-dependency" if matches!(args[2].as_str(),
+            "libffi-8.dll" | "python313.dll" | "vcruntime140.dll" | "vcruntime140_1.dll") =>
+            probe_staged_runtime(&args[2]),
         "runtime-load-socket-dependency" => {
             // Hosted-only fixed dependency names. No caller-selected path or
             // search directory is accepted, and no Python initializer is run.

@@ -47,7 +47,8 @@ def test_saved_receipts_compare_without_finding_changes_or_raw_report(tmp_path):
         assert recent["format"] == older["format"] == "bandit"
         compared = read_report_history(store, item["id"], request(item, baseline_id=older["event_id"], current_id=recent["event_id"]))
         assert compared["comparison"] == {"baseline_id": older["event_id"], "current_id": recent["event_id"],
-                                          "results_count_difference": -1, "imported_count_difference": -1, "same_digest": False}
+                                          "results_count_difference": -1, "imported_count_difference": -1,
+                                          "same_digest": False, "receipts": [older, recent]}
         assert "private" not in json.dumps(compared)
         assert store.db.total_changes == changes and store.security_assessment(item["id"]) == before
         other_id = read_report_history(store, other["id"], request(store.security_assessment(other["id"])))["receipts"][0]["event_id"]
@@ -58,6 +59,35 @@ def test_saved_receipts_compare_without_finding_changes_or_raw_report(tmp_path):
                         request(item, extra="private")):
             with pytest.raises(ValueError):
                 read_report_history(store, item["id"], invalid)
+    finally:
+        store.db.close()
+
+
+def test_receipt_pages_allow_cross_page_comparison_without_writes(tmp_path):
+    store = Store(tmp_path / "pages.sqlite3")
+    try:
+        item = assessment(store)
+        with store.db:
+            for index in range(43):
+                detail = {"sha256": f"{index:064x}", "target": "workspace://current", "results_seen": index,
+                          "findings_imported": index, "provenance": "unverified"}
+                store.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) "
+                                 "VALUES (?,'bandit_imported',?,?)", (item["id"], json.dumps(detail), time.time()))
+        changes = store.db.total_changes
+        first = read_report_history(store, item["id"], request(item))
+        second = read_report_history(store, item["id"], request(item, before_id=first["next_before_id"]))
+        third = read_report_history(store, item["id"], request(item, before_id=second["next_before_id"]))
+        assert [len(page["receipts"]) for page in (first, second, third)] == [20, 20, 3]
+        assert third["next_before_id"] is None
+        recent, old = first["receipts"][0], third["receipts"][-1]
+        compared = read_report_history(store, item["id"], request(
+            item, before_id=second["next_before_id"], baseline_id=old["event_id"], current_id=recent["event_id"]))
+        assert compared["comparison"]["receipts"] == [old, recent]
+        assert compared["comparison"]["results_count_difference"] == 42
+        assert store.db.total_changes == changes
+        for cursor in (True, 0, -1, "20", 2**53):
+            with pytest.raises(ValueError):
+                read_report_history(store, item["id"], request(item, before_id=cursor))
     finally:
         store.db.close()
 

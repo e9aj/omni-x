@@ -32,13 +32,16 @@ def _receipt(row):
 
 
 def read_report_history(store, assessment_id: str, body: object) -> dict:
-    """Read at most 20 receipts in one snapshot. No report content is retained or opened."""
-    if not isinstance(body, dict) or set(body) != {"expected_updated", "target", "baseline_id", "current_id"}:
+    """Read a bounded receipt page and optional comparison in one snapshot."""
+    required = {"expected_updated", "target", "baseline_id", "current_id"}
+    if not isinstance(body, dict) or set(body) not in (required, required | {"before_id"}):
         raise ValueError("Invalid saved report comparison request.")
     updated, target = body["expected_updated"], body["target"]
     baseline, current = body["baseline_id"], body["current_id"]
+    before = body.get("before_id")
     if (type(updated) not in (int, float) or not 0 < updated <= 253402300799 or not math.isfinite(updated)
             or not isinstance(target, str) or len(target) > 400 or normalize_target(target) != target
+            or not (before is None or type(before) is int and 0 < before < 2**53)
             or not (baseline is None and current is None or
                     type(baseline) is int and type(current) is int and
                     0 < baseline < 2**53 and 0 < current < 2**53 and baseline != current)):
@@ -56,26 +59,31 @@ def read_report_history(store, assessment_id: str, body: object) -> dict:
                 raise ValueError("The target is outside the saved assessment scope.")
             rows = db.execute(
                 "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? "
-                "AND kind IN ('sarif_imported','bandit_imported') ORDER BY id DESC LIMIT 21",
-                (assessment_id,)).fetchall()
-            if len(rows) > 20:
-                raise ValueError("Saved report history exceeds the bounded review limit.")
-            receipts = [_receipt(row) for row in rows]
-            if any(item["target"] not in targets for item in receipts):
+                "AND kind IN ('sarif_imported','bandit_imported') AND (? IS NULL OR id < ?) "
+                "ORDER BY id DESC LIMIT 21",
+                (assessment_id, before, before)).fetchall()
+            page = [_receipt(row) for row in rows]
+            if any(item["target"] not in targets for item in page):
                 raise ValueError("Saved report receipt is outside the assessment scope.")
-            receipts = [item for item in receipts if item["target"] == target]
+            next_before = page[19]["event_id"] if len(page) > 20 else None
+            receipts = [item for item in page[:20] if item["target"] == target]
             comparison = None
             if baseline is not None:
-                by_id = {item["event_id"]: item for item in receipts}
+                selected = db.execute(
+                    "SELECT id,kind,detail,created FROM security_assessment_events WHERE assessment_id=? "
+                    "AND kind IN ('sarif_imported','bandit_imported') AND id IN (?,?)",
+                    (assessment_id, baseline, current)).fetchall()
+                by_id = {item["event_id"]: item for item in map(_receipt, selected) if item["target"] == target}
                 first, second = by_id.get(baseline), by_id.get(current)
                 if not first or not second or first["format"] != second["format"]:
                     raise ValueError("Choose two saved imports of the same format and exact target.")
                 comparison = {"baseline_id": baseline, "current_id": current,
                               "results_count_difference": second["results_seen"] - first["results_seen"],
                               "imported_count_difference": second["findings_imported"] - first["findings_imported"],
-                              "same_digest": first["sha256"] == second["sha256"]}
+                              "same_digest": first["sha256"] == second["sha256"],
+                              "receipts": [first, second]}
             result = {"assessment_id": assessment_id, "updated": updated, "target": target,
-                      "receipts": receipts, "comparison": comparison,
+                      "receipts": receipts, "next_before_id": next_before, "comparison": comparison,
                       "provenance": "saved_unverified_receipts_no_finding_comparison"}
             db.commit()
             return result

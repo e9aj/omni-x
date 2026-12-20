@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 if __package__:
@@ -88,6 +89,39 @@ def check_full_backend(source: Path, root: Path) -> bool:
     """Exercise the actual packaged provider and Guardian with synthetic requests."""
     candidate = prepare_ctypes_copy(source, root, executable_name="omnix-backend.exe")
     return check_packaged_backend(candidate)
+
+
+def prepare_socket_copy(source: Path, root: Path) -> Path:
+    """Compare the actual backend's socket extension after the same fixed changes.
+
+    This hosted diagnostic copy invalidates signatures and must never be shipped.
+    The original runtime and extension files are checked after the comparison copy.
+    """
+    destination = prepare_ctypes_copy(source, root, executable_name="omnix-backend.exe")
+    original = source / "_internal" / "_socket.pyd"
+    target = destination / "_internal" / "_socket.pyd"
+    if not 0 < original.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("invalid socket extension size")
+    original_bytes = original.read_bytes()
+    if target.read_bytes() != original_bytes:
+        raise ValueError("socket extension copy mismatch")
+    modified = without_manifest_resource(original_bytes)
+    if modified == original_bytes:
+        raise ValueError("socket extension manifest was unchanged")
+    target.unlink()
+    with target.open("xb") as stream:
+        stream.write(modified)
+    verify_copy_identity(source, destination, (
+        ("python313.dll", destination / "_internal" / "python313.dll"),
+        ("_ctypes.pyd", destination / "_internal" / "_ctypes.pyd"), ("_socket.pyd", target),
+    ))
+    if original.read_bytes() != original_bytes:
+        raise ValueError("original socket extension changed")
+    return destination
+
+
+def check_socket_backend(source: Path, root: Path) -> bool:
+    return check_packaged_backend(prepare_socket_copy(source, root))
 
 
 def prepare_manifest_variant(source: Path, root: Path, label: str, executable: str) -> Path:
@@ -204,13 +238,20 @@ def run_control(label, operation):
     return passed
 
 
-def main():
+def main(*, socket_only: bool = False):
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_SURGICAL_DIAGNOSTIC") != "1"):
         raise SystemExit("hosted diagnostic required")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
+    if socket_only:
+        with tempfile.TemporaryDirectory(prefix="omnix-surgical-socket-", dir=root) as folder:
+            passed = run_control("backend_with_socket_manifest_removed", lambda: check_socket_backend(
+                Path("dist/omnix-backend").absolute(), Path(folder)))
+        if not passed:
+            raise SystemExit("surgical LPAC socket control failed")
+        return
     source = Path("desktop/src-tauri/binaries/isolated-worker").absolute()
     results = []
     credential_ok = False
@@ -239,6 +280,8 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] not in ([], ["--socket-only"]):
+            raise SystemExit("unsupported diagnostic selection")
+        main(socket_only=sys.argv[1:] == ["--socket-only"])
     except (OSError, ValueError, RuntimeError):
         raise SystemExit("surgical LPAC diagnostic unavailable") from None

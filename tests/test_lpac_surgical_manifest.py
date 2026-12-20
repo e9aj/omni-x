@@ -68,6 +68,24 @@ def test_ctypes_comparison_changes_only_two_verified_images(tmp_path, monkeypatc
     assert (copy / "other.dll").read_bytes() == (internal / "other.dll").read_bytes()
 
 
+def test_socket_comparison_changes_only_three_verified_images(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    internal = source / "_internal"
+    internal.mkdir(parents=True)
+    names = ("python313.dll", "_ctypes.pyd", "_socket.pyd", "other.dll")
+    for name in names:
+        (internal / name).write_bytes(name.encode())
+    (source / "omnix-backend.exe").write_bytes(b"synthetic executable")
+    root = tmp_path / "diagnostic"
+    root.mkdir()
+    monkeypatch.setattr(diagnostic, "without_manifest_resource", lambda data: data + b"-removed")
+    monkeypatch.setattr(diagnostic, "copy_bundle", lambda src, dst, **kwargs: shutil.copytree(src, dst))
+    copy = diagnostic.prepare_socket_copy(source, root) / "_internal"
+    for name in names:
+        assert (internal / name).read_bytes() == name.encode()
+        assert (copy / name).read_bytes() == name.encode() + (b"-removed" if name != "other.dll" else b"")
+
+
 def test_full_backend_checks_both_real_worker_paths_and_fails_closed(tmp_path, monkeypatch):
     candidate = tmp_path / "candidate"
     calls = []

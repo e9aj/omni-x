@@ -1680,6 +1680,14 @@ jobs:
           OMNIX_LPAC_SURGICAL_DIAGNOSTIC: '1'
           OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
         run: python scripts/check_lpac_surgical_manifest.py
+      - name: Compare actual backend workers with a disposable socket extension copy
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-socket-diagnostic]') }}
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          OMNIX_LPAC_SURGICAL_DIAGNOSTIC: '1'
+          OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
+        run: python scripts/check_lpac_surgical_manifest.py --socket-only
       - name: Validate Windows LPAC boundary with synthetic local fixtures
         if: always()
         shell: pwsh

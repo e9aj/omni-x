@@ -832,3 +832,9 @@ P0-06 remains open. Three fresh-profile input samples were 1182-1247 ms and thre
 Direct provider calls now enforce paid-use admission, and ChatGPT plan requests require explicit request-level authorisation even at the owned worker boundary. The NVIDIA free Ultra route on OpenRouter is blocked for general inference because its [published endpoint terms](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free) prohibit personal and confidential information. Hidden migration messages are excluded before review and save. These controls have focused local regression coverage. No external inference was performed.
 
 P0-05 remains high risk until the actual packaged workers demonstrate all isolation boundaries. P0-06 remains open until comparable OS-cold measurements establish the startup target.
+
+### 20 December 2026 - actual packaged backend boundary
+
+P0-05 remains high risk and blocked. The [2e31f82 Windows run](https://github.com/e9aj/omni-x/actions/runs/50678103652) passed the narrow worker protocol and synthetic credential check only with modified Python and ctypes diagnostic images. The actual backend failed loading _socket with access denied. A hosted-only comparison now tests a disposable socket manifest removal as well. No modified image is eligible for distribution and restricted execution remains disabled.
+
+P0-06 remains open. The hosted comparison found no consistent improvement from background WebView creation, and backend overlap increased median input time from 827 ms to 1001 ms. These measurements do not establish OS-cold performance.

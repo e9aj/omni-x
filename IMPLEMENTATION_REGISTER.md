@@ -1342,3 +1342,11 @@ The Goal allowance review binds settled task content even when timestamps are un
 Provider inference now checks paid-use admission at the direct client boundary. ChatGPT plan use requires request-scoped authorisation through the owned worker. The OpenRouter free Nemotron Ultra route is blocked for ordinary workspace inference because its published terms prohibit personal and confidential data. Catalogue review remains available. No live inference or spending was performed.
 
 [2e31f82 Security](https://github.com/e9aj/omni-x/actions/runs/50678103670) passed. [CI](https://github.com/e9aj/omni-x/actions/runs/50678103656) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50678103652) were still running at this checkpoint. The new code requires exact-head hosted validation.
+
+### 20 December 2026 - packaged worker and startup evidence
+
+[2e31f82 CI](https://github.com/e9aj/omni-x/actions/runs/50678103656) and [Security](https://github.com/e9aj/omni-x/actions/runs/50678103670) passed. [Windows](https://github.com/e9aj/omni-x/actions/runs/50678103652) failed packaged acceptance and the production LPAC gates. The diagnostic narrow worker passed its protocol and synthetic credential checks with disposable Python and ctypes manifest removals. The actual backend still failed importing _socket with access denied. The next hosted-only comparison adds the socket image to that bounded diagnostic. Modified images have invalid signatures and are never distributed.
+
+Fresh-profile product input and hidden builder medians were 1004 ms and 600 ms, versus 764 ms and 576 ms for the separate minimal control. Reused-profile medians were 941 ms and 489 ms, versus 740 ms and 466 ms. Background creation was 113 ms slower on fresh profiles and 26 ms faster on reused profiles. Backend overlap was 174 ms slower at the input median. No production scheduling change follows from these samples. OS caches and runner load remain uncontrolled.
+
+Adaptive trials reject empty completed results. Migration coverage identifies media-only omissions without copying media. Screen comparison users can review and remove selections across filters. Focused tests and frontend type checking passed.

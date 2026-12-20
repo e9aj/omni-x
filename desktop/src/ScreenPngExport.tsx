@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { encodeReviewedScreenPng, screenExportSourceMatches, type ScreenExportSource } from "./screen-png-export";
 import type { ScreenImageLineage } from "./screen-image-lineage";
+import ScreenPngReadback from "./ScreenPngReadback";
 
 type Preview = { source: ScreenExportSource; blob: Blob; url: string };
 
@@ -78,5 +79,6 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
       <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setStatus("PNG preview discarded."); }}>Discard PNG preview</button>
     </>}
     {status && <p role="status" className="muted">{status}</p>}
+    <ScreenPngReadback reference={currentPreview?.blob ?? null} disabled={disabled || busy} />
   </section>;
 }

@@ -118,6 +118,7 @@ const StudioView = lazy(() => import("./StudioView"));
 const CouncilView = lazy(() => import("./CouncilView").then((module) => ({ default: module.CouncilView })));
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
+const ScreenPngReadback = lazy(() => import("./ScreenPngReadback"));
 const ScreenRedactionQueue = lazy(() => import("./ScreenRedactionQueue"));
 const ScreenTextExcerpt = lazy(() => import("./ScreenTextExcerpt"));
 const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
@@ -8170,6 +8171,7 @@ export function App() {
               {screenOcrPrerequisiteStatus && <p className="muted" role="status" aria-live="polite">{screenOcrPrerequisiteStatus}</p>}
               <button type="button" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy} onClick={() => void reviewClipboardImage()}>Read screenshot from clipboard</button>
               <label>Choose screenshot file (8 MB maximum)<input type="file" accept="image/png,image/jpeg,image/webp" disabled={screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy} onChange={(event) => void reviewSelectedScreenshotFile(event)} /></label>
+              {!clipboardImageUrl && <FeatureLoadBoundary feature="Screenshot PNG verification"><Suspense fallback={<p role="status">Loading PNG verification…</p>}><ScreenPngReadback reference={null} disabled={false} /></Suspense></FeatureLoadBoundary>}
               {clipboardImageUrl && screenImageSize && <fieldset id="screen-image-region-controls" tabIndex={-1} className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Select a region before local OCR</legend>
                 <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. Crop to keep the region, or cover the region with opaque black pixels while keeping the rest of the image. Preview the exact result before applying it. Applying clears reviewed text after confirmation; the OS clipboard is unchanged.</p>

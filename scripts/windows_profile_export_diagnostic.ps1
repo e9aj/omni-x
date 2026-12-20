@@ -22,37 +22,54 @@ function Get-OmnixDialogFilenameControl($dialog) {
   $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
   $editType = [System.Windows.Automation.ControlType]::Edit
   $comboType = [System.Windows.Automation.ControlType]::ComboBox
-  $candidates = @{}
-  function Add-FilenameEdit($element) {
+  function Get-WritableFilenameValue($element, $allowedType) {
     try {
       $current = $element.Current
-      if (-not $current.IsEnabled -or $current.IsOffscreen -or $current.ControlType -ne $editType) { return }
+      if (-not $current.IsEnabled -or $current.IsOffscreen -or $current.IsPassword -or $current.ControlType -ne $allowedType) { return $false }
       $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-      if ($value.Current.IsReadOnly) { return }
-      $key = $element.GetRuntimeId() -join ','
-      if ($key) { $candidates[$key] = $element }
-    } catch { }
+      return $null -ne $value -and $value.Current.IsReadOnly -eq $false
+    } catch { return $false }
   }
-  $direct = [System.Windows.Automation.AndCondition]::new(
-    [System.Windows.Automation.PropertyCondition]::new($idProperty, '1152'),
-    [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType))
-  foreach ($edit in $dialog.FindAll($scope, $direct)) { Add-FilenameEdit $edit }
+  # Modern Common Item Dialogs may expose ValuePattern on the editable
+  # ComboBox itself, with no accessible Edit child. Resolve the filename combo
+  # before considering its children so the same field is never counted twice.
+  $combos = @{}
   $comboById = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($idProperty, '1148'),
     [System.Windows.Automation.PropertyCondition]::new($typeProperty, $comboType))
   $comboByName = [System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'File name:'),
     [System.Windows.Automation.PropertyCondition]::new($typeProperty, $comboType))
-  $editCondition = [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType)
   foreach ($condition in @($comboById, $comboByName)) {
     foreach ($combo in $dialog.FindAll($scope, $condition)) {
-      foreach ($edit in $combo.FindAll($scope, $editCondition)) { Add-FilenameEdit $edit }
+      try {
+        $key = $combo.GetRuntimeId() -join ','
+        if ($key) { $combos[$key] = $combo }
+      } catch { }
     }
   }
-  if ($candidates.Count -eq 0) {
+  if ($combos.Count -gt 1) { throw 'The owned dialog filename control is ambiguous' }
+  $editCondition = [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType)
+  $candidates = @{}
+  function Add-FilenameEdit($element) {
+    if (-not (Get-WritableFilenameValue $element $editType)) { return }
+    try {
+      $key = $element.GetRuntimeId() -join ','
+      if ($key) { $candidates[$key] = $element }
+    } catch { }
+  }
+  if ($combos.Count -eq 1) {
+    $combo = @($combos.Values)[0]
+    if (Get-WritableFilenameValue $combo $comboType) { return $combo }
+    foreach ($edit in $combo.FindAll($scope, $editCondition)) { Add-FilenameEdit $edit }
+  } else {
+    $direct = [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new($idProperty, '1152'), $editCondition)
     $named = [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'File name:'), $editCondition)
-    foreach ($edit in $dialog.FindAll($scope, $named)) { Add-FilenameEdit $edit }
+    foreach ($condition in @($direct, $named)) {
+      foreach ($edit in $dialog.FindAll($scope, $condition)) { Add-FilenameEdit $edit }
+    }
   }
   if ($candidates.Count -ne 1) { throw 'The owned dialog filename control is unavailable or ambiguous' }
   return @($candidates.Values)[0]
@@ -68,7 +85,8 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
   if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
       [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) { throw 'The owned file dialog changed' }
   $value.SetValue($path)
-  if ($value.Current.Value -cne $path -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
+  if ($value.Current.Value -cne $path -or [OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
     throw 'The owned file dialog filename or foreground changed'
   }
 }

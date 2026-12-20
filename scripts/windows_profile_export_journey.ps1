@@ -45,7 +45,9 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
     [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Save'),
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-  if (-not $save -or -not $save.Current.IsEnabled -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
+  if (-not $save -or -not $save.Current.IsEnabled -or
+      [OmnixUiNativeWindow]::FindOwnedDialog($WindowHandle, 'Save reviewed workspace profile as a new JSON') -ne $dialogHandle -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
     throw 'The verified profile save control is unavailable'
   }
   $save.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()

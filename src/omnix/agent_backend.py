@@ -135,7 +135,7 @@ class AgentExecutionBackend:
             calls = message.get("tool_calls") or hermes_calls or self.pseudo_tool_calls(text)
             native_tool_calls = bool(message.get("tool_calls"))
             if self.tool_free and calls:
-                raise RuntimeError("Tool calls are unavailable in a tool-free evaluation")
+                raise RuntimeError("Tool calls are unavailable for this request")
 
             if calls and not native_tool_calls:
                 text = cleaned_text

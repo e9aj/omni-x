@@ -19,6 +19,7 @@ from .governor import UsageGovernor
 from .usage_evidence import reported_usage
 from .writing_style import writing_style_instruction
 from .ephemeral_sessions import EphemeralStoreView, EphemeralSessions
+from .model_tool_routes import tool_probe_state
 
 
 SYSTEM = "You are OMNI-X, a careful autonomous agent. Use tools only when useful. Never claim an action succeeded unless the tool result proves it. Ask for approval before sensitive actions. Keep answers concise and explain limitations. When a task asks for a specialist, invoke the supplied delegate_task function immediately; do not merely narrate that you will delegate. Use the supplied function tools; if the provider cannot emit standard tool calls, follow this text tool-call contract: " + TOOL_CALL_CONTRACT + " Never invent a tool result."
@@ -98,6 +99,17 @@ class AgentRuntime:
             self.tools.tools = {}
         if allowed_tools is not None:
             self.tools.tools = {name: tool for name, tool in self.tools.tools.items() if name in allowed_tools}
+        self.tools_unavailable = False
+        if settings.provider == "omniroute" and allowed_tools is None and self.tools.tools:
+            # General chat can still use text when no gateway route has a
+            # verified tool probe. Explicitly requested tool workflows retain
+            # their tool requirement and fail closed in the router.
+            routes = getattr(self.router, "routes", [])
+            health = self.store.model_health_for([r.model for r in routes if r.provider == "omniroute"])
+            if not any(tool_probe_state(route, health) == "verified" for route in routes
+                       if route.provider == "omniroute"):
+                self.tools.tools = {}
+                self.tools_unavailable = True
         if ephemeral_sessions is not None:
             # Delegation writes prompt/context to the durable job ledger. Keep
             # temporary transcript content in this process unless the user
@@ -143,6 +155,10 @@ class AgentRuntime:
             messages.insert(0, messages.pop(system_index))
             system_index = 0
         messages.insert((system_index + 1) if system_index is not None else 0, style_message)
+        if self.tools_unavailable:
+            self.store.event(task_id, "tools_unavailable", "Gateway tool calling requires a successful recorded probe")
+            messages.insert(1, {"role": "system", "content": "Tools are unavailable for this request. "
+                                "Do not claim to have performed actions. Ask the user to verify tool calling in Models."})
         if self.writing_style:
             messages.insert((system_index + 2) if system_index is not None else 1,
                             {"role": "system", "content": self.writing_style})
@@ -190,7 +206,7 @@ class AgentRuntime:
                 record_tool_result=lambda route, success: self._record_tool_result(self.settings, route, success),
                 governor=UsageGovernor(self.settings.context_token_budget, self.settings.output_token_budget),
                 provider_parameters=self.provider_parameters,
-                tool_free=self.evaluation_mode,
+                tool_free=self.evaluation_mode or self.tools_unavailable,
             )
             return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=track_delta if on_delta else None, on_event=on_event), session_id
         except Exception as exc:

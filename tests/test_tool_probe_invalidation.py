@@ -78,3 +78,24 @@ def test_legacy_probe_flag_is_preserved_but_cannot_authorise_and_is_backed_up(tm
             assert "tool_probe_verified" not in {col[1] for col in backup.execute("PRAGMA table_info(model_health)")}
     finally:
         reopened.db.close()
+
+
+def test_general_chat_remains_text_only_until_tool_probe_succeeds(monkeypatch, tmp_path):
+    from omnix.runtime import AgentRuntime
+
+    store = Store(tmp_path / "chat.sqlite")
+    settings = Settings(provider="omniroute", model="free", mode="FREE", free_models=["free"])
+    sent = []
+    monkeypatch.setattr("omnix.routing.verified_zero_price_route", lambda *_: True)
+    def provider(_settings, _messages, tools, *_args, **_kwargs):
+        sent.append(tools)
+        return {"choices": [{"message": {"content": "Text response"}}], "usage": {}}
+    monkeypatch.setattr("omnix.routing.execute_provider", provider)
+    try:
+        runtime = AgentRuntime(settings, store, tmp_path)
+        answer, _ = runtime.run("Synthetic question")
+        assert answer == "Text response" and sent == [[]]
+        store.record_model_probe({"model": "free", "available": True, "tool_verified": True})
+        assert AgentRuntime(settings, store, tmp_path).tools.schemas()
+    finally:
+        store.db.close()

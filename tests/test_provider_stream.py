@@ -200,6 +200,8 @@ def test_streamed_tool_call_runs_through_native_runtime(monkeypatch, tmp_path):
     monkeypatch.setenv("OMNIX_DATA_DIR", str(tmp_path / "data"))
     settings = Settings(provider="omniroute", mode="FREE", model="local-free", free_models=["local-free"])
     store = Store(tmp_path / "state.sqlite3")
+    # This fixture exercises tool execution after an explicitly verified probe.
+    store.record_model_probe({"model": "local-free", "available": True, "tool_verified": True})
     runtime = AgentRuntime(settings, store, tmp_path)
     chunks, events = [], []
     answer, session = runtime.run("Read the note", on_delta=chunks.append, on_event=events.append)

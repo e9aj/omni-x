@@ -1110,3 +1110,7 @@ OmniRoute tool requests now require recorded positive tool evidence before crede
 ### 20 December 2026 - explicit tool probe provenance
 
 A new SQLite field distinguishes explicit tool probes from legacy execution-derived flags. Existing flags and counters are retained; older records require a new successful tool probe before gateway tool dispatch. Migration creates the existing integrity-checked pre-migration backup. Focused routing, migration and runtime tests passed.
+
+### 20 December 2026 - text-only gateway chat
+
+General chat uses a text-only request when no gateway route has an explicit successful tool probe. The request reports the limitation and rejects returned tool calls. Explicit tool workflows retain their strict admission requirement. Synthetic streaming, queue and tool tests pass.

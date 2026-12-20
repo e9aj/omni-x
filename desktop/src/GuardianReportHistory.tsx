@@ -52,9 +52,8 @@ export default function GuardianReportHistory({ assessment, disabled }: {
     .sort((a, b) => b.event_id - a.event_id);
   const first = options.find((item) => item.event_id === baseline);
   const candidates = options.filter((item) => !first || item.format === first.format);
-  function choose(id: number | null) {
-    const receipt = options.find(item => item.event_id === id);
-    if (receipt) setChosen(previous => [...previous.filter(item => item.event_id !== id), receipt]);
+  function rememberChoices(first: number | null, second: number | null) {
+    setChosen(options.filter(item => item.event_id === first || item.event_id === second));
   }
   return <details className="candidate">
     <summary>Compare saved external report receipts</summary>
@@ -77,13 +76,15 @@ export default function GuardianReportHistory({ assessment, disabled }: {
         </li>)}</ul>
         <label>Baseline receipt<select value={baseline ?? ""} onChange={(event) => {
           setBaseline(event.target.value ? Number(event.target.value) : null); setCurrent(null);
-          choose(event.target.value ? Number(event.target.value) : null);
+          rememberChoices(event.target.value ? Number(event.target.value) : null, null);
           setHistory({ ...history, comparison: null }); setNotice("");
         }}><option value="">Choose baseline</option>
           {options.map((item) => <option key={item.event_id} value={item.event_id}>{item.format.toUpperCase()} · {item.sha256.slice(0, 12)} · #{item.event_id}</option>)}
         </select></label>
         <label>Comparison receipt<select value={current ?? ""} onChange={(event) => {
-          setCurrent(event.target.value ? Number(event.target.value) : null); choose(event.target.value ? Number(event.target.value) : null); setHistory({ ...history, comparison: null }); setNotice("");
+          setCurrent(event.target.value ? Number(event.target.value) : null);
+          rememberChoices(baseline, event.target.value ? Number(event.target.value) : null);
+          setHistory({ ...history, comparison: null }); setNotice("");
         }}><option value="">Choose comparison</option>
           {candidates.filter((item) => item.event_id !== baseline).map((item) => <option key={item.event_id} value={item.event_id}>{item.format.toUpperCase()} · {item.sha256.slice(0, 12)} · #{item.event_id}</option>)}
         </select></label>

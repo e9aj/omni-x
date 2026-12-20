@@ -190,7 +190,7 @@ def test_completed_workflow_stages_review_only_skill_candidate(tmp_path, monkeyp
     with pytest.raises(ValueError, match="three consecutive"):
         service.skill_draft_from_workflow(workflow_id)
     for _ in range(3):
-        run_id = store.start_workflow_run(workflow_id)
+        run_id = _start_bound_workflow_run(store, workflow_id)
         assert store.finish_workflow_run(run_id, "completed", {"read": "private synthetic result"})
     preview = service.skill_draft_from_workflow(workflow_id)
     assert preview["completed_runs"] == 3 and "Read the selected local fixture" in preview["instructions"]
@@ -218,7 +218,7 @@ def test_completed_workflow_stages_review_only_skill_candidate(tmp_path, monkeyp
     unsafe = {"nodes": [{"id": "delegate", "action": "external_agent", "payload": {}, "depends_on": []}]}
     store.save_workflow("Unsafe", unsafe, workflow_id)
     for _ in range(3):
-        run_id = store.start_workflow_run(workflow_id)
+        run_id = _start_bound_workflow_run(store, workflow_id)
         assert store.finish_workflow_run(run_id, "completed", {})
     with pytest.raises(ValueError, match="native agent or text"):
         service.skill_draft_from_workflow(workflow_id)
@@ -237,7 +237,7 @@ def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_
     workflow_id = store.save_workflow("Local review", definition)
     try:
         for _ in range(3):
-            run_id = store.start_workflow_run(workflow_id)
+            run_id = _start_bound_workflow_run(store, workflow_id)
             assert store.finish_workflow_run(run_id, "completed", {"review": "private synthetic result"})
         candidate = service.skill_draft_from_workflow(workflow_id)
 
@@ -265,7 +265,7 @@ def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_
                                  change_source_after_approval, source_check=check_source(candidate))
         assert len(approvals) == 1 and manager.browse() == []
         for _ in range(3):
-            run_id = store.start_workflow_run(workflow_id)
+            run_id = _start_bound_workflow_run(store, workflow_id)
             assert store.finish_workflow_run(run_id, "completed", {"review": "private new synthetic result"})
         with pytest.raises(ValueError, match="workflow candidate changed"):
             check_source(candidate)()
@@ -273,7 +273,7 @@ def test_workflow_skill_creation_rechecks_exact_source_after_owner_approval(tmp_
         assert fresh["source_workflow_sha256"] == candidate["source_workflow_sha256"]
         assert fresh["name"] != candidate["name"]
         def replace_successful_outcome(_action):
-            run_id = store.start_workflow_run(workflow_id)
+            run_id = _start_bound_workflow_run(store, workflow_id)
             assert store.finish_workflow_run(run_id, "completed", {"review": "private replacement result"})
             return True
 
@@ -304,7 +304,7 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
                              "payload": {"prompt": "Review the selected local fixture."}, "depends_on": []}]}
     workflow_id = store.save_workflow("Saved local review", definition)
     for _ in range(3):
-        run_id = store.start_workflow_run(workflow_id)
+        run_id = _start_bound_workflow_run(store, workflow_id)
         assert store.finish_workflow_run(run_id, "completed", {"review": "private synthetic result"})
     candidate = service.skill_draft_from_workflow(workflow_id)
     workspace = tmp_path / "workspace"
@@ -358,7 +358,7 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
         stale.value.close()
         assert len(approvals) == 1 and manager.browse() == []
         for _ in range(3):
-            run_id = store.start_workflow_run(workflow_id)
+            run_id = _start_bound_workflow_run(store, workflow_id)
             assert store.finish_workflow_run(run_id, "completed", {"review": "private new result"})
         fresh = service.skill_draft_from_workflow(workflow_id)
         payload.update(name=fresh["name"], description=fresh["description"], instructions=fresh["instructions"],
@@ -388,7 +388,7 @@ def test_skill_candidate_refuses_procedures_it_cannot_faithfully_represent(tmp_p
     try:
         workflow_id = store.save_workflow("Bounded fixture", {"nodes": nodes})
         for _ in range(3):
-            run_id = store.start_workflow_run(workflow_id)
+            run_id = _start_bound_workflow_run(store, workflow_id)
             assert store.finish_workflow_run(run_id, "completed", {})
         with pytest.raises(ValueError, match=error):
             service.skill_draft_from_workflow(workflow_id)
@@ -614,3 +614,34 @@ def test_workforce_skill_candidate_rejects_tool_scope_and_sensitive_instruction(
             service.skill_draft_from_workforce(sensitive_team, saved["tasks"][0]["agent_id"], saved["revision"])
     finally:
         service.close(); store.db.close()
+
+
+def _start_bound_workflow_run(store, workflow_id):
+    from omnix.workflow_proactive import workflow_revision
+    row = store.db.execute("SELECT definition_json FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+    run_id = store.start_workflow_run(workflow_id)
+    store.bind_workflow_run_revision(run_id, workflow_id, workflow_revision(json.loads(row["definition_json"])))
+    return run_id
+
+
+def test_workflow_skill_requires_exact_recorded_run_bindings(tmp_path):
+    store = Store(tmp_path / "bound-skill.sqlite3")
+    try:
+        definition = {"nodes": [{"id": "review", "action": "agent", "payload": {"prompt": "Review fixture"}, "depends_on": []}]}
+        workflow_id = store.save_workflow("Review", definition)
+        for _ in range(3):
+            run_id = store.start_workflow_run(workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {})
+        with pytest.raises(ValueError, match="bound to the current workflow revision"):
+            store.workflow_skill_candidate(workflow_id)
+        for _ in range(3):
+            run_id = _start_bound_workflow_run(store, workflow_id)
+            assert store.finish_workflow_run(run_id, "completed", {})
+        candidate = store.workflow_skill_candidate(workflow_id)
+        assert candidate["completed_runs"] == 3
+        with store.db:
+            store.db.execute("UPDATE events SET detail='{}' WHERE task_id=? AND kind='workflow_run_revision_bound'", (run_id,))
+        with pytest.raises(ValueError, match="bound to the current workflow revision"):
+            store.workflow_skill_candidate(workflow_id)
+    finally:
+        store.db.close()

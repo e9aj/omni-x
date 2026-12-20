@@ -35,6 +35,19 @@ test("portable passage plans omit content and reconstruct from exact original pa
   const restored = await plan.restoreMigrationPassagePlan(decoded, id, sha, async offset => { offsets.push(offset); return page(offset); }, () => true);
   assert.deepEqual(offsets, [0, 4]); assert.equal(restored.note, draft.note);
 });
+
+test("single-page plans retain exact reviewed text and reject changed source passages", async () => {
+  const selected = windows.previewWindowDraft(page(4), [{ index: 1, start: 0, end: 10 }]);
+  const single = { note: selected.note, title: selected.title, pages: [selected] };
+  const encoded = await plan.encodeMigrationPassagePlan(single);
+  const decoded = await plan.decodeMigrationPassagePlan(bytes(encoded));
+  assert.equal(decoded.pages.length, 1);
+  const restored = await plan.restoreMigrationPassagePlan(decoded, id, sha, async offset => page(offset), () => true);
+  assert.equal(restored.note, single.note);
+  await assert.rejects(plan.restoreMigrationPassagePlan(decoded, id, sha, async offset => {
+    const result = page(offset); result.messages[1].text = "Changed source"; return result;
+  }, () => true), /differs/);
+});
 test("rejects malformed, altered, mismatched and cancelled plans", async () => {
   const encoded = await plan.encodeMigrationPassagePlan(draft);
   const envelope = JSON.parse(encoded);

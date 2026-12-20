@@ -112,3 +112,34 @@ def goal_for_settled_descendant(store, job_id):
                 return goal_id, current
             return None
     return None
+
+
+def pause_failed_goal_reconciliation(store, goal_id, root_id):
+    """Pause only the still-bound automatic milestone after reconciliation fails.
+
+    Never alter jobs, evidence or a cursor already advanced by another worker.
+    """
+    with store._lock, store.db:
+        store.db.execute("BEGIN IMMEDIATE")
+        row = store.db.execute("SELECT state,current_step,steps_json FROM goals WHERE id=?", (goal_id,)).fetchone()
+        root = store.db.execute("SELECT state,parent_job_id,policy_json FROM jobs WHERE id=?", (root_id,)).fetchone()
+        if not row or row["state"] != "active" or not root or root["state"] != "completed" or root["parent_job_id"] is not None:
+            return False
+        try:
+            steps = json.loads(row["steps_json"])
+            policy = json.loads(root["policy_json"] or "{}")
+            index = row["current_step"]
+            if type(index) is not int or not isinstance(steps, list) or not 0 <= index < len(steps):
+                return False
+            step = steps[index]
+            if (not isinstance(step, dict) or not isinstance(policy, dict) or policy.get("goal_id") != goal_id
+                    or policy.get("goal_step_id") != step.get("id") or step.get("job_id") != root_id
+                    or step.get("state") not in {"running", "completed"} or not isinstance(step.get("automatic_json_check"), dict)):
+                return False
+        except (TypeError, ValueError):
+            return False
+        now = time.time()
+        store.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
+        store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_continuation_blocked',?,?)",
+                         (goal_id, f"Milestone {index + 1} specialist reconciliation failed; review saved evidence before resuming", now))
+        return True

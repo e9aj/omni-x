@@ -176,7 +176,7 @@ export default function MigrationMultiPageSelection({ path, id, sha, disabled, o
         {confirming && <button type="button" onClick={() => setConfirming(false)}>Cancel import</button>}
         <button type="button" onClick={() => { setDraft(undefined); setReviewed(false); }}>Discard preview</button>
       </>}
-      <MigrationPassagePlanTransfer path={path} id={id} sha={sha} draft={draft} reviewed={reviewed}
+      <MigrationPassagePlanTransfer multiPageOnly path={path} id={id} sha={sha} draft={draft} reviewed={reviewed}
         disabled={disabled || busy} readPage={read} onRestore={(result) => {
           setPage(undefined); setSelections(result.pages.map(page => ({ window: page.window, passages: page.passages })));
           setDraft(result); setReviewed(false); setNotice("");

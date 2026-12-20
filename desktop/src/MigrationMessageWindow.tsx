@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkedMessageWindow, previewWindowDraft, recheckWindowDraft, type MessagePassage, type MigrationMessageWindow, type WindowDraft } from "./migration-message-window";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
@@ -7,6 +7,7 @@ import MigrationWindowSearch from "./MigrationWindowSearch";
 import MigrationMultiPageSelection from "./MigrationMultiPageSelection";
 import type { MultiWindowDraft } from "./migration-multi-window";
 import MigrationLongMessageReview from "./MigrationLongMessageReview";
+import MigrationPassagePlanTransfer from "./MigrationPassagePlanTransfer";
 import type { LongMessageDraft } from "./migration-long-message";
 
 export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport, onImportMulti, onImportFragment }: {
@@ -18,6 +19,8 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   const [windowPage, setWindowPage] = useState<MigrationMessageWindow | null>(null);
   const [passages, setPassages] = useState<MessagePassage[]>([]);
   const [draft, setDraft] = useState<WindowDraft | null>(null);
+  const transferable = useMemo<MultiWindowDraft | undefined>(() => draft ?
+    { note: draft.note, title: draft.title, pages: [draft] } : undefined, [draft]);
   const [reviewed, setReviewed] = useState(false);
   const [reviewPage, setReviewPage] = useState(0);
   const [highestPage, setHighestPage] = useState(0);
@@ -189,6 +192,13 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
         {confirming && <button type="button" onClick={() => setConfirming(false)}>Cancel passage import</button>}
         <button type="button" onClick={clearDraft}>Discard draft preview</button>
       </>}
+      <MigrationPassagePlanTransfer singlePageOnly path={path} id={source.conversation_id} sha={source.source_sha256}
+        draft={transferable} reviewed={reviewed} disabled={disabled || busy} readPage={readPage} onRestore={(result) => {
+          const page = result.pages[0];
+          if (result.pages.length !== 1) { setNotice("This plan spans multiple pages. Open it in cross-page selection."); return; }
+          setWindowPage(page.window); setPassages(page.passages); setDraft(page); setReviewed(false);
+          setReviewPage(0); setHighestPage(0); setConfirming(false); setNotice("Selection restored. Review the exact draft again.");
+        }} />
     </fieldset>
     {notice && <p role="status">{notice}</p>}
   </details>;

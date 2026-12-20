@@ -378,22 +378,26 @@ class TaskService:
 
     def _reconcile_goal_descendant(self, job_id: str) -> None:
         """Wake an opted-in Goal check when its last specialist settles."""
-        from .goal_tree_settlement import goal_for_settled_descendant
+        from .goal_tree_settlement import goal_for_settled_descendant, pause_failed_goal_reconciliation
         try:
             binding = goal_for_settled_descendant(self.store, job_id)
-            if not binding:
-                return
-            goal_id, root_id = binding
+        except Exception:
+            # Ownership could not be established. Recovery can inspect it later.
+            return
+        if not binding:
+            return
+        goal_id, root_id = binding
+        try:
             goal = self.store.advance_goal_after_completed_job(root_id)
             if goal and goal["id"] == goal_id:
-                try:
-                    self._queue_goal_cursor_if_ready(goal)
-                except Exception:
-                    self._pause_blocked_goal_cursor(self.store.get_goal(goal_id))
+                self._queue_goal_cursor_if_ready(goal)
         except Exception:
-            # A failed reconciliation must never alter a settled job or
-            # dispatch a replacement. Restart or explicit Resume can retry.
-            return
+            # A different cursor may have advanced concurrently. Only the
+            # original bound root can be paused by this reconciliation.
+            try:
+                pause_failed_goal_reconciliation(self.store, goal_id, root_id)
+            except Exception:
+                return
 
     def _recover_goal_execution(self) -> None:
         """Resume only goals already explicitly started; never retry uncertain failed calls."""

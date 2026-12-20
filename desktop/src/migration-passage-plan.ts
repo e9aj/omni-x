@@ -1,6 +1,6 @@
 import { noteDigest } from "./migration-batch";
 import { previewMultiWindowDraft, type MultiWindowDraft } from "./migration-multi-window";
-import { checkedMessageWindow, type MessagePassage, type MigrationMessageWindow } from "./migration-message-window";
+import { checkedMessageWindow, previewWindowDraft, type MessagePassage, type MigrationMessageWindow } from "./migration-message-window";
 
 const FORMAT = "omnix-migration-passage-plan";
 const HASH = /^[a-f0-9]{64}$/;
@@ -20,7 +20,7 @@ function validate(raw: unknown): MigrationPassagePlan {
       typeof plan.source_sha256 !== "string" || !HASH.test(plan.source_sha256) ||
       typeof plan.note_sha256 !== "string" || !HASH.test(plan.note_sha256) ||
       !Number.isSafeInteger(plan.position) || plan.position < 0 || plan.position >= 10_000 ||
-      !Array.isArray(plan.pages) || plan.pages.length < 2 || plan.pages.length > 3) throw new Error("Invalid passage plan.");
+      !Array.isArray(plan.pages) || plan.pages.length < 1 || plan.pages.length > 3) throw new Error("Invalid passage plan.");
   let previousOffset = -1, total = 0;
   const pages = plan.pages.map(page => {
     if (!page || Object.keys(page).sort().join(",") !== "offset,passages" ||
@@ -43,9 +43,17 @@ function validate(raw: unknown): MigrationPassagePlan {
   return { source_sha256: plan.source_sha256, position: plan.position, note_sha256: plan.note_sha256, pages };
 }
 
+function rebuildPassageDraft(pages: Parameters<typeof previewMultiWindowDraft>[0]): MultiWindowDraft {
+  if (pages.length === 1) {
+    const page = previewWindowDraft(pages[0].window, pages[0].passages);
+    return { note: page.note, title: page.title, pages: [page] };
+  }
+  return previewMultiWindowDraft(pages);
+}
+
 /** Export only numeric ranges and fingerprints, never text, paths or conversation IDs. */
 export async function encodeMigrationPassagePlan(draft: MultiWindowDraft): Promise<string> {
-  const rebuilt = previewMultiWindowDraft(draft.pages.map(page => ({ window: page.window, passages: page.passages })));
+  const rebuilt = rebuildPassageDraft(draft.pages.map(page => ({ window: page.window, passages: page.passages })));
   if (rebuilt.note !== draft.note || rebuilt.title !== draft.title) throw new Error("The reviewed draft changed.");
   const first = rebuilt.pages[0].window;
   const plan = validate({ source_sha256: first.source_sha256, position: positionOf(first.conversation_id),
@@ -83,7 +91,7 @@ export async function restoreMigrationPassagePlan(input: MigrationPassagePlan, i
     current();
     selections.push({ window, passages: page.passages });
   }
-  const draft = previewMultiWindowDraft(selections);
+  const draft = rebuildPassageDraft(selections);
   if (await noteDigest(draft.note) !== plan.note_sha256) throw new Error("The reconstructed text differs from the reviewed draft.");
   current();
   return draft;

@@ -4,9 +4,9 @@ import { decodeMigrationPassagePlan, encodeMigrationPassagePlan, MIGRATION_PASSA
 import type { MultiWindowDraft } from "./migration-multi-window";
 import type { MigrationMessageWindow } from "./migration-message-window";
 
-export default function MigrationPassagePlanTransfer({ path, id, sha, draft, reviewed, disabled, readPage, onRestore }: {
+export default function MigrationPassagePlanTransfer({ path, id, sha, draft, reviewed, disabled, readPage, onRestore, singlePageOnly = false, multiPageOnly = false }: {
   path: string; id: string; sha: string; draft: MultiWindowDraft | undefined; reviewed: boolean; disabled: boolean;
-  readPage: (offset: number) => Promise<MigrationMessageWindow>; onRestore: (draft: MultiWindowDraft) => void;
+  readPage: (offset: number) => Promise<MigrationMessageWindow>; onRestore: (draft: MultiWindowDraft) => void; singlePageOnly?: boolean; multiPageOnly?: boolean;
 }) {
   const [exportPreview, setExportPreview] = useState<{ draft: MultiWindowDraft; text: string }>();
   const [consent, setConsent] = useState(false);
@@ -59,6 +59,14 @@ export default function MigrationPassagePlanTransfer({ path, id, sha, draft, rev
     try {
       if (!file.size || file.size > MIGRATION_PASSAGE_PLAN_LIMIT) throw new Error("Choose a passage plan of 4 KB or less.");
       const plan = await decodeMigrationPassagePlan(new Uint8Array(await file.arrayBuffer()));
+      if (singlePageOnly && plan.pages.length !== 1) {
+        if (current()) setNotice("Open cross-page selection to recover this multi-page plan.");
+        return;
+      }
+      if (multiPageOnly && plan.pages.length === 1) {
+        if (current()) setNotice("Open the message browser to recover this single-page plan.");
+        return;
+      }
       const result = await restoreMigrationPassagePlan(plan, id, sha, readPage, current);
       if (current()) { setRestorePreview({ context, draft: result }); setNotice("Source and draft fingerprints matched. Review the exact reconstructed text."); }
     } catch {
@@ -66,7 +74,7 @@ export default function MigrationPassagePlanTransfer({ path, id, sha, draft, rev
     } finally { if (ticket === generation.current) setBusy(false); }
   }
   return <details className="candidate">
-    <summary>Export or recover a cross-page passage plan</summary>
+    <summary>Export or recover a passage plan</summary>
     <p className="muted">The unencrypted plan contains export and draft fingerprints, conversation position and selected ranges. It excludes text, titles, paths and conversation IDs. Fingerprints can link identical material. Recovery requires the exact original export and a new text review. Checksums do not authenticate the sender.</p>
     <fieldset disabled={disabled || busy || saving}><legend>Local passage plan</legend>
       <button type="button" disabled={!draft || !reviewed} onClick={() => void prepare()}>Prepare reviewed passage plan</button>

@@ -108,3 +108,69 @@ def test_oversized_tree_requires_review(tmp_path, monkeypatch):
         assert store.get_goal(goal_id)["steps"][0]["automatic_tree_review"] == "unavailable"
     finally:
         service.close(); store.db.close()
+
+
+def test_reconciliation_failure_pauses_exact_bound_goal_without_retry(tmp_path, monkeypatch):
+    store = Store(tmp_path / "reconciliation.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, step_id, root, child = setup_tree(store, service)
+        assert store.finish_job(root, "completed", result='{"status":"ready"}')
+        assert store.finish_job(child, "completed", result="synthetic")
+        def fail(_root):
+            raise RuntimeError("private failure detail")
+        monkeypatch.setattr(store, "advance_goal_after_completed_job", fail)
+        service._reconcile_goal_descendant(child)
+        goal = store.get_goal(goal_id)
+        assert goal["state"] == "paused" and goal["current_step"] == 0
+        assert goal["steps"][0]["id"] == step_id and goal["steps"][0]["job_id"] == root
+        assert store.job(root)["state"] == store.job(child)["state"] == "completed"
+        assert len(store.jobs()) == 2
+        history = store.goal_history(goal_id)
+        assert any(e["kind"] == "goal_continuation_blocked" for e in history)
+        assert all("private failure detail" not in e["detail"] for e in history)
+        service._reconcile_goal_descendant(child)
+        assert len(store.jobs()) == 2
+    finally:
+        service.close(); store.db.close()
+
+
+def test_reconciliation_pause_does_not_change_an_advanced_goal(tmp_path, monkeypatch):
+    from omnix.goal_tree_settlement import pause_failed_goal_reconciliation
+    store = Store(tmp_path / "advanced.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, _, root, child = setup_tree(store, service)
+        assert store.finish_job(root, "completed", result='{"status":"ready"}')
+        assert store.finish_job(child, "completed", result="synthetic")
+        goal = store.advance_goal_after_completed_job(root)
+        service._queue_goal_cursor_if_ready(goal)
+        assert not pause_failed_goal_reconciliation(store, goal_id, root)
+        assert store.get_goal(goal_id)["state"] == "active"
+    finally:
+        service.close(); store.db.close()
+
+
+def test_reconciliation_failure_does_not_pause_a_concurrently_advanced_cursor(tmp_path, monkeypatch):
+    store = Store(tmp_path / "race.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, _, root, child = setup_tree(store, service)
+        assert store.finish_job(root, "completed", result='{"status":"ready"}')
+        assert store.finish_job(child, "completed", result="synthetic")
+        advance = store.advance_goal_after_completed_job
+        def advance_then_fail(job_id):
+            goal = advance(job_id)
+            store.auto_verify_goal_result(goal["id"])
+            raise RuntimeError("synthetic concurrent failure")
+        monkeypatch.setattr(store, "advance_goal_after_completed_job", advance_then_fail)
+        service._reconcile_goal_descendant(child)
+        goal = store.get_goal(goal_id)
+        assert goal["state"] == "active" and goal["current_step"] == 1
+        assert goal["steps"][1]["state"] == "pending" and not goal["steps"][1].get("job_id")
+        assert len(store.jobs()) == 2
+    finally:
+        service.close(); store.db.close()

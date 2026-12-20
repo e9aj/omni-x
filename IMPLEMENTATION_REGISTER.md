@@ -1394,3 +1394,9 @@ The exact 97a4dfe local Python run recorded 2674 passed, 51 skipped and one fail
 ### 20 December 2026 - Native activation-context comparison
 
 The hosted-only native probe now compares the fixed Python DLL load with a separate creation and release of its embedded activation context. It never activates the context or changes worker permissions. Both probes linked locally with kernel32-only imports and 11 focused tests passed. The earlier File I/O trace showed matching DLL read completions and no decisive loader error. The hosted comparison remains unverified; production isolation stays disabled.
+
+### 20 December 2026 - Reviewed evidence and recovery journeys
+
+Guardian report receipts now page in bounded snapshots and support same-target, same-format comparisons across pages without opening report content. Goal specialist reconciliation pauses only its exact bound milestone on failure. Workflow-derived skill candidates require three successful runs bound to the current saved revision. AI Migration can export and recover single-page passage plans against the exact source, with fresh review. Goal allowance previews validate charged counters and settled-task totals; adaptive comparisons explain insufficient cohorts and Screen descriptions can copy reviewed plain text.
+
+The combined focused Python run passed 34 tests with one skipped. Passage-plan and Guardian checks and TypeScript passed. The exact 7a0d0fb frontend suite passed 321 checks with a production build and startup and Markdown checks. Hosted validation and the newer full-suite results remain pending. No isolation permissions or production release settings changed.

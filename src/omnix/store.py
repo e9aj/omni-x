@@ -3753,9 +3753,20 @@ class Store:
         runs = self.db.execute("SELECT id,state,finished FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC,id DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
         if len(runs) != 3 or any(run["state"] != "completed" for run in runs):
             raise ValueError("skill candidate requires three consecutive completed runs since the latest workflow edit")
+        from .workflow_proactive import workflow_revision
+        definition = json.loads(row["definition_json"])
+        revision = workflow_revision(definition)
+        expected_binding = {"workflow_id": workflow_id, "revision": revision, "updated": row["updated"]}
+        for run in runs:
+            bindings = self.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workflow_run_revision_bound' LIMIT 2", (run["id"],)).fetchall()
+            try:
+                if len(bindings) != 1 or json.loads(bindings[0]["detail"]) != expected_binding:
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("skill candidate requires three consecutive runs bound to the current workflow revision") from None
         return {"name": row["name"], "definition": json.loads(row["definition_json"]),
                 "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3,
-                "outcome_sha256": hashlib.sha256(json.dumps([dict(run) for run in runs],
+                "outcome_sha256": hashlib.sha256(json.dumps([expected_binding, [dict(run) for run in runs]],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
 
     @_locked

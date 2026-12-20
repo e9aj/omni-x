@@ -951,3 +951,9 @@ The new scripts/benchmark_backend_startup.py measures isolated fresh and reused 
 ### Local Nemotron admission correction
 
 Loopback catalogue discovery remains available in non-FREE mode. Inference now requires explicit paid-use configuration because a local service may forward requests. Local endpoints no longer qualify as verified zero-cost routes for Council or shared-budget execution. Focused synthetic endpoint, routing and catalogue tests passed.
+
+### 20 December 2026 — targeted skill verification and provider admission
+
+Skill discovery now filters package names before hashing and exact-name inspection avoids rechecking unrelated packages. Selected packages still undergo full manifest and content verification. Five alternating synthetic samples with 16 packages measured median 559.0 ms for the previous full scan and 7.7 ms for targeted selection, with 288 and 3 package snapshots respectively. Outputs matched. Repeat with scripts/benchmark_skill_context.py. This is a local synthetic context-selection benchmark.
+
+Model probes now require a freshly discovered, unambiguous free catalogue entry, use catalogue capabilities and bound output to 64 tokens. Direct provider inference enforces Strict Free for both streaming and complete requests. Focused provider and skill tests passed. Exact 46cef62 passed 1,714 Python tests with 47 skipped and frontend typecheck, build and tests. Exact fb82136 hosted validation is pending.

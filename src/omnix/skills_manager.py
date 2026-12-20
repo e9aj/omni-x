@@ -241,7 +241,12 @@ class SkillsManager:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def browse(self) -> list[SkillRecord]:
+    @staticmethod
+    def _matches_prompt(name: str, tokens: set[str]) -> bool:
+        parts = set(name.lower().replace("_", "-").split("-"))
+        return name.lower() in tokens or bool(tokens & parts)
+
+    def browse(self, *, only_name: str | None = None, relevant_tokens: set[str] | None = None) -> list[SkillRecord]:
         records: dict[str, SkillRecord] = {}
         for root in skill_roots(self.workspace):
             if not root.exists():
@@ -249,6 +254,12 @@ class SkillsManager:
             source = "hermes-optional" if "optional-skills" in root.parts else ("hermes-bundled" if "hermes" in str(root).lower() else "omnix-custom")
             for marker in root.rglob("SKILL.md"):
                 name = marker.parent.name
+                # Limit expensive package snapshots to the requested names.
+                # Selected packages are still fully hashed and rechecked.
+                if only_name is not None and name != only_name:
+                    continue
+                if relevant_tokens is not None and not self._matches_prompt(name, relevant_tokens):
+                    continue
                 if name in records:
                     continue
                 state = self.state.get(name, {})
@@ -369,7 +380,7 @@ class SkillsManager:
         return self.create_draft(name, description, instructions, approved, source_check=checked_source)
 
     def inspect(self, name: str) -> dict[str, Any]:
-        record = next((item for item in self.browse() if item.name == name), None)
+        record = next((item for item in self.browse(only_name=name) if item.name == name), None)
         if record is None:
             raise KeyError(f"unknown skill: {name}")
         return {"name": name, **_package_snapshot(Path(record.path))}
@@ -431,8 +442,10 @@ class SkillsManager:
         blocks: list[str] = []
         loaded: list[str] = []
         skipped: list[dict[str, str]] = []
-        for item in self.browse():
+        for item in self.browse(relevant_tokens=tokens):
             if not item.enabled:
+                continue
+            if not self._matches_prompt(item.name, tokens):
                 continue
             try:
                 reviewed = self.inspect(item.name)
@@ -444,9 +457,6 @@ class SkillsManager:
                     or self.state[item.name].get("reviewed_manifest") != reviewed["manifest"]
                     or reviewed["external_skill_references"]):
                 skipped.append({"name": item.name, "reason": "review"})
-                continue
-            skill_tokens = set(item.name.lower().replace("_", "-").split("-"))
-            if item.name.lower() not in tokens and not (tokens & skill_tokens):
                 continue
             meta = _metadata(reviewed["content"])
             denied = [permission for permission in meta["permissions"] if permission not in allowed]

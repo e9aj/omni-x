@@ -517,3 +517,9 @@ Microsoft offers a [90-day Windows 11 Enterprise evaluation](https://www.microso
 ### Local inference cost boundary
 
 A numeric loopback address does not prove a service is free or local-only. Local Nemotron inference now fails closed without paid-use authorisation, including direct provider calls. Endpoint identity and downstream costs remain unverified. Strict Free and tool calling remain blocked.
+
+### 20 December 2026 — admission and skill verification
+
+High risk remains open for production Windows worker isolation. The corrected diagnostic paths in 3b4b511 require hosted validation. Restricted execution remains disabled. The three-second packaged cold-start target remains unverified.
+
+Ambiguous or malformed gateway model identifiers are excluded from the free catalogue. Probes use the latest verified catalogue and direct Strict Free inference rejects unverified routes. Gateway pricing still depends on the configured service reporting accurately. Skill selection avoids hashing unrelated packages while rechecking selected packages against their approved manifests. No new dependencies, credential access or external inference were used for validation.

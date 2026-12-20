@@ -12,6 +12,7 @@ import shutil
 import subprocess
 
 try:
+    from .check_lpac_credential_manager import check_credential_manager_candidate
     from .check_lpac_experimental_core import digest, host_load_control
     from .check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
                                                 report_boundary_failure, verify_copy_identity)
@@ -23,6 +24,7 @@ try:
     from .run_lpac_minimal_worker_probe import check_candidate
     from .verify_packaged_isolated_worker import verify_archive
 except ImportError:
+    from check_lpac_credential_manager import check_credential_manager_candidate
     from check_lpac_experimental_core import digest, host_load_control
     from check_lpac_candidate_boundaries import (check_candidate_rejections, check_instrumented_candidate,
                                                report_boundary_failure, verify_copy_identity)
@@ -161,6 +163,14 @@ def main() -> None:
     isolated_copy = copies[1][1]
     run_stage("verify_archive", lambda: verify_archive(isolated_copy / "omnix-isolated-worker.exe"))
     run_stage("host_control", lambda: host_load_control(args.destination / "_internal" / "python313.dll"))
+    # This checks only a new session-scoped synthetic marker against the
+    # suspended candidate tokens. It cannot establish in-process vault access.
+    try:
+        credential_manager_ok = check_credential_manager_candidate(isolated_copy)
+    except Exception:
+        # The hosted diagnostic must never emit native exception text or paths.
+        credential_manager_ok = False
+    print(f"Hosted synthetic Credential Manager impersonation: result={'passed' if credential_manager_ok else 'unavailable_or_failed'}")
     env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(args.destination), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     # Run both even when the legacy full-backend controls fail.
@@ -193,7 +203,7 @@ def main() -> None:
             os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = previous
     print(f"Experimental no-DLL-manifest workers: legacy={'passed' if legacy else 'failed'} "
           f"isolated={'passed' if isolated_ok else 'failed'}")
-    if not signed_ok or not backend_ok or not legacy or not isolated_ok:
+    if not credential_manager_ok or not signed_ok or not backend_ok or not legacy or not isolated_ok:
         raise SystemExit("experimental actual worker checks failed")
 
 

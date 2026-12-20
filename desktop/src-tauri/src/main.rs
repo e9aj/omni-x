@@ -2,6 +2,7 @@
 
 mod screen_png_export;
 mod local_file_export;
+mod studio_markdown_export;
 mod workspace_profile_export;
 mod unsent_draft_export;
 mod migration_markdown_export;
@@ -4445,6 +4446,7 @@ fn main() {
             workspace_profile_export::save_workspace_profile_export,
             migration_markdown_export::save_reviewed_migration_markdown,
             skill_markdown_export::save_reviewed_skill_markdown,
+            studio_markdown_export::save_reviewed_studio_markdown,
             guardian_markdown_export::save_reviewed_guardian_markdown,
             migration_source_picker::pick_migration_source,
             meeting_json_export::save_reviewed_meeting_json,

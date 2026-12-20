@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { readStudioMarkdown, studioMarkdownFilename, studioMarkdownSnapshot, type LocalStudioMarkdown } from "./studio-local-markdown";
+import { readStudioMarkdown, studioMarkdownSnapshot, type LocalStudioMarkdown } from "./studio-local-markdown";
+import { saveStudioMarkdown } from "./save-studio-markdown";
 
 export function StudioLocalMarkdown({ title, content, disabled, onStage }: {
   title: string; content: string; disabled: boolean; onStage: (content: string, title: string) => boolean;
@@ -9,6 +10,7 @@ export function StudioLocalMarkdown({ title, content, disabled, onStage }: {
   const [exported, setExported] = useState<LocalStudioMarkdown>();
   const [importReviewed, setImportReviewed] = useState(false);
   const [exportReviewed, setExportReviewed] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const exportCurrent = !!exported && exported.title === title.trim() && exported.content === content;
   async function select(file?: File) {
@@ -30,13 +32,14 @@ export function StudioLocalMarkdown({ title, content, disabled, onStage }: {
     try { setExported(studioMarkdownSnapshot(title, content)); setExportReviewed(false); setNotice("Review the exact draft body and filename before downloading."); }
     catch (error) { setExported(undefined); setNotice(String(error)); }
   }
-  function download() {
-    if (!exported || !exportCurrent || !exportReviewed || disabled) return;
-    const url = URL.createObjectURL(new Blob([exported.content], { type: "text/markdown;charset=utf-8" }));
+  async function download() {
+    if (!exported || !exportCurrent || !exportReviewed || disabled || saving) return;
+    setSaving(true); setExportReviewed(false);
     try {
-      const link = document.createElement("a"); link.href = url; link.download = studioMarkdownFilename(exported.title); link.click();
-    } finally { URL.revokeObjectURL(url); }
-    setExportReviewed(false); setNotice("Download requested for the reviewed Markdown body.");
+      const saved = await saveStudioMarkdown("draft", exported.content);
+      setNotice(saved ? "Reviewed draft saved as a new local file." : "Draft export cancelled.");
+    } catch (error) { setNotice(String(error)); }
+    finally { setSaving(false); }
   }
   return <section className="candidate" aria-label="Local Studio Markdown files">
     <h3>Local Markdown files</h3>
@@ -49,9 +52,9 @@ export function StudioLocalMarkdown({ title, content, disabled, onStage }: {
       <button type="button" disabled={disabled} onClick={() => { generation.current++; setImported(undefined); setImportReviewed(false); setNotice("Import discarded."); }}>Discard import</button></>}
     <button type="button" disabled={disabled || !content.trim()} onClick={prepare}>Prepare draft export</button>
     {exportCurrent && exported && <><label>Exact export body<textarea className="document-preview" readOnly rows={8} value={exported.content} /></label>
-      <p>Filename {studioMarkdownFilename(exported.title)}</p>
+      <p>Suggested filename omnix-studio-draft.md. Choose a new local file in the save dialogue.</p>
       <label className="checkbox-row"><input type="checkbox" checked={exportReviewed} disabled={disabled} onChange={(event) => setExportReviewed(event.target.checked)} /> I reviewed the export and its private details.</label>
-      <button type="button" disabled={disabled || !exportReviewed} onClick={download}>Download reviewed draft body</button></>}
+      <button type="button" disabled={disabled || saving || !exportReviewed} onClick={() => void download()}>Save reviewed draft body</button></>}
     {exported && !exportCurrent && <p role="status">The draft changed. Prepare a new export.</p>}
     {notice && <p role="status">{notice}</p>}
   </section>;

@@ -5,6 +5,7 @@ import { readMigrationRecovery } from "./migration-recovery";
 import { readMarkdownRecovery } from "./markdown-migration-recovery";
 
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type StorageProvider = () => RecoveryStorage;
 export type RecoveryFeature = "screen" | "studio" | "migration";
 
 export function recoveryFeature(section: string, selection: string): RecoveryFeature | null {
@@ -19,23 +20,23 @@ function readSafely<T>(read: () => T, fallback: T, issue: string): { value: T; i
   catch { return { value: fallback, issue }; }
 }
 
-export function loadScreenRecovery(storage: RecoveryStorage) {
-  return readSafely(() => readScreenNoteRecovery(storage), [],
+export function loadScreenRecovery(storage: StorageProvider) {
+  return readSafely(() => readScreenNoteRecovery(storage()), [],
     "Screen note recovery metadata could not be read. Review Brain before clearing it; new Screen note creation is paused.");
 }
 
-export function loadStudioRecovery(storage: RecoveryStorage) {
-  return readSafely(() => readMatrixRecovery(storage), [],
+export function loadStudioRecovery(storage: StorageProvider) {
+  return readSafely(() => readMatrixRecovery(storage()), [],
     "Matrix recovery metadata could not be read. New matrix saves are paused.");
 }
 
-export function loadMigrationRecovery(storage: RecoveryStorage) {
+export function loadMigrationRecovery(storage: StorageProvider) {
   return {
-    plan: readSafely(() => readMigrationSelectionPlan(storage), null,
+    plan: readSafely(() => readMigrationSelectionPlan(storage()), null,
       "Saved selection plan could not be read. Clear it explicitly before saving another."),
-    conversation: readSafely(() => readMigrationRecovery(storage), [],
+    conversation: readSafely(() => readMigrationRecovery(storage()), [],
       "Conversation recovery metadata could not be read. Inspect Brain before clearing it; new imports are paused."),
-    markdown: readSafely(() => readMarkdownRecovery(storage), [],
+    markdown: readSafely(() => readMarkdownRecovery(storage()), [],
       "Markdown recovery metadata could not be read. Inspect Brain before clearing it; new Markdown imports are paused."),
   };
 }

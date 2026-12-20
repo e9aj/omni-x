@@ -1136,21 +1136,21 @@ export function App() {
     const loaded = recoveryLoadedRef.current;
     let changed = false;
     if (activeRecoveryFeature === "screen" && !loaded.screen) {
-      const result = loadScreenRecovery(localStorage);
+      const result = loadScreenRecovery(() => localStorage);
       setScreenNoteUnconfirmed(result.value);
       setScreenNoteRecoveryIssue(result.issue);
       loaded.screen = true;
       changed = true;
     }
     if (activeRecoveryFeature === "studio" && !loaded.studio) {
-      const result = loadStudioRecovery(localStorage);
+      const result = loadStudioRecovery(() => localStorage);
       setMatrixUnconfirmed(result.value);
       setMatrixRecoveryIssue(result.issue);
       loaded.studio = true;
       changed = true;
     }
     if (activeRecoveryFeature === "migration" && !loaded.migration) {
-      const result = loadMigrationRecovery(localStorage);
+      const result = loadMigrationRecovery(() => localStorage);
       setMigrationSelectionPlan(result.plan.value);
       setMigrationPlanIssue(result.plan.issue);
       setMigrationUnconfirmedNotes(result.conversation.value);

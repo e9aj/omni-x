@@ -6,7 +6,10 @@ import ts from 'typescript';
 async function moduleUrl(name, replacements = {}) {
   const source = await readFile(new URL(`../src/${name}.ts`, import.meta.url), 'utf8');
   let javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  for (const [specifier, url] of Object.entries(replacements)) javascript = javascript.replaceAll(JSON.stringify(specifier), JSON.stringify(url));
+  for (const [specifier, url] of Object.entries(replacements)) {
+    const base = specifier.replace(/\.ts$/, '');
+    for (const name of [base, `${base}.ts`]) javascript = javascript.replaceAll(JSON.stringify(name), JSON.stringify(url));
+  }
   return `data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`;
 }
 const redaction = await moduleUrl('screen-redaction');

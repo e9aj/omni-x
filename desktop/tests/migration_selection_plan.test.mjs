@@ -8,7 +8,7 @@ const compile = (source) => ts.transpileModule(source, options).outputText;
 const url = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const batch = url(compile(await readFile(new URL('../src/migration-batch.ts', import.meta.url), 'utf8')));
 const source = (await readFile(new URL('../src/migration-selection-plan.ts', import.meta.url), 'utf8'))
-  .replace('"./migration-batch"', JSON.stringify(batch));
+  .replace(/"\.\/migration-batch(?:\.ts)?"/g, JSON.stringify(batch));
 const { makeMigrationSelectionPlan, readMigrationSelectionPlan, writeMigrationSelectionPlan, restoreMigrationSelectionPlan } = await import(url(compile(source)));
 const hash = 'a'.repeat(64);
 const item = (position) => ({ id: `private-id@${position}`, title: 'Private title', preview: 'Private preview',

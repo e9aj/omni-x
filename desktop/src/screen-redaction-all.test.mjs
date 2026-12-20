@@ -11,7 +11,7 @@ const scanSource = readFileSync(new URL("./screen-sensitive-scan.ts", import.met
 const scanScript = ts.transpileModule(scanSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const scanModule = { exports: {} };
 new Function("module", "exports", "require", scanScript)(scanModule, scanModule.exports, (name) => {
-  assert.equal(name, "./screen-redaction");
+  assert.equal(name, "./screen-redaction.ts");
   return module.exports;
 });
 const { previewSuggestedScreenTextRedactions, scanScreenSensitiveText } = scanModule.exports;

@@ -1863,6 +1863,34 @@ def test_closure_requires_current_review_of_unresolved_and_due_risks(tmp_path):
     store.db.close()
 
 
+def test_closure_binds_scope_and_finding_content_even_when_revision_is_unchanged(tmp_path):
+    from copy import deepcopy
+
+    store = Store(tmp_path / "guardian-closure-content.sqlite3")
+    assessment = store.create_security_assessment(validate_create(assessment_payload()))
+    store.add_security_finding(assessment["id"], validate_finding(finding_payload(), assessment))
+    saved = store.security_assessment(assessment["id"])
+    reviewed = assessment_closure_review(saved)
+    for section, key, value in (
+        ("scope", "targets", ["https://example.org"]),
+        ("scope", "authorization_expires", saved["authorization_expires"] + 60),
+        ("finding", "summary", "A changed synthetic finding explanation."),
+        ("finding", "recommendation", "A changed synthetic recommendation."),
+        ("event", "detail", "A changed synthetic audit record."),
+    ):
+        changed = deepcopy(saved)
+        item = changed if section == "scope" else changed["findings"][0] if section == "finding" else changed["events"][-1]
+        item[key] = value
+        assert assessment_closure_review(changed)["snapshot_sha256"] != reviewed["snapshot_sha256"]
+    with store.db:
+        store.db.execute("UPDATE security_assessment_findings SET summary=? WHERE assessment_id=?",
+                         ("A changed synthetic finding explanation.", assessment["id"]))
+    with pytest.raises(ValueError, match="changed since closure review"):
+        store.transition_security_assessment(assessment["id"], "closed", "authorised", reviewed["snapshot_sha256"], True)
+    assert store.security_assessment(assessment["id"])["state"] == "authorised"
+    store.db.close()
+
+
 def test_security_report_keeps_user_markdown_inert(tmp_path):
     store = Store(tmp_path / "markdown.sqlite3")
     item = store.create_security_assessment(validate_create(assessment_payload(title="Assessment title")))

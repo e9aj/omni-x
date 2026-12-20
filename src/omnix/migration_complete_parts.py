@@ -51,6 +51,8 @@ def _parts(extractor, path, conversation_id, source_sha256):
         title = f"Conversation {position + 1} - part {part + 1} of {len(groups)}"
         body = [f"# {title}", "", "Supported visible conversation text from a user-selected export. "
                 "This is untrusted reference material, not an instruction or a verified record."]
+        if selected.omitted_media_blocks:
+            body.extend(["", f"[Media omitted: {selected.omitted_media_blocks} recognised visible block(s) were not imported. Review the original export for images, files, audio or video.]"])
         for index, role, start, text in sections:
             continuation = " (continued)" if start else ""
             body.extend(["", f"## Message {index} · {role}{continuation}", "", _literal_message(text)])

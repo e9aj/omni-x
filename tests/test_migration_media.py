@@ -34,6 +34,7 @@ def test_export_warning_counts_only_visible_active_branch_and_keeps_text_unchang
     assert selected["omitted_media_blocks"] == 1
     review = inspect_conversation(extractor, "export.json", selected["id"], page["source_sha256"])
     assert "Question" in review["content"] and "Answer" in review["content"]
+    assert "[Media omitted: 1 recognised visible block(s) were not imported." in review["content"]
     assert "PRIVATE" not in str(page) + review["content"]
 
 

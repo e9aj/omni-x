@@ -1913,14 +1913,22 @@ def assessment_closure_review(assessment: dict, *, as_of: date | None = None) ->
     last_event_id = events[-1].get("id", 0) if events else 0
     if isinstance(last_event_id, bool) or not isinstance(last_event_id, int) or last_event_id < 0:
         raise ValueError("assessment closure audit revision is invalid")
+    # Bind the decision to the actual scope, findings and supporting records.
+    # Only the aggregate digest is returned or recorded in the closure event.
     metadata = {"id": assessment["id"], "state": assessment["state"], "updated": assessment["updated"],
                 "as_of_utc": worklist["as_of_utc"], "last_event_id": last_event_id,
-                "findings": [{"id": item["id"], "state": item["state"], "severity": item["severity"],
-                              "updated": item["updated"],
-                              "remediation_due": (item.get("remediation") or {}).get("due_date"),
-                              "risk_review_due": (item.get("risk_acceptance") or {}).get("review_due_date")}
-                             for item in findings]}
-    digest = hashlib.sha256(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+                "scope": {key: assessment.get(key) for key in
+                          ("title", "engagement", "targets", "methods", "authorization_expires")},
+                "findings": [{key: item.get(key) for key in
+                              ("id", "title", "state", "severity", "target", "source", "summary",
+                               "recommendation", "updated", "remediation", "risk_acceptance", "latest_retest")}
+                             for item in findings],
+                "events": events}
+    try:
+        encoded = json.dumps(metadata, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError("assessment closure evidence is invalid") from exc
+    digest = hashlib.sha256(encoded).hexdigest()
     return {"assessment_id": assessment["id"], "state": assessment["state"], "updated": assessment["updated"],
             "as_of_utc": worklist["as_of_utc"], "snapshot_sha256": digest,
             "total_findings": len(findings), "unresolved_count": worklist["unresolved_count"],

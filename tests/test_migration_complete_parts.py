@@ -62,3 +62,21 @@ def test_limits_and_invalid_positions_fail_without_writing(tmp_path):
     extractor, digest = export(tmp_path, [("user", "x", {})])
     with pytest.raises(ConversationImportError):
         inspect_complete_part(extractor, "export.json", "fixture@0", digest, 1)
+
+
+def test_each_saved_complete_part_discloses_omitted_media(tmp_path):
+    export(tmp_path, [("user", "Visible question", {})])
+    source = tmp_path / "export.json"
+    rows = json.loads(source.read_text(encoding="utf-8"))
+    rows[0]["mapping"]["0"]["message"]["content"]["parts"].append(
+        {"type": "image", "asset_pointer": "PRIVATE synthetic pointer"})
+    raw = json.dumps(rows).encode("utf-8")
+    source.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    extractor = DocumentExtractor(tmp_path)
+    reviewed = inspect_complete_part(extractor, "export.json", "fixture@0", digest, 0)
+    assert "[Media omitted: 1 recognised visible block(s) were not imported." in reviewed["content"]
+    assert "PRIVATE synthetic pointer" not in reviewed["content"]
+    saved = import_complete_part(extractor, MarkdownVault(tmp_path / "vault"), "export.json", "fixture@0",
+                                 digest, 0, reviewed["note_sha256"], "part-with-media.md")
+    assert (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8") == reviewed["content"]

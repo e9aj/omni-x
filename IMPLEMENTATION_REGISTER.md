@@ -1356,3 +1356,11 @@ Adaptive trials reject empty completed results. Migration coverage identifies me
 The exact ae53ee3 local Python suite passed with provider-process checks enabled. Collection found 2,722 tests. Rust passed 50 tests with one ignored and Clippy passed. The local frontend suite passed 317 checks, and the production build, typecheck, Markdown and startup-bundle checks passed. Later Guardian retest changes passed focused tests.
 
 The packaged Goal journey now previews and explicitly approves the current checkpoint before starting. Its previous button label was obsolete. The full 563713b Python run exposed a Goal test scheduler race; the fixture now controls its own claim and stop transitions and passed ten independent runs. The Python 3.11 comparison is an optional hosted diagnostic after repeated comparisons, while actual packaged LPAC gates remain mandatory.
+
+### 20 December 2026 - closure evidence and portable migration notes
+
+Guardian closure snapshots now bind the saved assessment scope, finding content, remediation and retest records, and the bounded audit window. A changed record invalidates the review even when its timestamp is unchanged. The API returns only the aggregate digest and counts. The focused assessment suite passed 92 tests.
+
+AI Migration saved notes now retain a count-only warning for recognised visible media omitted from ordinary and complete-conversation imports. Media content remains excluded. The focused migration suite passed 51 tests.
+
+At 730b905, Security passed and the Linux CI jobs passed. Windows CI and packaged Windows validation were still running at review. The production LPAC gate remains disabled.

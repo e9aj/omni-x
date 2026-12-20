@@ -844,3 +844,7 @@ P0-06 remains open. The hosted comparison found no consistent improvement from b
 Guardian retest recording now requires unexpired authorisation and uninterrupted approval of the exact remediation plan, including change-and-revert history. The desktop suppresses stale reviews and the backend independently checks them. Focused tests passed. These records remain owner-attested and unverified.
 
 The Python 3.11 comparison is opt-in diagnostic work. The actual packaged worker, Guardian and protocol isolation gates remain mandatory. P0-05 and P0-06 remain open.
+
+### 20 December 2026 - Guardian closure evidence
+
+The reviewed closure digest now covers scope, finding content, remediation, retest and bounded audit records. A same-timestamp change invalidates the review. Only a digest and counts are returned or stored in the closure acknowledgement. The focused assessment suite passed 92 tests. This is local record integrity, not independent verification of remediation. Production LPAC isolation remains unverified and disabled.

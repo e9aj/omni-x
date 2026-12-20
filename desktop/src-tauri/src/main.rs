@@ -1930,7 +1930,7 @@ blocking_backend_command! {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
             source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
-            offset > 100_000 || offset % 4 != 0 {
+            offset > 100_000 || !offset.is_multiple_of(4) {
             return Err("visible message review request is invalid".into());
         }
         request(&state, "GET", &format!("/v1/brain/import/conversations/message-window?path={}&conversation_id={}&source_sha256={}&offset={}",

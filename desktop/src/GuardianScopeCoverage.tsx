@@ -2,8 +2,11 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
 import { parseGuardianScopeCoverage, type GuardianScopeCoverage } from "./guardian-scope-coverage";
+import GuardianScopeGapPlanning from "./GuardianScopeGapPlanning";
 
-export function GuardianScopeCoverageReview({ assessment, disabled }: { assessment: SecurityAssessment; disabled: boolean }) {
+export function GuardianScopeCoverageReview({ assessment, disabled, onStage }: {
+  assessment: SecurityAssessment; disabled: boolean; onStage: (text: string) => boolean;
+}) {
   const [review, setReview] = useState<GuardianScopeCoverage | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +30,9 @@ export function GuardianScopeCoverageReview({ assessment, disabled }: { assessme
       <ul>{current.rows.map((row) => <li key={`${row.target}:${row.method}`}>
         {row.target} · {row.method.replaceAll("_", " ")} · {row.recorded === 0 ? "No saved activity" : `${row.recorded} saved activity record(s)`}
         {row.partial > 0 && ` · ${row.partial} partial`}{row.unverified_imports > 0 && ` · ${row.unverified_imports} unverified import(s)`}
-      </li>)}</ul></>}
+      </li>)}</ul>
+      <GuardianScopeGapPlanning assessment={assessment} coverage={current} disabled={disabled} onStage={onStage} />
+    </>}
     <p role="status">{notice}</p>
   </section>;
 }

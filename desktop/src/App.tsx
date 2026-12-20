@@ -145,6 +145,7 @@ const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
+const MigrationBatchAudit = lazy(() => import("./MigrationBatchAudit"));
 const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
@@ -1079,6 +1080,7 @@ export function App() {
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
   const [migrationBatchImportedPaths, setMigrationBatchImportedPaths] = useState<string[]>([]);
+  const [migrationBatchAudit, setMigrationBatchAudit] = useState<{ sourcePath: string; sourceHash: string; receipts: import("./migration-batch-audit").MigrationBatchReceipt[] }>();
   const [initialMigrationRecovery] = useState(() => {
     try { return { notes: readMigrationRecovery(localStorage), issue: "" }; }
     catch { return { notes: [] as UnconfirmedMigrationNote[], issue: "Conversation recovery metadata could not be read. Inspect Brain before clearing it; new imports are paused." }; }
@@ -4391,6 +4393,11 @@ export function App() {
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => !result.imported.some((entry) => entry.path === item.path)), ...result.imported.map((entry) => ({ path: entry.path, size: entry.size, updated: Date.now() / 1000 }))]);
       setMigrationBatchImportedPaths(result.imported.map((item) => item.path));
+      setMigrationBatchAudit({ sourcePath: migrationPath.trim(), sourceHash: migrationSourceHash,
+        receipts: result.imported.map((entry) => {
+          const receipt = migrationBatchReviewed.find((item) => item.conversation_id === entry.conversation_id && item.source_sha256 === migrationSourceHash)!;
+          return { path: entry.path, ...receipt };
+        }) });
       setMigrationBatchSelected((items) => items.filter((selected) => !result.imported.some((entry) => entry.conversation_id === selected.id)));
       setMigrationBatchReviewed((items) => items.filter((receipt) => !result.imported.some((entry) => entry.conversation_id === receipt.conversation_id)));
       setMigrationBatchStatus(result.complete
@@ -7899,6 +7906,8 @@ export function App() {
                 {migrationBatchConfirming && <div className="candidate" role="group" aria-label="Confirm selected conversation batch import"><p className="muted">{migrationBatchStatus}</p><ol>{plannedBatchConversations().map((item) => <li key={item.conversation_id}>{item.title} → {item.destination}</li>)}</ol><button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue || migrationUnconfirmedNotes.length + plannedBatchConversations().length > 20 || !migrationSourceVerified || plannedBatchConversations().length < 1 || !migrationDestinationsAvailable(plannedBatchConversations().map((item) => item.destination), migrationUnconfirmedNotes) || reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== migrationBatchSelected.length} onClick={() => void importSelectedConversationBatch(true)}>Confirm import of selected conversations</button><button type="button" disabled={migrationBusy} onClick={() => { setMigrationBatchConfirming(false); setMigrationBatchStatus("Batch import cancelled. No notes were created by this action."); }}>Cancel batch import</button></div>}
                 {migrationBatchStatus && !migrationBatchConfirming && <p role="status" aria-live="polite">{migrationBatchStatus}</p>}
                 {migrationBatchImportedPaths.map((path) => <button type="button" key={path} disabled={!status.connected} onClick={() => void openNote(path)}>Open imported note {path}</button>)}
+                {!!migrationBatchImportedPaths.length && migrationBatchAudit && migrationBatchAudit.sourcePath === migrationPath.trim() && migrationBatchAudit.sourceHash === migrationSourceHash && <Suspense fallback={<p role="status">Loading batch verification…</p>}><MigrationBatchAudit
+                  sourcePath={migrationBatchAudit.sourcePath} sourceHash={migrationBatchAudit.sourceHash} receipts={migrationBatchAudit.receipts} disabled={!status.connected || migrationBusy} /></Suspense>}
               </details>}
             </section>
             <section className="candidate" aria-label="Markdown and Obsidian knowledge import">

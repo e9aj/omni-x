@@ -23,7 +23,7 @@ export default function NemotronLocalEndpoint({ onSaved }: { onSaved: () => void
 
   return <section aria-label="Local Nemotron endpoint" className="provider-credential-manager">
     <h3>Local Nemotron endpoint</h3>
-    <p className="muted">Enter a numeric loopback HTTP address with an explicit port and /v1. No API key is sent. The service may forward data or incur costs, so verify its identity, licence and configuration before use. Tool calling and Strict Free are disabled.</p>
+    <p className="muted">Enter a numeric loopback HTTP address with an explicit port and /v1. No API key is sent. The service may forward data or incur costs, so verify its identity, licence and configuration before use. Inference requires explicit paid-use authorisation in configuration. Catalogue review remains available. Tool calling and Strict Free are disabled.</p>
     <form onSubmit={(event) => {
       event.preventDefault();
       const reviewed = endpoint.trim();

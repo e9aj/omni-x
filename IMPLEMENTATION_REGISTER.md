@@ -947,3 +947,7 @@ Gateway rejection messages retain specific Strict Free and paid-use reasons. Goa
 Exact 688a10d passed 1,700 Python tests with 47 skipped, frontend typechecking, production build and all source frontend tests. Rust tests passed 29 with one ignored, and Clippy passed using the compile-only bundle configuration. The complete Bandit gate passed at a799e15. A later batch adds reviewed Screen text checkpoints, divergent Markdown recovery, Goal recovery drafts and Guardian finding comparison. Their focused tests passed. Exact-head hosted validation remains pending.
 
 The new scripts/benchmark_backend_startup.py measures isolated fresh and reused data profiles with bytecode caches disabled. Five alternating samples gave median import/initialisation/health times of 340.5/151.9/2.4 ms for fresh data and 318.6/27.5/2.7 ms for reused data. OS caches were uncontrolled. Shutdown is included in process total. The benchmark excludes the packaged app and WebView2.
+
+### Local Nemotron admission correction
+
+Loopback catalogue discovery remains available in non-FREE mode. Inference now requires explicit paid-use configuration because a local service may forward requests. Local endpoints no longer qualify as verified zero-cost routes for Council or shared-budget execution. Focused synthetic endpoint, routing and catalogue tests passed.

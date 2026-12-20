@@ -58,13 +58,8 @@ def verified_zero_price_route(provider: str, model: str, settings: Settings) -> 
         official = PROVIDERS[provider].base_url
         return (settings.provider == provider and settings.base_url.rstrip("/") in {"", official}
                 and (model == "openrouter/free" or model.lower().endswith(":free")))
-    if provider == "nemotron-local" and settings.provider == provider:
-        from .nemotron_endpoint import DEFAULT_NEMOTRON_ENDPOINT, validate_nemotron_endpoint
-        try:
-            validate_nemotron_endpoint(settings.nemotron_local_endpoint or settings.base_url or DEFAULT_NEMOTRON_ENDPOINT)
-            return True
-        except ValueError:
-            return False
+    # A loopback service may forward requests. Its address cannot establish
+    # zero-cost eligibility for inference or shared-budget admission.
     return False
 
 
@@ -244,11 +239,16 @@ class ModelClient:
             raise ProviderError("NVIDIA hosted inference is disabled until account pricing and enforceable budget admission are verified")
         if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
             raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
+        if self.provider.name == "nemotron-local" and self.settings.allow_paid is not True:
+            raise ProviderError("Local Nemotron inference requires explicit paid-use authorisation because the service may forward requests")
 
     def _require_local_nemotron_transport(self, url: str, headers: dict[str, str], body=None) -> None:
         if self.provider.name != "nemotron-local":
             return
-        self._require_inference_admission()
+        # Catalogue inspection sends no conversation content. Inference still
+        # requires explicit authorisation, including for a loopback service.
+        if body is not None or self.settings.mode == "FREE":
+            self._require_inference_admission()
         expected = self.local_nemotron_endpoint + ("/models" if body is None else "/chat/completions")
         if (url != expected or headers or (body is not None and
                 (not isinstance(body, dict) or body.get("model") != NVIDIA_NEMOTRON_MODEL or

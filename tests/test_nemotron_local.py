@@ -44,7 +44,7 @@ def test_local_nemotron_pins_endpoint_and_never_uses_credentials(monkeypatch):
         monkeypatch.setitem(PROVIDERS, "nemotron-local", Provider("nemotron-local", endpoint, ""))
         monkeypatch.setattr("omnix.providers.get_secret", lambda *_: pytest.fail("credential accessed"))
         monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
-        settings = Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART", allow_paid=False)
+        settings = Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART", allow_paid=True)
         client = ModelClient(settings)
         assert client.list_models()[0]["id"] == NVIDIA_NEMOTRON_MODEL
         assert client.complete([{"role": "user", "content": "hello"}])["choices"][0]["message"]["content"] == "ok"
@@ -65,12 +65,25 @@ def test_local_nemotron_pins_endpoint_and_never_uses_credentials(monkeypatch):
 
 @pytest.mark.parametrize("method", ["complete", "stream"])
 def test_local_nemotron_missing_reviewed_model_never_sends_content(monkeypatch, method):
-    client = ModelClient(Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART"))
+    client = ModelClient(Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART", allow_paid=True))
     monkeypatch.setattr(client, "list_models", lambda: [{"id": "another-model"}])
     monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("content sent"))
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
     with pytest.raises(ProviderError, match="does not list the reviewed Nemotron model"):
         getattr(client, method)([{"role": "user", "content": "synthetic private text"}])
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_local_nemotron_requires_paid_authorisation_before_any_request(monkeypatch, method):
+    settings = Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL, mode="SMART", allow_paid=False)
+    client = ModelClient(settings)
+    monkeypatch.setattr(client, "list_models", lambda: pytest.fail("catalogue requested"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("transport reached"))
+    with pytest.raises(ProviderError, match="paid-use authorisation"):
+        getattr(client, method)([{"role": "user", "content": "synthetic"}])
+    monkeypatch.setattr("omnix.routing.ModelClient", lambda *_: pytest.fail("provider accessed"))
+    with pytest.raises(ProviderError, match="paid inference requires"):
+        Router(settings).complete([{"role": "user", "content": "synthetic"}])
 
 
 def test_local_nemotron_refuses_redirect_and_invalid_catalogue(monkeypatch):

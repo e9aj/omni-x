@@ -81,7 +81,7 @@ def test_configured_endpoint_transport_is_pinned_and_free_blocks(monkeypatch):
     with running(ThreadingHTTPServer(("127.0.0.1", 0), Fixture)) as server:
         endpoint = f"http://127.0.0.1:{server.server_port}/v1"
         settings = Settings(provider="nemotron-local", model=NVIDIA_NEMOTRON_MODEL,
-                            nemotron_local_endpoint=endpoint, mode="SMART")
+                            nemotron_local_endpoint=endpoint, mode="SMART", allow_paid=True)
         client = ModelClient(settings)
         assert client.list_models()[0]["id"] == NVIDIA_NEMOTRON_MODEL
         messages = [{"role": "user", "content": "hello"}]

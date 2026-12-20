@@ -29,6 +29,6 @@ def test_free_model_names_are_scoped_to_the_official_endpoint():
     assert not verified_zero_price_route("omniroute", "other", Settings(provider="openai", free_models=["other"]))
 
 
-def test_local_nemotron_requires_a_valid_loopback_endpoint():
-    assert verified_zero_price_route("nemotron-local", "fixture", Settings(provider="nemotron-local", base_url="http://127.0.0.1:8000/v1"))
+def test_local_nemotron_address_does_not_prove_zero_cost():
+    assert not verified_zero_price_route("nemotron-local", "fixture", Settings(provider="nemotron-local", base_url="http://127.0.0.1:8000/v1"))
     assert not verified_zero_price_route("nemotron-local", "fixture", Settings(provider="nemotron-local", base_url="http://example.invalid/v1"))

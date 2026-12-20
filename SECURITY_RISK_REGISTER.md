@@ -816,3 +816,7 @@ P0-05 remains blocked. The protected worker launcher now requires a synthetic DP
 [Windows 1ad1399](https://github.com/e9aj/omni-x/actions/runs/50636039186) could not reach the source-built worker checks because disposable setup failed. The separate packaged Python 3.11 comparison reported runtime-load access denied for provider and Guardian. New redacted setup and cleanup categories identify the failed stage on the next hosted run. No network-denial proof is inferred from an unavailable socket stack.
 
 P0-06 remains blocked for OS-cold startup. The hosted 7,629 ms sample included 6,931 ms in the hidden builder. Later fresh-profile and reused-profile samples were faster, with OS caches and runner load uncontrolled. These observations do not establish a three-second cold guarantee.
+
+### Loader evidence limits
+
+P0-05 remains blocked. The 1ad1399 image trace establishes mapping followed by unloading, and packaged boot diagnostics report access denied. The trace did not establish the denied operation or a missing capability. The new native comparison is supplemental evidence and cannot replace actual worker protocol and boundary acceptance. No restricted execution is enabled.

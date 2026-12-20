@@ -1320,3 +1320,9 @@ The same run measured 7,629 ms to accessible input, including 6,931 ms in hidden
 Exact 7fa0c36 passed 2,586 Python tests with 51 skipped, 49 Rust tests with one ignored, Clippy, frontend type checking, build, startup bundle and frontend tests locally. [Security](https://github.com/e9aj/omni-x/actions/runs/50637821590) passed; [CI](https://github.com/e9aj/omni-x/actions/runs/50637821559) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50637821560) were in progress at review.
 
 Brain search now supports bounded extended read-only traversal. Interrupted queue sends can be reconciled with verified Brain references. Local HTML review compares bounded snapshots. Workforce rollback monitoring can rebaseline corrected ratings for the exact recorded restored revision.
+
+### Hosted loader trace interpretation
+
+The [1ad1399 Windows trace](https://github.com/e9aj/omni-x/actions/runs/50636039186) mapped and unmapped python313.dll for both workers. Thirty DLL candidate completions matched; the only reported failing file status was a missing worker-profile entry. The trace did not identify a denied DLL file operation. Code Integrity cache status 0xc0000225 does not establish a policy block.
+
+The [native load comparison](scripts/check_lpac_pyinstaller_native_load.py) reproduces PyInstaller's process-local DLL directory and altered-search-path load in a fresh disposable process with a host control. It does not execute Python exports. Hosted validation at e5a1564 is pending. The exact 394058d local run passed 2,597 Python tests with 51 skipped.

@@ -5,6 +5,7 @@ import type { ModelInfo } from "./model-view-types";
 import type { ProfilePreferences } from "./profile-settings-types";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
+import { scheduleWorkspaceFrame } from "./startup-frame";
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
@@ -2092,17 +2093,25 @@ export function App() {
   useEffect(() => {
     // Let the branded first frame paint, then expose the workspace while the
     // backend starts or recovers. Readiness remains visible in the status UI.
-    const frame = window.requestAnimationFrame(() => {
+    const finishBoot = () => {
       setBooting(false);
-      const navigation = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-      const boundedMs = (value: number | undefined) => value !== undefined && Number.isFinite(value) && value >= 0 && value <= 120_000 ? Math.round(value) : undefined;
-      void invoke("frontend_ready", {
-        responseEndMs: boundedMs(navigation?.responseEnd),
-        domContentLoadedMs: boundedMs(navigation?.domContentLoadedEventEnd),
-        frameMs: boundedMs(window.performance.now()),
-      }).catch(() => undefined);
-    });
-    return () => window.cancelAnimationFrame(frame);
+      try {
+        const navigation = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+        const boundedMs = (value: number | undefined) => value !== undefined && Number.isFinite(value) && value >= 0 && value <= 120_000 ? Math.round(value) : undefined;
+        void invoke("frontend_ready", {
+          responseEndMs: boundedMs(navigation?.responseEnd),
+          domContentLoadedMs: boundedMs(navigation?.domContentLoadedEventEnd),
+          frameMs: boundedMs(window.performance.now()),
+        }).catch(() => undefined);
+      } catch { /* Timing diagnostics must never prevent the workspace opening. */ }
+    };
+    return scheduleWorkspaceFrame(
+      (callback) => window.requestAnimationFrame(callback),
+      (frame) => window.cancelAnimationFrame(frame),
+      finishBoot,
+      // No frame was observed, so do not report one.
+      () => setBooting(false),
+    );
   }, []);
   useEffect(() => {
     if (chatReadyLogged.current || booting || section !== "Chat" || !status.connected || running) return;
@@ -6985,15 +6994,18 @@ export function App() {
     </div>;
   };
   const screenCropOutline = screenCropOutlineStyle();
+  // The workspace is covered by this screen until the first animation frame.
+  // Avoid mounting its controls underneath the overlay and exposing them to
+  // accessibility clients before they can actually be used.
+  if (booting) return (
+    <div className="boot-screen" role="status" aria-live="polite">
+      <img src={logo} alt="OMNI-X" />
+      <strong>OMNI-X</strong>
+      <span>Starting local runtime</span>
+    </div>
+  );
   return (
     <div className={`app-shell theme-${appearance.theme} density-${appearance.density} accent-${appearance.accent}${appearance.reducedMotion ? " reduced-motion" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}${appearance.contextVisible ? "" : " context-collapsed"}`} style={{ "--sidebar-width": `${sidebarCollapsed ? 68 : appearance.sidebarWidth}px`, "--context-width": `${appearance.contextVisible ? appearance.contextWidth : 48}px`, "--ui-font-size": `${appearance.fontSize}px` } as CSSProperties}>
-      {booting && (
-        <div className="boot-screen" role="status" aria-live="polite">
-          <img src={logo} alt="OMNI-X" />
-          <strong>OMNI-X</strong>
-          <span>Starting local runtime</span>
-        </div>
-      )}
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
           <img className="brand-mark" src={logo} alt="" />

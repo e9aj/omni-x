@@ -1808,6 +1808,23 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_stage_diagnose(
+        archive: String, stage: String, passphrase: String, offset: u32, snapshot: Option<String>
+    ) state {
+        if archive.is_empty() || archive.len() > 400 || stage.is_empty() || stage.len() > 400
+            || !(12..=1024).contains(&passphrase.chars().count()) || offset > 1000 || !offset.is_multiple_of(50)
+            || (offset != 0 && snapshot.is_none())
+            || snapshot.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+        {
+            return Err("invalid stage diagnosis request".into());
+        }
+        let mut body = json!({"archive": archive, "stage": stage, "passphrase": passphrase, "offset": offset});
+        if let Some(value) = snapshot { body["snapshot"] = json!(value); }
+        request(&state, "POST", "/v1/backup/diagnose-stage", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_review(
         archive: String,
         stage: String,
@@ -4467,6 +4484,7 @@ fn main() {
             backend_backup_rekey,
             backend_backup_stage,
             backend_backup_verify_stage,
+            backend_backup_stage_diagnose,
             backend_backup_review,
             backend_brain_notes,
             backend_brain_graph,

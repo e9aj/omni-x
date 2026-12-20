@@ -4,6 +4,7 @@ import { BackupStage } from "./BackupStage";
 import { BackupExport } from "./BackupExport";
 import { BackupNoteRecovery } from "./BackupNoteRecovery";
 import { BackupStageVerify } from "./BackupStageVerify";
+import { BackupStageDiagnosis } from "./BackupStageDiagnosis";
 import { BackupRekey } from "./BackupRekey";
 import { BackupArchiveComparison } from "./BackupArchiveComparison";
 import { BackupSessionDifferences } from "./BackupSessionDifferences";
@@ -55,6 +56,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
     <BackupSessionDifferences connected={connected} />
     <BackupStage connected={connected} />
     <BackupStageVerify connected={connected} />
+    <BackupStageDiagnosis connected={connected} />
     <BackupNoteRecovery connected={connected} />
     <p>Review an existing offline stage created with the portable backup command. This review compares local data and never replaces it. Credentials, attachments, history and WebView profiles are excluded.</p>
     <form onSubmit={(event) => { event.preventDefault(); if (connected && !busy) void review(event.currentTarget); }} onChange={changed}>

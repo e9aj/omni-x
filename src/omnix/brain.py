@@ -29,7 +29,7 @@ def _reject_windows_devices(path: Path) -> None:
 
 
 @contextmanager
-def _windows_pin_directories(root: Path, *directories: Path):
+def _windows_pin_directories(root: Path, *directories: Path, create_missing: bool = True):
     """Prevent ancestor replacement while pathname-based writes are in flight.
 
     Each ancestor is opened without FILE_SHARE_DELETE and checked using the
@@ -69,7 +69,7 @@ def _windows_pin_directories(root: Path, *directories: Path):
     handles = []
     try:
         for directory in sorted(paths, key=lambda p: (len(p.parts), str(p).casefold())):
-            if directory != directory.parent:
+            if create_missing and directory != directory.parent:
                 try:
                     directory.mkdir(exist_ok=True)
                 except FileExistsError:

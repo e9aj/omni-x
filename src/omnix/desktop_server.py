@@ -915,6 +915,10 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/v1/backup/verify-stage":
                 from .backup_review import verify_backup_stage
                 self._json(200, verify_backup_stage(self._body()))
+            elif self.path == "/v1/backup/diagnose-stage":
+                from .backup_stage_diagnosis import diagnose_backup_stage
+                vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+                self._json(200, diagnose_backup_stage(self._body(), data_dir() / "omnix.sqlite3", vault))
             elif self.path == "/v1/backup/review":
                 from .backup_review import review_backup
                 vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))

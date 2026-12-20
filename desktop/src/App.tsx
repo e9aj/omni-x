@@ -8358,7 +8358,7 @@ export function App() {
               /></Suspense></FeatureLoadBoundary>}
             </section>}
             <FeatureLoadBoundary feature="Local HTML review"><Suspense fallback={<p role="status">Loading local HTML review…</p>}>
-              <LocalHtmlReview connected={status.connected} />
+              <LocalHtmlReview connected={status.connected} onStage={stageReviewedLocalDraft} studioBusy={studioSaving} />
             </Suspense></FeatureLoadBoundary>
           </section>
         ) : section === "Tools & Skills" ? (

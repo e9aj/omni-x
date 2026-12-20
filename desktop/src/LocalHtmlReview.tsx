@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { parseLocalHtmlReview, type LocalHtmlReview as Review } from "./local-html-review";
+import LocalHtmlExcerpt from "./LocalHtmlExcerpt";
 
-export default function LocalHtmlReview({ connected }: { connected: boolean }) {
+export default function LocalHtmlReview({ connected, onStage, studioBusy }: {
+  connected: boolean; onStage: (content: string, title: string) => boolean; studioBusy: boolean;
+}) {
   const [path, setPath] = useState("");
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
@@ -40,6 +43,7 @@ export default function LocalHtmlReview({ connected }: { connected: boolean }) {
       <p className="muted">Source SHA-256: <code>{review.source_sha256}</code> · {review.source_bytes.toLocaleString()} bytes</p>
       <h4>Static text</h4>{review.text_limited && <p>Text is limited to the first 20,000 characters.</p>}
       <pre>{review.text || "No text outside forms was found."}</pre>
+      {review.text && <LocalHtmlExcerpt key={review.source_sha256} source={review} disabled={studioBusy} onStage={onStage} />}
       <h4>Document outline</h4>{review.outline_limited && <p>Outline limited to 100 labels.</p>}
       {review.outline.length ? <ul>{review.outline.map((item, index) => <li key={index}>{item.type === "heading" ? `Heading ${item.level}` : "Link label"} · {item.label}</li>)}</ul> : <p>No headings or link labels found.</p>}
       <h4>Form structure</h4>{review.forms_limited && <p>Form structure is limited to 250 controls and 50 forms.</p>}

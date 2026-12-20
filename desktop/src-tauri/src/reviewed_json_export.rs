@@ -84,7 +84,11 @@ fn text(s: &str, limit: usize, multiline: bool) -> bool {
 
 fn credential_marker(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
-    [
+    let boundary = |at: usize| {
+        at == 0
+            || !lower.as_bytes()[at - 1].is_ascii_alphanumeric() && lower.as_bytes()[at - 1] != b'_'
+    };
+    let fields = [
         "api_key",
         "api-key",
         "apikey",
@@ -94,16 +98,41 @@ fn credential_marker(s: &str) -> bool {
         "client_secret",
         "client-secret",
         "password",
-    ]
-    .iter()
-    .any(|key| {
+    ];
+    fields.iter().any(|key| {
         lower.match_indices(key).any(|(at, _)| {
             let rest = lower[at + key.len()..].trim_start();
-            rest.starts_with('=') || rest.starts_with(':')
+            boundary(at) && (rest.starts_with('=') || rest.starts_with(':'))
         })
-    }) || lower.contains("bearer ")
-        || lower.contains("sk-")
-        || lower.contains("ghp_")
+    }) || [
+        ("sk-", 16),
+        ("ghp_", 20),
+        ("gho_", 20),
+        ("ghs_", 20),
+        ("ghu_", 20),
+        ("ghr_", 20),
+    ]
+    .iter()
+    .any(|(prefix, minimum)| {
+        lower.match_indices(prefix).any(|(at, _)| {
+            boundary(at)
+                && lower[at + prefix.len()..]
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                    .count()
+                    >= *minimum
+        })
+    }) || lower.match_indices("bearer").any(|(at, _)| {
+        let rest = &lower[at + 6..];
+        boundary(at)
+            && rest.starts_with(char::is_whitespace)
+            && rest
+                .trim_start()
+                .bytes()
+                .take_while(|c| c.is_ascii_alphanumeric() || b"._~+/-".contains(c))
+                .count()
+                >= 12
+    })
 }
 
 fn relative_path(s: &str) -> bool {
@@ -212,7 +241,7 @@ fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str),
                 text: content,
                 sha256,
             },
-        ) if text(&content, 20_000, true) && digest(&sha256) => (
+        ) if text(&content, 20_000, true) && !credential_marker(&content) && digest(&sha256) => (
             "Save reviewed screenshot text checkpoint as a new JSON",
             "omnix-screen-text-checkpoint.json",
         ),
@@ -345,6 +374,10 @@ mod tests {
     #[test]
     fn rejects_credentials_traversal_and_invalid_positions() {
         assert!(validate(ReviewKind::GoalOutline, r#"{"format":"omnix-goal-outline-v1","objective":"password=example","criteria":["Verify"]}"#).is_err());
+        assert!(!credential_marker(
+            "Review task-planning and bearer of news"
+        ));
+        assert!(credential_marker("sk-abcdefghijklmnop1234"));
         assert!(!relative_path("../outside.md"));
         assert!(!folder("a/../b"));
         let plan = json!({"format":"omnix-migration-selection","version":1,"plan":{"version":1,"source_sha256":"a".repeat(64),"folder":"review","positions":[2,1]},"sha256":"b".repeat(64)});

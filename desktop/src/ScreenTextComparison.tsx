@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { compareScreenText, filterScreenTextChanges, screenComparisonMatches, screenTextSelectionMatches, selectScreenTextChanges,
+import { compareScreenText, filterScreenTextChanges, selectedScreenTextChanges, screenComparisonMatches, screenTextSelectionMatches, selectScreenTextChanges,
   type ScreenTextComparison as Comparison, type ScreenTextSelection } from "./screen-text-comparison";
 import { confirmScreenComparisonHandoff, prepareScreenComparisonHandoff, screenComparisonHasPrivatePatterns,
   type ScreenComparisonHandoff } from "./screen-comparison-handoff";
@@ -89,6 +89,15 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
             <span role="status">Page {page + 1} of {Math.ceil(visibleChanges.length / PAGE_SIZE)}</span>
             <button type="button" disabled={(page + 1) * PAGE_SIZE >= visibleChanges.length} onClick={() => setPage((value) => value + 1)}>Next changes</button>
           </div>}
+          {selected.length > 0 && <section aria-label="Review selected changed lines">
+            <h5>Selected lines across all filters</h5>
+            <ul>{selectedScreenTextChanges(current.changes, selected).map(({ index, change }) => {
+              return <li key={index}>{change.kind === "added" ? "Current" : "Baseline"} line {change.line} · {change.text || "(empty line)"}{" "}
+                <button type="button" onClick={() => {
+                  setSelected((items) => items.filter((item) => item !== index)); setSelectionReview(null);
+                }}>Remove selected line {change.line}</button></li>;
+            })}</ul>
+          </section>}
           <button type="button" disabled={!selected.length} onClick={() => {
             if (!current || disabled) return;
             try { setSelectionReview(selectScreenTextChanges(current, selected)); setMessage("Review the exact selected report before opening it in Studio."); }

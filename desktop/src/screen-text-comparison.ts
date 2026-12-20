@@ -16,6 +16,16 @@ export function filterScreenTextChanges(changes: ScreenTextChange[], query: stri
       ? [{ index, change }] : []);
 }
 
+/** Show the complete selection independently of the current display filter. */
+export function selectedScreenTextChanges(changes: ScreenTextChange[], indices: number[]) {
+  if (!Array.isArray(changes) || changes.length > 400 || !Array.isArray(indices) ||
+      indices.length > changes.length || new Set(indices).size !== indices.length ||
+      indices.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= changes.length)) {
+    throw new Error("Invalid selected changes.");
+  }
+  return [...indices].sort((a, b) => a - b).map((index) => ({ index, change: changes[index] }));
+}
+
 function lines(text: string): string[] {
   if (typeof text !== "string" || !text.trim() || text.length > 20_000) throw new Error("Use 1–20,000 characters of reviewed text.");
   const result = text.replace(/\r\n?/g, "\n").split("\n");

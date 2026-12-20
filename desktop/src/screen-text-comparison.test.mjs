@@ -6,9 +6,14 @@ const source = readFileSync(new URL("./screen-text-comparison.ts", import.meta.u
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const module = { exports: {} };
 new Function("module", "exports", output)(module, module.exports);
-const { compareScreenText, filterScreenTextChanges, screenComparisonMatches, selectScreenTextChanges, screenTextSelectionMatches } = module.exports;
+const { compareScreenText, filterScreenTextChanges, selectedScreenTextChanges, screenComparisonMatches, selectScreenTextChanges, screenTextSelectionMatches } = module.exports;
 
 const review = compareScreenText("Status\r\nOld 😀\r\nStable", "Status\nNew λ\nStable");
+assert.deepEqual(selectedScreenTextChanges(review.changes, [1, 0]), [
+  { index: 0, change: review.changes[0] }, { index: 1, change: review.changes[1] },
+]);
+assert.throws(() => selectedScreenTextChanges(review.changes, [1, 1]));
+assert.throws(() => selectedScreenTextChanges(review.changes, [2]));
 assert.deepEqual(filterScreenTextChanges(review.changes, " NEW ", "added"), [{ index: 1, change: review.changes[1] }]);
 assert.deepEqual(filterScreenTextChanges(review.changes, "", "removed"), [{ index: 0, change: review.changes[0] }]);
 assert.deepEqual(filterScreenTextChanges(review.changes, "absent", "all"), []);

@@ -1,4 +1,4 @@
-"""Opt-in local suggestions from durable Goal allowance and restart events.
+"""Opt-in local suggestions from durable Goal allowance, restart and review events.
 
 Only event identifiers and consent decisions are recorded. No provider, task,
 permission or scheduling APIs are called by this module.
@@ -22,7 +22,7 @@ def _consent(db, kind="proactive_consent"):
     raise ValueError("Local assistance consent is unreadable. Review the local event ledger.")
 
 
-def _suggestions(db, allowance, restart, event_id=None, *, dismissed=False, before=None, limit=20):
+def _suggestions(db, allowance, restart, rejection, event_id=None, *, dismissed=False, before=None, limit=20):
     sql = """WITH latest_decisions AS (
           SELECT detail,MAX(id) AS id FROM events WHERE task_id=?
             AND kind IN ('proactive_dismissed','proactive_restored') GROUP BY detail
@@ -34,9 +34,13 @@ def _suggestions(db, allowance, restart, event_id=None, *, dismissed=False, befo
         WHERE g.state='paused' AND g.updated<=e.created AND (
           (e.kind='goal_allowance_exhausted' AND ? AND e.id>? AND
             (r.used>=r.limit_count OR t.reserved>=t.limit_count))
-          OR (e.kind='goal_restart_review_required' AND ? AND e.id>?))
+          OR (e.kind='goal_restart_review_required' AND ? AND e.id>?)
+          OR (e.kind='goal_milestone_rejected' AND ? AND e.id>? AND
+            CASE WHEN g.current_step >= 0 AND json_valid(g.steps_json) THEN
+              json_extract(g.steps_json, '$[' || g.current_step || '].state')='rejected'
+            ELSE 0 END))
           AND COALESCE(decision.kind,'') """
-    args = [_LEDGER, allowance[0], allowance[1], restart[0], restart[1]]
+    args = [_LEDGER, allowance[0], allowance[1], restart[0], restart[1], rejection[0], rejection[1]]
     sql += "= 'proactive_dismissed'" if dismissed else "!= 'proactive_dismissed'"
     if event_id is not None:
         sql += " AND e.id=?"
@@ -47,26 +51,31 @@ def _suggestions(db, allowance, restart, event_id=None, *, dismissed=False, befo
     rows = db.execute(sql + " ORDER BY e.id DESC LIMIT ?", [*args, limit]).fetchall()
     result = []
     for row in rows:
-        restart_event = row["kind"] == "goal_restart_review_required"
-        reason = ("The previous process was interrupted. Help me identify the saved task and possible "
-                  "effects to review before deciding whether to retry." if restart_event else
-                  "Its shared allowance was exhausted. Help me identify what evidence to review and "
-                  "what options to consider once I supply the saved checkpoint.")
+        kind = {"goal_restart_review_required": "restart", "goal_milestone_rejected": "rejection",
+                "goal_allowance_exhausted": "allowance"}[row["kind"]]
+        reason = {
+            "restart": ("The previous process was interrupted. Help me identify the saved task and possible "
+                        "effects to review before deciding whether to retry."),
+            "allowance": ("Its shared allowance was exhausted. Help me identify what evidence to review and "
+                          "what options to consider once I supply the saved checkpoint."),
+            "rejection": ("The milestone result was rejected. Help me review the saved criterion and "
+                          "rejection evidence before drafting a possible revision."),
+        }[kind]
         result.append({"event_id": row["id"], "goal_id": row["task_id"], "milestone": row["current_step"] + 1,
-                       "kind": "restart" if restart_event else "allowance",
+                       "kind": kind,
                        "draft": (f"Review paused Goal {row['task_id']} at milestone {row['current_step'] + 1}. "
                                  f"{reason} Do not resume the goal, change permissions or increase spending.")})
     return result
 
 
 def proactive_request(store, body):
-    if not isinstance(body, dict) or body.get("action") not in {"list", "dismissed", "consent", "restart_consent", "review", "dismiss", "restore"}:
+    if not isinstance(body, dict) or body.get("action") not in {"list", "dismissed", "consent", "restart_consent", "rejection_consent", "review", "dismiss", "restore"}:
         raise ValueError("Invalid local assistance request.")
     action = body["action"]
-    expected = {"action"} | ({"enabled"} if action in {"consent", "restart_consent"} else {"event_id"} if action in {"review", "dismiss", "restore"} else set())
+    expected = {"action"} | ({"enabled"} if action in {"consent", "restart_consent", "rejection_consent"} else {"event_id"} if action in {"review", "dismiss", "restore"} else set())
     if action in {"list", "dismissed"} and "before" in body:
         expected.add("before")
-    if set(body) != expected or (action in {"consent", "restart_consent"} and type(body["enabled"]) is not bool):
+    if set(body) != expected or (action in {"consent", "restart_consent", "rejection_consent"} and type(body["enabled"]) is not bool):
         raise ValueError("Invalid local assistance request.")
     if action in {"list", "dismissed"} and body.get("before") is not None and (
             type(body["before"]) is not int or not 1 <= body["before"] <= 9007199254740991):
@@ -75,25 +84,31 @@ def proactive_request(store, body):
         raise ValueError("Invalid local assistance event.")
     with store._lock:
         db = store.db
-        db.execute("BEGIN IMMEDIATE" if action in {"consent", "restart_consent", "dismiss", "restore"} else "BEGIN")
+        db.execute("BEGIN IMMEDIATE" if action in {"consent", "restart_consent", "rejection_consent", "dismiss", "restore"} else "BEGIN")
         try:
             allowance = _consent(db)
             restart = _consent(db, "proactive_restart_consent")
-            if action in {"consent", "restart_consent"}:
-                current = allowance if action == "consent" else restart
-                consent_kind = "proactive_consent" if action == "consent" else "proactive_restart_consent"
-            if action in {"consent", "restart_consent"} and body["enabled"] != current[0]:
+            rejection = _consent(db, "proactive_rejection_consent")
+            if action in {"consent", "restart_consent", "rejection_consent"}:
+                current, consent_kind = {
+                    "consent": (allowance, "proactive_consent"),
+                    "restart_consent": (restart, "proactive_restart_consent"),
+                    "rejection_consent": (rejection, "proactive_rejection_consent"),
+                }[action]
+            if action in {"consent", "restart_consent", "rejection_consent"} and body["enabled"] != current[0]:
                 # Start with future events only when consent is granted.
                 watermark = db.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
                 db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                            (_LEDGER, consent_kind, json.dumps({"enabled": body["enabled"], "after_event": watermark}), time.time()))
                 if action == "consent":
                     allowance = (body["enabled"], watermark)
-                else:
+                elif action == "restart_consent":
                     restart = (body["enabled"], watermark)
-            enabled, restart_enabled = allowance[0], restart[0]
+                else:
+                    rejection = (body["enabled"], watermark)
+            enabled, restart_enabled, rejection_enabled = allowance[0], restart[0], rejection[0]
             if action in {"review", "dismiss", "restore"}:
-                matches = _suggestions(db, allowance, restart, body["event_id"], dismissed=action == "restore")
+                matches = _suggestions(db, allowance, restart, rejection, body["event_id"], dismissed=action == "restore")
                 if not matches:
                     raise ValueError("This local suggestion is no longer available. Refresh the list.")
                 if action == "review":
@@ -103,12 +118,12 @@ def proactive_request(store, body):
                     db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                                (_LEDGER, kind, str(body["event_id"]), time.time()))
             if action == "dismissed" or (action == "list" and "before" in body):
-                rows = _suggestions(db, allowance, restart, dismissed=action == "dismissed",
+                rows = _suggestions(db, allowance, restart, rejection, dismissed=action == "dismissed",
                                     before=body.get("before"), limit=21)
-                result = {"enabled": enabled, "restart_enabled": restart_enabled, "suggestions": rows[:20],
+                result = {"enabled": enabled, "restart_enabled": restart_enabled, "rejection_enabled": rejection_enabled, "suggestions": rows[:20],
                           "next_before": rows[19]["event_id"] if len(rows) > 20 else None}
             elif action != "review":
-                result = {"enabled": enabled, "restart_enabled": restart_enabled, "suggestions": _suggestions(db, allowance, restart)}
+                result = {"enabled": enabled, "restart_enabled": restart_enabled, "rejection_enabled": rejection_enabled, "suggestions": _suggestions(db, allowance, restart, rejection)}
             db.commit()
             return result
         except Exception:

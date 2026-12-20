@@ -81,8 +81,8 @@ def test_restart_and_allowance_share_paging_but_not_consent(store):
 
 def test_consent_is_opt_in_future_only_and_dismissal_is_durable(store):
     exhaust(store)
-    assert proactive_request(store, {"action": "list"}) == {"enabled": False, "restart_enabled": False, "suggestions": []}
-    assert proactive_request(store, {"action": "consent", "enabled": True}) == {"enabled": True, "restart_enabled": False, "suggestions": []}
+    assert proactive_request(store, {"action": "list"}) == {"enabled": False, "restart_enabled": False, "rejection_enabled": False, "suggestions": []}
+    assert proactive_request(store, {"action": "consent", "enabled": True}) == {"enabled": True, "restart_enabled": False, "rejection_enabled": False, "suggestions": []}
     goal_id = exhaust(store)
     state = proactive_request(store, {"action": "list"})
     suggestion, = state["suggestions"]
@@ -206,7 +206,54 @@ def test_local_endpoint_requires_authentication(monkeypatch, tmp_path):
         with pytest.raises(urllib.error.HTTPError) as invalid:
             send({"action": "consent", "enabled": True, "execute": True})
         assert invalid.value.code == 400
-        assert send({"action": "list"}) == {"enabled": False, "restart_enabled": False, "suggestions": []}
+        assert send({"action": "list"}) == {"enabled": False, "restart_enabled": False, "rejection_enabled": False, "suggestions": []}
         assert send({"action": "consent", "enabled": True})["enabled"] is True
     finally:
         server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
+def reject_milestone(store):
+    goal = store.create_goal("Private objective", ["Private criterion"], request_limit=5, token_limit=4000)
+    store.set_goal_state(goal["id"], "active")
+    job = store.queue_goal_step(goal["id"], 0, {"request_budget_id": goal["id"]})
+    assert store.claim_job(job)
+    assert store.finish_running_job(job, "completed", result="Private result")
+    store.advance_goal_after_completed_job(job)
+    step = store.get_goal(goal["id"])["steps"][0]
+    store.reject_goal_step(goal["id"], 0, step["id"], job, "Private rejection reason")
+    return goal["id"]
+
+
+def test_rejected_milestone_suggestions_require_separate_future_consent(store):
+    old = reject_milestone(store)
+    proactive_request(store, {"action": "consent", "enabled": True})
+    proactive_request(store, {"action": "restart_consent", "enabled": True})
+    assert proactive_request(store, {"action": "list"})["suggestions"] == []
+    proactive_request(store, {"action": "rejection_consent", "enabled": True})
+    assert proactive_request(store, {"action": "list"})["suggestions"] == []
+    ident = reject_milestone(store)
+    item, = proactive_request(store, {"action": "list"})["suggestions"]
+    assert item["kind"] == "rejection" and item["goal_id"] == ident != old
+    assert "Private" not in item["draft"]
+    before, jobs = store.get_goal(ident), store.jobs(100)
+    assert proactive_request(store, {"action": "review", "event_id": item["event_id"]})["suggestion"] == item
+    proactive_request(store, {"action": "dismiss", "event_id": item["event_id"]})
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == [item]
+    proactive_request(store, {"action": "restore", "event_id": item["event_id"]})
+    assert store.get_goal(ident) == before and store.jobs(100) == jobs
+    proactive_request(store, {"action": "rejection_consent", "enabled": False})
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "review", "event_id": item["event_id"]})
+    proactive_request(store, {"action": "rejection_consent", "enabled": True})
+    assert proactive_request(store, {"action": "list"})["suggestions"] == []
+
+
+def test_rejected_milestone_changed_checkpoint_invalidates_suggestion(store):
+    proactive_request(store, {"action": "rejection_consent", "enabled": True})
+    ident = reject_milestone(store)
+    item, = proactive_request(store, {"action": "list"})["suggestions"]
+    proactive_request(store, {"action": "dismiss", "event_id": item["event_id"]})
+    store.stop_goal(ident, "cancelled")
+    assert proactive_request(store, {"action": "dismissed"})["suggestions"] == []
+    with pytest.raises(ValueError, match="no longer available"):
+        proactive_request(store, {"action": "restore", "event_id": item["event_id"]})

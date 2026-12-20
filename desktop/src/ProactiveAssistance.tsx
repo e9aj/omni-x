@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type Suggestion = { event_id: number; goal_id: string; milestone: number; kind: "allowance" | "restart"; draft: string };
-type LocalState = { enabled: boolean; restart_enabled: boolean; suggestions: Suggestion[]; next_before?: number | null };
+type Suggestion = { event_id: number; goal_id: string; milestone: number; kind: "allowance" | "restart" | "rejection"; draft: string };
+type LocalState = { enabled: boolean; restart_enabled: boolean; rejection_enabled: boolean; suggestions: Suggestion[]; next_before?: number | null };
 
 function validState(value: LocalState): boolean {
-  return !!value && typeof value.enabled === "boolean" && typeof value.restart_enabled === "boolean" && Array.isArray(value.suggestions) && value.suggestions.length <= 20 &&
+  return !!value && typeof value.enabled === "boolean" && typeof value.restart_enabled === "boolean" && typeof value.rejection_enabled === "boolean" && Array.isArray(value.suggestions) && value.suggestions.length <= 20 &&
     (value.next_before === undefined || value.next_before === null ||
       (Number.isSafeInteger(value.next_before) && value.next_before > 0 && value.suggestions.length === 20 &&
         value.next_before === value.suggestions[19].event_id)) &&
     value.suggestions.every((item) => Number.isSafeInteger(item.event_id) && item.event_id > 0 &&
       /^[a-f0-9-]{36}$/.test(item.goal_id) && Number.isSafeInteger(item.milestone) && item.milestone > 0 && item.milestone <= 10 &&
-      (item.kind === "allowance" ? value.enabled : item.kind === "restart" && value.restart_enabled) &&
+      (item.kind === "allowance" ? value.enabled : item.kind === "restart" ? value.restart_enabled : item.kind === "rejection" && value.rejection_enabled) &&
       typeof item.draft === "string" && item.draft.length > 0 && item.draft.length <= 2000);
 }
 
@@ -33,7 +33,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     try {
       const result = await invoke<LocalState>("backend_proactive_assistance", { requestBody: { action: "list", before: pageBefore.current } });
       if (!validState(result)) throw new Error("Invalid local suggestion response.");
-      if (ticket === generation.current) { setState(result); if (!result.enabled && !result.restart_enabled) setDismissed(null); setNotice(""); }
+      if (ticket === generation.current) { setState(result); if (!result.enabled && !result.restart_enabled && !result.rejection_enabled) setDismissed(null); setNotice(""); }
     } catch (error) {
       if (ticket === generation.current) { setState(null); setNotice(String(error)); }
     }
@@ -45,10 +45,10 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     return () => { ++generation.current; window.removeEventListener("omnix-proactive-changed", changed); };
   }, [refresh]);
   useEffect(() => {
-    if (!state?.enabled && !state?.restart_enabled) return;
+    if (!state?.enabled && !state?.restart_enabled && !state?.rejection_enabled) return;
     const timer = window.setInterval(() => void refresh(), 30_000);
     return () => window.clearInterval(timer);
-  }, [state?.enabled, state?.restart_enabled, refresh]);
+  }, [state?.enabled, state?.restart_enabled, state?.rejection_enabled, refresh]);
 
   async function change(requestBody: object) {
     if (busy) return;
@@ -70,7 +70,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
       const result = await invoke<{ suggestion: Suggestion }>("backend_proactive_assistance", {
         requestBody: { action: "review", event_id: selected.event_id },
       });
-      if (!validState({ enabled: true, restart_enabled: true, suggestions: [result.suggestion] }) || result.suggestion.event_id !== selected.event_id ||
+      if (!validState({ enabled: true, restart_enabled: true, rejection_enabled: true, suggestions: [result.suggestion] }) || result.suggestion.event_id !== selected.event_id ||
           result.suggestion.goal_id !== selected.goal_id || result.suggestion.kind !== selected.kind ||
           result.suggestion.milestone !== selected.milestone || result.suggestion.draft !== selected.draft) throw new Error("Suggestion changed. Refresh and review again.");
       if (!onStage(draft.trim())) throw new Error("Chat has an active or queued draft, or the draft is too long. Nothing was added.");
@@ -102,7 +102,7 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
   }
 
   if (compact) return <section aria-label="Local suggestions">
-    <button type="button" onClick={onOpen}>Local suggestions{state?.enabled || state?.restart_enabled ? ` · ${state.suggestions.length}${state.next_before ? "+" : ""}` : state ? " · set up" : " · status unavailable"}</button>
+    <button type="button" onClick={onOpen}>Local suggestions{state?.enabled || state?.restart_enabled || state?.rejection_enabled ? ` · ${state.suggestions.length}${state.next_before ? "+" : ""}` : state ? " · set up" : " · status unavailable"}</button>
   </section>;
   return <section className="candidate" aria-label="Local proactive assistance">
     <h3>Local proactive assistance</h3>
@@ -110,20 +110,21 @@ export default function ProactiveAssistance({ compact = false, onOpen, onStage }
     {state ? <>
       <label><input type="checkbox" checked={state.enabled} disabled={busy} onChange={(event) => void change({ action: "consent", enabled: event.target.checked })} /> Suggest reviews for future allowance events</label>
       <label><input type="checkbox" checked={state.restart_enabled} disabled={busy} onChange={(event) => void change({ action: "restart_consent", enabled: event.target.checked })} /> Suggest reviews for future interrupted Goals</label>
-      {(state.enabled || state.restart_enabled) && !state.suggestions.length && <p className="muted">No current suggestions.</p>}
-      {(state.enabled || state.restart_enabled) && state.next_before && <button type="button" disabled={busy} onClick={() => showActivePage(state.next_before!)}>Older suggestions</button>}
-      {(state.enabled || state.restart_enabled) && pageBefore.current && <button type="button" disabled={busy} onClick={() => showActivePage(null)}>Newest suggestions</button>}
-      {(state.enabled || state.restart_enabled) && <button type="button" disabled={busy} onClick={() => void showDismissed()}>Review dismissed suggestions</button>}
-      {(state.enabled || state.restart_enabled) && dismissed && <section aria-label="Dismissed local suggestions">
+      <label><input type="checkbox" checked={state.rejection_enabled} disabled={busy} onChange={(event) => void change({ action: "rejection_consent", enabled: event.target.checked })} /> Suggest reviews for future rejected milestones</label>
+      {(state.enabled || state.restart_enabled || state.rejection_enabled) && !state.suggestions.length && <p className="muted">No current suggestions.</p>}
+      {(state.enabled || state.restart_enabled || state.rejection_enabled) && state.next_before && <button type="button" disabled={busy} onClick={() => showActivePage(state.next_before!)}>Older suggestions</button>}
+      {(state.enabled || state.restart_enabled || state.rejection_enabled) && pageBefore.current && <button type="button" disabled={busy} onClick={() => showActivePage(null)}>Newest suggestions</button>}
+      {(state.enabled || state.restart_enabled || state.rejection_enabled) && <button type="button" disabled={busy} onClick={() => void showDismissed()}>Review dismissed suggestions</button>}
+      {(state.enabled || state.restart_enabled || state.rejection_enabled) && dismissed && <section aria-label="Dismissed local suggestions">
         {!dismissed.suggestions.length && <p className="muted">No current dismissed suggestions.</p>}
         {dismissed.suggestions.map((item) => <article className="candidate" key={item.event_id}>
-          <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone} · {item.kind === "restart" ? "interrupted process" : "allowance exhausted"}.</p>
+          <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone} · {item.kind === "restart" ? "interrupted process" : item.kind === "rejection" ? "milestone rejected" : "allowance exhausted"}.</p>
           <button type="button" disabled={busy} onClick={() => void change({ action: "restore", event_id: item.event_id })}>Restore suggestion for review</button>
         </article>)}
         {dismissed.next_before && <button type="button" disabled={busy} onClick={() => void showDismissed(dismissed.next_before!)}>Older dismissed suggestions</button>}
       </section>}
       {state.suggestions.map((item) => <article className="candidate" key={item.event_id}>
-        <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone} · {item.kind === "restart" ? "interrupted process" : "allowance exhausted"}.</p>
+        <p>Goal <code>{item.goal_id}</code> paused at milestone {item.milestone} · {item.kind === "restart" ? "interrupted process" : item.kind === "rejection" ? "milestone rejected" : "allowance exhausted"}.</p>
         <button type="button" disabled={busy} onClick={() => { setSelected(item); setDraft(item.draft); setConfirmed(false); setNotice(""); }}>Review suggested draft</button>
         <button type="button" disabled={busy} onClick={() => void change({ action: "dismiss", event_id: item.event_id })}>Dismiss this event</button>
       </article>)}

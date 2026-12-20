@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { buildVoiceTranscriptFile, parseVoiceTranscriptFile, VOICE_TRANSCRIPT_FILE_LIMIT, type PortableVoiceTranscript } from "./voice-transcript-file";
+import { VoiceImportedTranscriptMerge } from "./VoiceImportedTranscriptMerge";
 
 export function VoiceTranscriptFileReview({ title, transcript, disabled, onRestore }: {
   title: string; transcript: string; disabled: boolean; onRestore: (value: PortableVoiceTranscript) => void;
@@ -61,6 +62,15 @@ export function VoiceTranscriptFileReview({ title, transcript, disabled, onResto
     if (disabled || !undo || title !== undo.after.title || transcript !== undo.after.transcript) return;
     onRestore(undo.before); setUndo(undefined); setNotice("Previous local transcript restored.");
   }
+  function merge(text: string): boolean {
+    if (disabled || !filePreview || !fileCurrent || undo ||
+        latest.current.title !== title || latest.current.transcript !== transcript) return false;
+    const value = { title, transcript: text };
+    setUndo({ before: { title, transcript }, after: value }); onRestore(value);
+    setFilePreview(undefined); setRestoreConfirmed(false);
+    setNotice("Reviewed transcript changes applied locally. The current title was kept. Undo is available while the text remains unchanged.");
+    return true;
+  }
   return <details className="candidate">
     <summary>Transfer or recover a local voice transcript</summary>
     <p>Transcript files contain the full title and text, potentially including personal information. Store them securely. No audio, file paths or device details are included.</p>
@@ -81,6 +91,8 @@ export function VoiceTranscriptFileReview({ title, transcript, disabled, onResto
         <p>Selected title: {filePreview.value.title}</p><label>Selected transcript<textarea readOnly rows={5} value={filePreview.value.transcript} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={restoreConfirmed} onChange={event => setRestoreConfirmed(event.target.checked)} /> I reviewed and want to replace the current local transcript and title</label>
         <button type="button" disabled={!restoreConfirmed || !!undo} onClick={restore}>Replace with reviewed transcript</button>
+        <VoiceImportedTranscriptMerge current={transcript} imported={filePreview.value.transcript}
+          disabled={disabled || !!undo} onApply={merge} />
         <button type="button" onClick={() => { setFilePreview(undefined); setRestoreConfirmed(false); }}>Discard selected file</button>
       </>}
       {undo && <><button type="button" disabled={title !== undo.after.title || transcript !== undo.after.transcript} onClick={reverse}>Undo transcript replacement</button>

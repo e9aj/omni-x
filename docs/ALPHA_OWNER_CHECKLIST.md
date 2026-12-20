@@ -166,3 +166,11 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Review comparable process-cold and warm samples, including hidden WebView creation and accessible input. Record runner conditions and any uncontrolled OS caches.
 - [ ] Repeat packaged Brain Save, selective import, profile import/export, Markdown import and shutdown/restart acceptance. Record any foreground interference.
 - [ ] Keep release approval separate. Preserve the pre-migration database backup if restoring a prior version.
+
+### 20 December 2026 - reviewed transfers and isolation candidate
+
+- [ ] Export a saved Goal outline and stage it as a new draft. Verify permissions, budgets and agent selection are reset, and no goal starts.
+- [ ] Review Voice transcript export/recovery and Screen recovered-text export using synthetic private text. Verify changed previews are rejected and no image or audio is included.
+- [ ] Verify migration duplicate selection rechecks the source and saved note. Change each before selecting and confirm it is rejected.
+- [ ] Review exact-head hosted Windows results and distinguish actual product-worker checks from the separately instrumented LPAC probe. Keep restricted execution disabled until all boundaries and provenance are verified.
+- [ ] Record process-cold and warm accessible-input timings, runner conditions and uncontrolled OS caches. Retain all outliers.

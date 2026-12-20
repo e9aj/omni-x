@@ -1,6 +1,7 @@
 export type GoalOutline = { objective: string; criteria: string[] };
 export const GOAL_OUTLINE_FILE_LIMIT = 64 * 1024;
 const FORMAT = "omnix-goal-outline-v1";
+const CREDENTIAL_MARKER = /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}/iu;
 
 function validateOutline(value: GoalOutline): void {
   const forbidden = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2060-\u206f]/u;
@@ -10,6 +11,7 @@ function validateOutline(value: GoalOutline): void {
       new Set(value.criteria.map(item => item.trim().toLocaleLowerCase())).size !== value.criteria.length) {
     throw new Error("Use an objective up to 3,000 characters and 1–10 distinct single-line criteria of up to 500 characters each.");
   }
+  if ([value.objective, ...value.criteria].some(text => CREDENTIAL_MARKER.test(text))) throw new Error("Remove possible credentials before transferring a goal outline.");
 }
 
 export function buildGoalOutlineFile(value: GoalOutline): string {

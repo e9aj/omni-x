@@ -960,6 +960,7 @@ export function App() {
   const [goalBusy, setGoalBusy] = useState(false);
   const [olderGoalHistory, setOlderGoalHistory] = useState<Record<string, OlderGoalHistory>>({});
   const [goalHistoryBusy, setGoalHistoryBusy] = useState<string>();
+  const [goalOutlineExportId, setGoalOutlineExportId] = useState<string>();
   const taskRevision = useRef(0);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoaded, setTasksLoaded] = useState(false);
@@ -8156,6 +8157,8 @@ export function App() {
                 const previewActionText: Record<GoalExecutionPreview["next_action"], string> = { finished: "This goal has ended.", review_checkpoint: "Review the saved checkpoint.", revise_milestone: "Revise the rejected milestone before resuming.", review_failed_task: "Review the exact failed task and its possible effects.", review_result: "Review the saved result and record evidence.", wait_for_task: "Wait for the current task to settle.", review_exhausted_allowance: "The shared allowance is exhausted; review before creating a separate plan.", review_and_start: "Review the draft, then start explicitly if appropriate.", review_and_resume: "Review the paused milestone, then resume explicitly if appropriate.", await_queue: "The active milestone is awaiting queue recovery.", review_workforce_binding: "The pinned Workforce revision is unavailable; review the goal before proceeding." };
                 return <article className="candidate" key={goal.id} aria-label={`Goal ${goal.id}: ${goal.objective}`}>
                   <strong>{goal.objective}</strong><span>{goal.state} · {goal.priority} priority · {completedMilestones} of {goal.steps.length} milestones executed · {awaitingEvidence} awaiting owner evidence</span>
+                  <button type="button" onClick={() => setGoalOutlineExportId(goalOutlineExportId === goal.id ? undefined : goal.id)}>{goalOutlineExportId === goal.id ? "Close outline export" : "Review saved outline export"}</button>
+                  {goalOutlineExportId === goal.id && <FeatureLoadBoundary feature="Saved goal outline"><Suspense fallback={<p role="status">Loading saved outline…</p>}><GoalOutlineFileReview key={goal.id} objective={goal.objective} criteria={goal.acceptance_criteria.map(item => item.text).join("\n")} disabled={goalBusy} exportOnly onStage={() => {}} /></Suspense></FeatureLoadBoundary>}
                   {goal.workforce_id && <span aria-label={`Workforce: ${goal.workforce_name ?? "saved team"} · pinned revision ${goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance`}>Workforce: {goal.workforce_name ?? "saved team"} · pinned revision {goal.workforce_revision?.slice(0, 12)} · native specialists share the goal allowance</span>}
                   <span>Paid inference authorisation for this goal: {goal.paid_authorized ? "enabled (still subject to current provider policy)" : "off"}</span>
                   <span>Provider attempts {goal.request_budget?.used ?? 0}/{goal.request_budget?.limit_count ?? "?"} · token allowance charged {goal.token_budget?.reserved ?? 0}/{goal.token_budget?.limit_count ?? "?"} · provider reported {goal.token_budget?.reported ?? 0}{goal.token_budget?.unreported ? ` · ${goal.token_budget.unreported} usage result(s) unavailable` : ""}</span>

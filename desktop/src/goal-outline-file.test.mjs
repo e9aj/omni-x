@@ -27,4 +27,6 @@ test("rejects extra fields, edited formatting, duplicate keys and control charac
   assert.throws(() => parse(json.replace('"format":', '"format": "duplicate", "format":')));
   assert.throws(() => parse(JSON.stringify(JSON.parse(json))));
   assert.throws(() => build({ ...outline, objective: "hidden\u202evalue" }));
+  assert.throws(() => build({ ...outline, criteria: ["password=synthetic-test-value"] }));
+  assert.throws(() => parse(JSON.stringify({ format: "omnix-goal-outline-v1", ...outline, objective: "Bearer syntheticvalue12345" }, null, 2)));
 });

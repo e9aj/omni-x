@@ -654,3 +654,9 @@ Medium, open. An owner-confirmed objective is sent to the selected gateway after
 ### 20 December 2026 - product review boundaries
 
 Medium, open. Goal outline drafting sends the explicitly reviewed objective to the configured Strict Free gateway. It uses no tools, permits no automatic replay, checks the returned model identity and records only reported usage. Gateway price and identity assertions remain dependent on the configured service. Screen OCR and migration recovery require exact local review; historical Guardian plans are read-only. Production LPAC worker loading and packaged acceptance remain unproven.
+
+### 20 December 2026 - candidate isolation and scoped model evidence
+
+High, open. Production LPAC isolation remains unproved. The source-built diagnostic candidate is unsigned and the separately instrumented probe differs from the shipping worker. Require exact packaged worker and boundary evidence, trusted build provenance and compatibility review before enabling restricted execution.
+
+Medium, open. Gateway evidence binds the endpoint and model, but accounts sharing an endpoint can differ. Catalogue, pricing, permission and tool checks remain authoritative. Local outline and transcript exports can contain private text; review before download and store securely. Credential-pattern checks cannot identify every secret.

@@ -1126,3 +1126,11 @@ The optional Goal form action previews the exact objective, selected Strict Free
 ### 20 December 2026 - reviewed product and startup batch
 
 Goal outline requests now use the existing owned provider transport with an absolute deadline, one-shot consent and exact returned-model verification. Local gateway fixtures verify free catalogue admission, no tools, one completion, and refusal when pricing changes. Failure records incomplete usage. Screen OCR requires separate result review; long-message recovery reconstructs the exact selected passage from numeric metadata and pinned export hashes. Workspace profiles load on Appearance demand, with a synthetic SSR check showing zero initial profile reads versus one previously. This does not establish WebView cold-start improvement. Guardian historical plan inspection remains read-only.
+
+### 20 December 2026 - reviewed transfer and gateway evidence
+
+Goal outlines can be reviewed and transferred locally without authority, budgets or execution state. Saved goals can export their objective and criteria; importing stages a new editable outline with paid inference off. Voice transcript recovery and Screen recovered-text export require explicit local review. Migration duplicate selection rechecks the source and saved note.
+
+Gateway-scoped evidence separates model observations by configured endpoint. Legacy unscoped observations remain historical. The additive migration uses the existing verified backup mechanism. Focused gateway tests passed (57 tests). Exact 214ba13 passed 2,197 Python tests, with 50 skipped and one native Windows test deselected for hosted validation. Later changes require their own exact-head results.
+
+The hosted-only source-built LPAC candidate adds separate instrumented synthetic boundary probes and exact product protocol rejection checks. Restricted execution remains disabled. The 7b10f4d hosted experiment passed isolated Guardian/broker controls with source-built images but failed legacy full-backend controls; production isolation remains blocked.

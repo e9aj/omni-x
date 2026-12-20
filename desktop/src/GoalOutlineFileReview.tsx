@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { buildGoalOutlineFile, parseGoalOutlineFile, GOAL_OUTLINE_FILE_LIMIT, type GoalOutline } from "./goal-outline-file";
 
-export function GoalOutlineFileReview({ objective, criteria, disabled, onStage }: {
-  objective: string; criteria: string; disabled: boolean; onStage: (outline: GoalOutline) => void;
+export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, exportOnly = false }: {
+  objective: string; criteria: string; disabled: boolean; onStage: (outline: GoalOutline) => void; exportOnly?: boolean;
 }) {
   const [preview, setPreview] = useState<{ kind: "export" | "import"; json: string; before: string; value: GoalOutline }>();
   const [confirmed, setConfirmed] = useState(false);
@@ -41,13 +41,13 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage }
     if (!preview || preview.kind !== "import" || !current || !confirmed) return;
     onStage(preview.value); reset(); setNotice("Outline staged for editing. Save and start remain separate actions.");
   }
-  return <details className="candidate"><summary>Transfer a local goal outline</summary>
+  return <details className="candidate" open={exportOnly || undefined}><summary>{exportOnly ? "Export saved goal outline" : "Transfer a local goal outline"}</summary>
     <p>Files contain the objective and criteria only. They may contain private information. Permissions, budgets, agents and execution history are excluded.</p>
     <fieldset disabled={disabled}><legend>Local outline file</legend>
       <button type="button" onClick={exportPreview}>Preview outline export</button>
-      <label>Choose an OMNI-X outline JSON file<input type="file" accept=".json,application/json" onChange={event => {
+      {!exportOnly && <label>Choose an OMNI-X outline JSON file<input type="file" accept=".json,application/json" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ""; void choose(file);
-      }} /></label>
+      }} /></label>}
       {preview && !current && <p role="alert">The outline changed. Prepare the review again.</p>}
       {preview && current && <>
         {preview.kind === "import" && <><label>Current outline<textarea readOnly rows={4} value={objective + "\n\n" + criteria} /></label>

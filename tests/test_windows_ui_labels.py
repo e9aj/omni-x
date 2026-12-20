@@ -57,7 +57,12 @@ def test_responsive_region_diagnostics_preserve_geometry_requirements():
     assert "Name = 'Conversation'; Minimum = 0.15" in checks
     assert "Name = 'Mission Control'; Minimum = 0.45" in checks
     assert '$rect.Width -le 0 -or $rect.Height -le 0' in checks
-    assert '$rect.Left -lt ($resizedRect.Left + ($actualWidth * $column.Minimum))' in checks
+    assert 'Test-OmnixLayoutRegionPosition $uiaBounds.Left $uiaBounds.Width $rect.Left $column.Minimum' in checks
+    assert '$uiaBounds = $root.Current.BoundingRectangle' in workflow[:start]
+    assert 'if ($uiaBounds.Width -le 0 -or $uiaBounds.Height -le 0)' in workflow[:start]
+    geometry = (ROOT / 'scripts/windows_layout_geometry.ps1').read_text(encoding='utf-8')
+    assert '$RegionLeft -ge ($RootLeft + ($RootWidth * $Minimum))' in geometry
+    assert './scripts/test_windows_layout_geometry.ps1' in workflow
     assert '$regions[1].Rect.Width -lt 380' in checks
     assert 'throw "Responsive layout region unavailable' in checks
     assert 'Responsive region evidence:' in checks

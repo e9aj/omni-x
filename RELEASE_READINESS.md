@@ -873,3 +873,11 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — governed journeys and boundary evidence
 
 **Not release-ready.** Reviewed Goal successor drafts and alternate-branch Brain imports have focused local tests. The LPAC probe now reports redacted native error codes for failed synthetic checks. Production isolation and packaged acceptance remain unverified, and restricted execution stays disabled. No release or deployment is authorised.
+
+### 20 December 2026 - isolation, recovery and startup checkpoint
+
+**Not release-ready.** Hosted 2384db4 passed the narrow disposable Python-and-ctypes worker protocol and synthetic DPAPI impersonation checks. The full packaged workers failed on _socket access denied. Hosted 3f9f2f1 reached the narrow protocol but its full workers failed Winsock initialisation (10107); Windows CI also recorded a native access violation during Goal recovery. The subsequent [shutdown fix](src/omnix/task_service.py) joins the poller before the caller can close SQLite. Its hosted confirmation remains pending.
+
+The [signed candidate test](scripts/check_lpac_signed_candidate.py) exercises the production launcher with an ephemeral hosted test key. It does not provision a production signing key or enable restricted execution. The [startup bundle check](desktop/scripts/check-startup-bundle.mjs) confirms clipboard loading is deferred; the measured saving was 38 gzip bytes and does not establish a cold-start improvement. OS-cold input and strict packaged journeys remain open.
+
+Local f3e8e95 passed 2,445 Python tests with 59 skipped, 475 frontend tests, type checking and the production build. The earlier 15c9bc6 Rust suite passed 36 with one ignored and Clippy passed. No deployment, migration, spending or release is authorised. Roll back source changes with a new revert if required and preserve user databases and backups.

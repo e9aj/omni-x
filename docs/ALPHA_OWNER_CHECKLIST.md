@@ -182,3 +182,11 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Check a protected-text interrupted send against a unique saved exchange. Verify changed, ambiguous and Brain-reference cases remain blocked.
 - [ ] Review Studio checkpoints and verify restoration retains the current draft. Check unavailable local storage leaves recovery actions blocked.
 - [ ] On a disposable database, verify the pre-migration backup and index creation. Retain the original database and backup.
+
+### 20 December 2026 - recovery and signed worker acceptance
+
+- [ ] Check the latest exact-head CI, Security and Windows Desktop results. Confirm a stopped Goal recovery cannot keep using SQLite after shutdown.
+- [ ] Review the hosted signed-candidate results for the actual broker and Guardian. Require filesystem, network, process and credential proof for the signed product bundle before any restricted execution is enabled.
+- [ ] Repeat Brain Save, selective import, profile import/export, Markdown import and shutdown/restart with synthetic data. Keep exact foreground checks and record failures.
+- [ ] Compare uninstrumented cold and warm input with the separate hosted WebView trace. Record outliers and uncontrolled OS caches.
+- [ ] Review migration media omissions, Voice transcript corrections and Workforce corroboration corrections using synthetic data. Confirm nothing is sent or executed without separate approval.

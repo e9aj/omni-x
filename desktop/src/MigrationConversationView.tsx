@@ -30,6 +30,7 @@ const MigrationBatchAudit = lazy(() => import("./MigrationBatchAudit"));
 const MigrationBatchReceiptReview = lazy(() => import("./MigrationBatchReceiptReview"));
 const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
 const MigrationCompleteParts = lazy(() => import("./MigrationCompleteParts"));
+const MigrationReviewedMarkdownExport = lazy(() => import("./MigrationReviewedMarkdownExport"));
 
 type Props = {
   migrationBusy: boolean;
@@ -273,6 +274,11 @@ export default function MigrationConversationView({
                     disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onImport={importReviewedCompletePart} />
                 </Suspense>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} path={migrationPath.trim()} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} onImportRedacted={importReviewedRedactedConversation} onImportWindow={importReviewedMessageWindow} onImportMultiWindow={importReviewedMultiWindow} onImportFragment={importReviewedLongMessage} /></Suspense></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash &&
+                  migrationSingleReviewed?.conversation_id === migrationSelection && migrationSingleReviewed.source_sha256 === migrationSourceHash &&
+                  <Suspense fallback={<p role="status">Loading reviewed Markdown export…</p>}><MigrationReviewedMarkdownExport
+                    review={migrationFullReview} receipt={migrationSingleReviewed} source={migrationSourceHash} id={migrationSelection}
+                    disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <Suspense fallback={<p role="status">Loading saved-note check…</p>}><MigrationSavedNoteCheck key={`${migrationPath.trim()}:${migrationSourceHash}:${migrationSelection}`} source={migrationFullReview} sourcePath={migrationPath.trim()} disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
                 {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export{migrationSourceVerified ? "." : ", pending source recheck."}</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}

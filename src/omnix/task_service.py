@@ -204,6 +204,11 @@ class TaskService:
                 or "\x00" in objective or _LEARNING_SECRET_MARKERS.search(objective)):
             raise ValueError("goal objective is invalid or appears to contain a credential")
         source = objective.strip()
+        from .goal_decomposition import structured_goal_criteria
+        structured = structured_goal_criteria(source)
+        if structured is not None:
+            return {"source_objective": source, "acceptance_criteria": structured, "method": "structured_criteria",
+                    "disclosure": "Local draft from the labelled criteria list. Other sections remain in the objective. Review and edit every criterion before creating or starting a goal."}
         clauses: list[str] = []
         seen: set[str] = set()
         for line in source.splitlines():

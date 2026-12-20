@@ -121,6 +121,7 @@ const ProfileSettings = lazy(() => import("./ProfileSettings"));
 const ModelsView = lazy(() => import("./ModelsView"));
 const GoalModelOutline = lazy(() => import("./GoalModelOutline"));
 const ConnectionCompatibilityReview = lazy(() => import("./ConnectionCompatibilityReview").then((module) => ({ default: module.ConnectionCompatibilityReview })));
+const FederationRegistration = lazy(() => import("./FederationRegistration"));
 const ConnectionCatalogueReview = lazy(() => import("./ConnectionCatalogueReview"));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
 const QueueProtectedBatchReview = lazy(() => import("./QueueProtectedBatchReview"));
@@ -8796,6 +8797,9 @@ export function App() {
             {openRouterAuth?.environment_credential_present && !openRouterAuth.local_credential_present && <p className="muted">An environment key is active and cannot be removed here. Remove it from your system environment to disconnect that credential.</p>}
             {(openRouterAuth?.local_credential_present || openRouterAuth?.environment_credential_present) && <p className="muted">Removing a local key does not revoke it remotely. Revoke OpenRouter keys in your OpenRouter account. Remote revocation and account billing cannot be verified by OMNI-X.</p>}
             <h2>Custom connections</h2>
+            <FeatureLoadBoundary feature="Local agent registration"><Suspense fallback={<p role="status">Loading local agent registration…</p>}>
+              <FederationRegistration connected={status.connected} onRegistered={() => { void refreshConnections().catch(() => setModelsError("Registration saved, but the connection list could not be refreshed.")); }} />
+            </Suspense></FeatureLoadBoundary>
             <p className="muted">Register connection details and requested permissions. Registration does not connect, store credentials or verify billing. Local model operations require separate approval. Do not put credentials in the endpoint path.</p>
             <form id="custom-connection-form" className="council-form" onSubmit={saveConnection}>
               <label>Name<input maxLength={100} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} /></label>

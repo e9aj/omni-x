@@ -590,3 +590,7 @@ Medium risk remains for startup and packaged acceptance. The splash change remov
 High risk remains for production LPAC isolation. [Run 50575701493](https://github.com/e9aj/omni-x/actions/runs/50575701493) identified native _ctypes loader execution as a failure after disposable bootstrap changes. The next fixed-image probe is hosted-only and cannot authorise product execution. Restricted execution remains disabled. OS-cold startup and complete packaged acceptance remain unverified.
 
 Local Bandit scanned 27,245 source lines without medium/high findings; production npm audit reported zero vulnerabilities. Rust audit reported no known vulnerabilities and four existing unmaintained notices. The Linux-only single-instance dependency path and inactive chrono lock entry remain tracked under RISK-014. No advisory suppression or dependency override was added. Revert individual implementation commits to roll back; no data migration is required.
+
+### 20 December 2026 — isolation and review status
+
+Production worker isolation remains High risk and restricted execution stays disabled. The fixed _ctypes manifest comparison is hosted-only, uses disposable copies and never distributes modified binaries. It cannot establish production isolation. Packaged worker boundaries and complete Windows acceptance still require exact-head evidence. Guardian queue navigation rechecks saved assessment and finding revisions and performs no security testing or remediation automatically.

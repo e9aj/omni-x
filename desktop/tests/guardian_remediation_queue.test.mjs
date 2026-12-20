@@ -34,4 +34,5 @@ test("fresh navigation rejects changed, malformed or duplicate records", () => {
   assert.equal(verifyRemediationQueueEntry({ assessment: { ...a, findings: [{ ...a.findings[0], updated: 5 }] } }, entry, now), false);
   assert.throws(() => guardianRemediationQueue([assessment([finding(1, "open"), finding(1, "open")])], now));
   assert.throws(() => guardianRemediationQueue([assessment([finding(1, "triaged", { due_date: "2026-02-30" })])], now));
+  assert.throws(() => guardianRemediationQueue([assessment([finding(1, "triaged", { due_date: "0000-01-01" })])], now));
 });

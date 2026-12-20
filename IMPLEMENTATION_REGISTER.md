@@ -1040,3 +1040,9 @@ Council now exposes saved probe counts and latency. Smart routing uses discovere
 Paged migration can stage or create verified Brain notes; local backup plans and Screen PNG files can be reopened for verification. Goal dependency edits now fence live workers. Reviewed skill revisions can replace their enabled parent with a fresh approval. Store reopen optimisation measured 4.106 to 1.054 ms across 200 synthetic same-process reopens. Fresh-process samples did not establish a cold-start improvement.
 
 Exact 3611c91 passed 1,915 Python tests with 56 skipped, 319 frontend tests, typecheck, production build, 33 Rust tests with one ignored and Clippy using compile-only bundle configuration. Later changes have focused tests. Packaged Windows acceptance remains open.
+
+### 20 December 2026 — governed review and validation
+
+[Goal outlines](src/omnix/goal_objective_outline.py) provide bounded editable drafts for simple objectives; existing approval and permission checks still govern execution. [Guardian remediation queue](desktop/src/GuardianRemediationQueue.tsx) reviews loaded findings and checks the saved revision before navigation. [Paged migration recovery](desktop/src/MigrationWindowRecovery.tsx) rechecks the original export and saved note.
+
+Exact 7e7d5ce passed 1,951 Python tests with 47 skipped, 33 Rust tests with one ignored, and Clippy using compile-only bundle configuration. A clean frontend run exposed a test loader dependency error, corrected in ec4e6dd with focused tests. The new Guardian queue passed focused tests, type checking and the production build. Hosted packaged acceptance remains unverified.

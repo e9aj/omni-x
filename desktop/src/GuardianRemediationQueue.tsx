@@ -10,6 +10,7 @@ export default function GuardianRemediationQueue({ assessments, selectedId, disa
   onSelect: (id: string) => void; onFocus: (id: string) => void;
 }) {
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState<"due" | "all" | "high">("due");
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -18,8 +19,9 @@ export default function GuardianRemediationQueue({ assessments, selectedId, disa
   const live = useRef({ selectedId, disabled, assessments });
   live.current = { selectedId, disabled, assessments };
   const queue = useMemo(() => {
+    if (!expanded) return [];
     try { return guardianRemediationQueue(assessments, now); } catch { return null; }
-  }, [assessments, now]);
+  }, [assessments, now, expanded]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now() / 1000), 60_000);
     return () => window.clearInterval(timer);
@@ -55,7 +57,7 @@ export default function GuardianRemediationQueue({ assessments, selectedId, disa
     : row.timing === "overdue" || row.timing === "today" || row.timing === "unscheduled")) ?? [];
   const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE) - 1));
   if (!assessments.length) return null;
-  return <details className="candidate"><summary>Review remediation across loaded assessments</summary>
+  return <details className="candidate" onToggle={event => setExpanded(event.currentTarget.open)}><summary>Review remediation across loaded assessments</summary>
     <p className="muted">Uses up to 100 loaded assessments. Dates use UTC. Actions reflect saved assessor records and do not verify fixes.</p>
     <fieldset disabled={disabled || busy}><legend>Remediation queue</legend>
       <label>Show findings<select value={filter} onChange={event => { setFilter(event.target.value as typeof filter); setPage(0); }}>

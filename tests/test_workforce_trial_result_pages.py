@@ -58,6 +58,25 @@ def test_long_primary_result_can_be_reviewed_and_approved(trial_fixture, monkeyp
         request({"action": "approve", "review_sha256": approval["review"]["review_sha256"], "confirmed": True})
 
 
+def test_empty_completed_result_cannot_be_rated_and_can_be_retired(trial_fixture, monkeypatch):
+    service, store, _, ident, _ = trial_fixture
+    monkeypatch.setattr("omnix.routing.execute_provider", long_provider)
+    start_trial(service, ident)
+    status = workforce_trial(service, ident, {"action": "status"})
+    for side in status["sides"].values():
+        service._run(side["job_id"])
+    with store.db:
+        store.db.execute("UPDATE jobs SET result=? WHERE id=?", ("  \n", status["sides"]["candidate"]["job_id"]))
+    status = workforce_trial(service, ident, {"action": "status"})
+    assert status["sides"]["candidate"]["result_sha256"] is None and status["can_retire"]
+    with pytest.raises(ValueError, match="Both trial results"):
+        workforce_trial(service, ident, {"action": "review"})
+    preview = workforce_trial(service, ident, {"action": "retire_preview"})
+    assert preview["reason"] == "incomplete_evidence"
+    assert workforce_trial(service, ident, {"action": "retire", "snapshot_sha256": preview["snapshot_sha256"],
+                                            "confirmed": True})["state"] == "retired"
+
+
 def test_long_corroboration_and_late_secret_are_checked(trial_fixture, monkeypatch):
     service, store, _, ident = rated_primary(trial_fixture, monkeypatch)
     monkeypatch.setattr("omnix.routing.execute_provider", long_provider)

@@ -172,7 +172,8 @@ def _summarise_receipt(store, receipt):
                 duration = elapsed
         result["sides"][side] = {"job_id": job_id, "state": job["state"] if job else "unavailable", "duration_seconds": duration,
                                 "reported_tokens": sum(r["input_tokens"] + r["output_tokens"] for r in usage) if valid else None,
-                                "result_sha256": _hash(job["result"]) if job and job["state"] == "completed" and isinstance(job["result"], str) else None}
+                                "result_sha256": _hash(job["result"]) if job and job["state"] == "completed"
+                                and isinstance(job["result"], str) and job["result"].strip() else None}
     from .workforce_trial_rating_review import rating_history
     ratings = rating_history(store, receipt["trial_id"])
     result["ratings"] = {key: ratings[key] for key in ("snapshot_sha256", "ratings")} if ratings else None

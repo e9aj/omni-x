@@ -8,7 +8,6 @@ permission/audit boundary owned by OMNI-X.
 from __future__ import annotations
 
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -63,15 +62,11 @@ class MCPConnection:
 
     def connect(self) -> dict[str, Any]:
         if self.transport == "stdio":
-            if os.name == "nt" or not restricted_execution.restricted_execution_verified():
-                raise PermissionError("MCP executable launch is unavailable pending verified isolation")
             if not self.command_authorised:
                 raise PermissionError("MCP executable requires explicit authorisation")
             if self._process is not None and self._process.poll() is None:
                 return {"status": "connected", "transport": self.transport}
-            self._process = subprocess.Popen([self.command, *self.args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                             shell=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._process = restricted_execution.launch_mcp_stdio(self.command, self.args)
             self._reader = threading.Thread(target=self._read_stdout, daemon=True)
             self._reader.start()
         result = self._request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},

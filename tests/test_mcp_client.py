@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import textwrap
 from threading import Event
@@ -8,6 +9,15 @@ import pytest
 
 from omnix.integrations import IntegrationRegistry, IntegrationSpec
 from omnix.mcp_client import MCPConnection, MCPConnectionManager, MCPError, MCPTool
+
+
+def use_local_mcp_fixture(monkeypatch):
+    # Only tests substitute an owned local process for the unavailable launcher.
+    def launch(command, args):
+        return subprocess.Popen([command, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                shell=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    monkeypatch.setattr("omnix.mcp_client.restricted_execution.launch_mcp_stdio", launch)
 
 
 SERVER = """import json, sys
@@ -28,8 +38,7 @@ for line in sys.stdin:
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_stdio_mcp_connects_discovers_and_executes_with_permission(tmp_path, monkeypatch):
-    # The local fixture exercises the protocol under simulated verified isolation.
-    monkeypatch.setattr("omnix.mcp_client.restricted_execution.restricted_execution_verified", lambda: True)
+    use_local_mcp_fixture(monkeypatch)
     events = []
     connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable,
                                args=("-u", "-c", SERVER),
@@ -52,8 +61,7 @@ def test_stdio_mcp_connects_discovers_and_executes_with_permission(tmp_path, mon
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_mcp_cancellation_is_bounded(tmp_path, monkeypatch):
-    # The local fixture exercises the protocol under simulated verified isolation.
-    monkeypatch.setattr("omnix.mcp_client.restricted_execution.restricted_execution_verified", lambda: True)
+    use_local_mcp_fixture(monkeypatch)
     slow_server = textwrap.dedent("""import json, sys, time
 for line in sys.stdin:
     request = json.loads(line)
@@ -123,8 +131,7 @@ def test_remote_mcp_requires_explicit_host_allowlist(monkeypatch):
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows MCP subprocesses require verified isolation")
 def test_mcp_rejects_schema_invalid_arguments(monkeypatch):
-    # The local fixture exercises the protocol under simulated verified isolation.
-    monkeypatch.setattr("omnix.mcp_client.restricted_execution.restricted_execution_verified", lambda: True)
+    use_local_mcp_fixture(monkeypatch)
     connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable,
                                args=("-u", "-c", SERVER), command_authorised=True)
     try:
@@ -137,7 +144,7 @@ def test_mcp_rejects_schema_invalid_arguments(monkeypatch):
 
 
 def test_mcp_executable_is_denied_without_verified_isolation_even_when_authorised(monkeypatch):
-    monkeypatch.setattr("omnix.mcp_client.restricted_execution.restricted_execution_verified", lambda: False)
+    monkeypatch.setattr("omnix.mcp_client.restricted_execution.restricted_execution_verified", lambda: True)
     monkeypatch.setattr("omnix.mcp_client.subprocess.Popen", lambda *_args, **_kwargs: pytest.fail("MCP executable launched"))
     connection = MCPConnection(name="fixture", transport="stdio", command=sys.executable, command_authorised=True)
     with pytest.raises(PermissionError, match="pending verified isolation"):

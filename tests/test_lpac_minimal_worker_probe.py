@@ -45,3 +45,14 @@ def test_hosted_probe_is_off_by_default(monkeypatch, capsys):
     monkeypatch.delenv("OMNIX_LPAC_MINIMAL_WORKER", raising=False)
     assert probe.main() == 1
     assert "hosted opt-in required" in capsys.readouterr().out
+
+
+def test_response_and_exit_diagnostics_are_fixed_categories():
+    assert probe.response_category(b"", {}) == "empty"
+    assert probe.response_category(b"x" * 4097, {}) == "oversize"
+    assert probe.response_category(b"private invalid text", {}) == "invalid_json"
+    assert probe.response_category(b'{"private":"value"}', {}) == "other_json"
+    assert probe.response_category(b"{}", {}) == "expected"
+    assert probe.exit_category(-1073741515) == "dependency_missing"
+    assert probe.exit_category(1) == "application_error"
+    assert probe.exit_category(1234567) == "other_exit"

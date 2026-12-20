@@ -16,7 +16,6 @@ import sys
 import threading
 import time
 from dataclasses import asdict, fields
-from pathlib import Path
 from typing import Callable
 
 from .config import Settings
@@ -198,12 +197,11 @@ def _owned_lpac_handshake(request_id: str, cancel_event, deadline: float) -> byt
         raise ProviderBrokerError("Packaged Windows provider isolation is unavailable")
     import msvcrt
     from .bounded_worker_pipes import exchange_owned_pipes
+    from .packaged_lpac_image import packaged_lpac_image
     from .process_identity import current_windows_creation_time
     from .windows_lpac_worker import LpacWorker
 
-    executable = Path(sys.executable)
-    if executable.name.casefold() != "omnix-backend.exe" or not (executable.parent / "_internal").is_dir():
-        raise ProviderBrokerError("Packaged Windows provider isolation is unavailable")
+    executable = packaged_lpac_image()
     opened: set[int] = set()
 
     def pipe():

@@ -10,7 +10,6 @@ import math
 import os
 import sys
 import time
-from pathlib import Path
 
 from .bounded_worker_pipes import exchange_owned_pipes
 from .guardian_isolated_worker import MAX_REQUEST_BYTES
@@ -82,9 +81,9 @@ def exchange_guardian_lpac(request: bytes, *, cancel_event=None, deadline: float
         raise LpacUnavailable("packaged Windows Guardian isolation is unavailable")
     import msvcrt
 
-    executable = Path(sys.executable)
-    if executable.name.casefold() != "omnix-backend.exe" or not (executable.parent / "_internal").is_dir():
-        raise LpacUnavailable("packaged Windows Guardian worker image is unavailable")
+    from .packaged_lpac_image import packaged_lpac_image
+
+    executable = packaged_lpac_image()
 
     def launch(fds: tuple[int, int, int]):
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in fds)

@@ -18,36 +18,39 @@ try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from .check_packaged_lpac_protocol_boundaries import _run_case
     from .check_packaged_lpac_immutable import check_native_access
+    from .verify_packaged_isolated_worker import verify_archive, _REQUIRED
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from check_packaged_lpac_protocol_boundaries import _run_case
     from check_packaged_lpac_immutable import check_native_access
+    from verify_packaged_isolated_worker import verify_archive, _REQUIRED
 
 from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
 
-_FORBIDDEN = {"omnix.desktop_server", "omnix.providers", "omnix.provider_worker", "omnix.lpac_provider_broker"}
-_REQUIRED = {"omnix.lpac_provider_worker", "omnix.guardian_isolated_worker", "omnix.worker_parent_watch"}
-
-
-def verify_archive(executable: Path, reader_factory=None) -> None:
-    """Inspect the locally built archive index without executing code from it."""
-    if reader_factory is None:
-        from PyInstaller.archive.readers import CArchiveReader
-        reader_factory = CArchiveReader
-    reader = reader_factory(str(executable))
-    if "pyi_rth_multiprocessing" in reader.toc:
-        raise ValueError("multiprocessing runtime hook present")
-    archives = [name for name, entry in reader.toc.items() if len(entry) == 5 and entry[4] == "z"]
-    if len(archives) != 1:
-        raise ValueError("embedded module index unavailable")
-    modules = reader.open_embedded_archive(archives[0]).toc
-    if not _REQUIRED.issubset(modules) or _FORBIDDEN.intersection(modules):
-        raise ValueError("unexpected product module graph")
-
-
 def _encode(value: dict) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def response_category(output: bytes, expected: dict) -> str:
+    """Classify a bounded response without publishing worker-controlled data."""
+    if not output:
+        return "empty"
+    if len(output) > 4096:
+        return "oversize"
+    try:
+        value = json.loads(output)
+    except (ValueError, UnicodeError, RecursionError):
+        return "invalid_json"
+    return "expected" if value == expected else "other_json"
+
+
+def exit_category(code: int) -> str:
+    """Map only known process statuses to fixed diagnostic labels."""
+    return {0: "success", 1: "application_error", 2: "route_rejected",
+            0xC0000135: "dependency_missing", 0xC0000022: "access_denied",
+            0xC0000142: "dll_initialisation_failed", 0xC0000005: "access_violation"}.get(
+                code & 0xFFFFFFFF, "other_exit")
 
 
 def _broker_request(handle: int, created: int, forged: bool) -> bytes:
@@ -73,9 +76,9 @@ def _host_broker(executable: Path, created: int) -> None:
                 process.wait(timeout=10)
 
 
-def check_candidate(bundle: Path) -> bool:
+def check_candidate(bundle: Path, *, packaged: bool = False) -> bool:
     """Run exact local-only controls and isolated broker/Guardian journeys."""
-    executable = bundle / "omnix-backend.exe"
+    executable = bundle / ("omnix-isolated-worker.exe" if packaged else "omnix-backend.exe")
     created = current_windows_creation_time()
     source = 'password = "synthetic-placeholder"\n'
     guardian = _encode({"version": 1, "kind": "python_secret_candidates", "source": source})
@@ -103,11 +106,12 @@ def check_candidate(bundle: Path) -> bool:
         try:
             actual_code, output, error = _run_case(executable, argument, request,
                 parent_watch=callable(request), immutable_runtime=True)
-            if (actual_code != code or len(output) > 4096 or len(error) > 4096
-                    or json.loads(output) != expected):
+            response = response_category(output, expected)
+            if actual_code != code or response != "expected" or len(error) > 4096:
                 details = classify_lpac_boot(error, output, actual_code, "exit")
-                keys = ("fatal_traceback", "fatal_error", "fatal_site", "fatal_import_reason", "fatal_wsa_status", "fatal_wsa_error")
-                print(f"Minimal worker boot: kind={label} " + " ".join(f"{key}={details[key]}" for key in keys))
+                keys = ("stage", "stderr_category", "fatal_traceback", "fatal_error", "fatal_site", "fatal_import_reason", "fatal_wsa_status", "fatal_wsa_error")
+                print(f"Minimal worker boot: kind={label} exit={exit_category(actual_code)} response={response} "
+                      + " ".join(f"{key}={details[key]}" for key in keys))
                 raise ValueError("invalid response")
         except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
             success = False
@@ -130,6 +134,9 @@ def main() -> int:
             or os.environ.get("OMNIX_LPAC_MINIMAL_WORKER") != "1" or not os.environ.get("RUNNER_TEMP")):
         print("Minimal worker probe: hosted opt-in required")
         return 1
+    if sys.argv[1:] not in ([], ["--packaged"]):
+        print("Minimal worker probe: unsupported selection")
+        return 1
     if importlib.metadata.version("PyInstaller") != "6.22.3":
         print("Minimal worker probe: pinned build tool required")
         return 1
@@ -142,19 +149,26 @@ def main() -> int:
         create_experiment(root, temp, identity)
         created = True
         repo = Path(__file__).resolve().parents[1]
-        env = dict(os.environ, PYTHONNOUSERSITE="1", PYINSTALLER_CONFIG_DIR=str(root / "cache"))
-        env.pop("PYTHONPATH", None)
-        result = subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--noupx",
-            "--onedir", "--name", "omnix-backend", "--paths", str(repo / "src"), "--distpath", str(root / "dist"),
-            "--workpath", str(root / "work"), "--specpath", str(root / "spec"), str(repo / "src" / "omnix_isolated_entry.py")],
-            cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=420, check=False)
-        if result.returncode != 0:
-            raise ValueError("candidate build failed")
-        bundle = root / "dist" / "omnix-backend"
-        verify_archive(bundle / "omnix-backend.exe")
+        packaged = sys.argv[1:] == ["--packaged"]
+        if packaged:
+            # This is the exact staged resource included in the installer.
+            bundle = (repo / "desktop" / "src-tauri" / "binaries" / "isolated-worker").resolve(strict=True)
+            executable = bundle / "omnix-isolated-worker.exe"
+        else:
+            env = dict(os.environ, PYTHONNOUSERSITE="1", PYINSTALLER_CONFIG_DIR=str(root / "cache"))
+            env.pop("PYTHONPATH", None)
+            result = subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--noupx",
+                "--onedir", "--name", "omnix-backend", "--paths", str(repo / "src"), "--distpath", str(root / "dist"),
+                "--workpath", str(root / "work"), "--specpath", str(root / "spec"), str(repo / "src" / "omnix_isolated_entry.py")],
+                cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=420, check=False)
+            if result.returncode != 0:
+                raise ValueError("candidate build failed")
+            bundle = root / "dist" / "omnix-backend"
+            executable = bundle / "omnix-backend.exe"
+        verify_archive(executable)
         print("Minimal worker archive: narrow module graph verified")
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
-        success = check_candidate(bundle)
+        success = check_candidate(bundle, packaged=packaged)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, importlib.metadata.PackageNotFoundError):
         print("Minimal worker probe: unavailable")
     finally:

@@ -81,6 +81,16 @@ jobs:
           $pythonRuntime = python -c "import pathlib,sys; print(pathlib.Path(sys.base_prefix) / ('python%d%d.dll' % sys.version_info[:2]))"
           if ($LASTEXITCODE -ne 0) { throw 'Python runtime source could not be identified' }
           ./scripts/verify_packaged_python_runtime.ps1 -SourceRuntime $pythonRuntime -PackagedRuntime 'desktop/src-tauri/binaries/_internal/python313.dll'
+          pyinstaller --clean --noconfirm --noupx --onedir --name omnix-isolated-worker --paths src src/omnix_isolated_entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated worker build failed' }
+          ./scripts/verify_packaged_python_runtime.ps1 -SourceRuntime $pythonRuntime -PackagedRuntime 'dist/omnix-isolated-worker/_internal/python313.dll'
+          python scripts/verify_packaged_isolated_worker.py dist/omnix-isolated-worker
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated worker archive verification failed' }
+          $workerDestination = 'desktop/src-tauri/binaries/isolated-worker'
+          if (Test-Path -LiteralPath $workerDestination) { throw 'Isolated worker staging directory already exists' }
+          Copy-Item -LiteralPath dist/omnix-isolated-worker -Destination $workerDestination -Recurse
+          python scripts/verify_packaged_isolated_worker.py $workerDestination
+          if ($LASTEXITCODE -ne 0) { throw 'Staged isolated worker archive verification failed' }
       - name: Compare backend packaging startup
         shell: pwsh
         run: |
@@ -170,6 +180,8 @@ jobs:
           if (-not (Test-Path -LiteralPath $probe)) { throw "Packaged backend not found at $probe" }
           $runtimeDll = Join-Path $installDir '_internal/python313.dll'
           if (-not (Test-Path -LiteralPath $runtimeDll -PathType Leaf)) { throw 'Packaged backend support runtime was not installed beside the sidecar' }
+          python scripts/verify_packaged_isolated_worker.py (Join-Path $installDir 'isolated-worker')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed isolated worker archive verification failed' }
           $probeToken = 'smoke-probe-' + [guid]::NewGuid().ToString('N')
           $probeOut = Join-Path $env:TEMP 'omnix-backend-probe.stdout.log'
           $probeErr = Join-Path $env:TEMP 'omnix-backend-probe.stderr.log'
@@ -1421,10 +1433,21 @@ jobs:
             $uninstaller = Get-ChildItem -LiteralPath $installRoot -Filter 'uninstall*.exe' | Select-Object -First 1
             if (-not $uninstaller) { throw 'Startup measurement uninstaller was not found' }
             $env:OMNIX_IPC_TOKEN = 'startup-fixture-' + [guid]::NewGuid().ToString('N')
-            ./scripts/measure_windows_process_cold_startup.ps1 -AppPath $app.FullName -SupervisorLog (Join-Path $env:TEMP 'omnix-desktop-supervisor.log')
-            if ($env:OMNIX_TRACE_WEBVIEW -eq 'true') {
-              ./scripts/measure_windows_webview_etw.ps1 -AppPath $app.FullName
+            $startupFailure = $null
+            try {
+              ./scripts/measure_windows_process_cold_startup.ps1 -AppPath $app.FullName -SupervisorLog (Join-Path $env:TEMP 'omnix-desktop-supervisor.log')
+            } catch {
+              $startupFailure = $_
             }
+            if ($env:OMNIX_TRACE_WEBVIEW -eq 'true') {
+              try {
+                ./scripts/measure_windows_webview_etw.ps1 -AppPath $app.FullName
+              } catch {
+                if (-not $startupFailure) { throw }
+                Write-Warning 'Hosted WebView trace could not be completed; the mandatory startup probe also failed'
+              }
+            }
+            if ($startupFailure) { throw $startupFailure }
           } finally {
             if ($uninstaller) {
               $remove = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
@@ -1697,12 +1720,12 @@ jobs:
           OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC: '1'
         run: python scripts/run_lpac_importer_probe.py
       - name: Experimental minimal LPAC worker entry point
-        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-minimal-worker]') }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[lpac-minimal-worker]') || contains(github.event.head_commit.message, '[lpac-packaged-worker]')) }}
         shell: pwsh
         timeout-minutes: 12
         env:
           OMNIX_LPAC_MINIMAL_WORKER: '1'
-        run: python scripts/run_lpac_minimal_worker_probe.py
+        run: python scripts/run_lpac_minimal_worker_probe.py --packaged
       - name: Experimental protected LPAC runtime staging
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_immutable_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-immutable-experiment]'))) }}
         shell: pwsh

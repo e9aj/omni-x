@@ -13,7 +13,7 @@ import pytest
 
 from omnix.windows_lpac_worker import (
     LpacUnavailable, LpacWorker, _ACTIVE_PROCESS_LIMIT, _KILL_ON_JOB_CLOSE,
-    _verify_job_limits, _verify_no_capabilities,
+    _system_directories, _verify_job_limits, _verify_no_capabilities,
 )
 from omnix.process_isolation import _ExtendedLimitInformation
 
@@ -30,11 +30,69 @@ def test_product_runtime_requires_verified_gate_and_cannot_use_diagnostic_attach
             LpacWorker("unused.exe", product_runtime=True, **options)
 
 
+def test_system_directories_use_kernel_results_not_inherited_environment(tmp_path, monkeypatch):
+    windows = tmp_path / "Windows"
+    system = windows / "System32"
+    system.mkdir(parents=True)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "untrusted"))
+    monkeypatch.setenv("PATH", str(tmp_path / "untrusted"))
+
+    def result(path):
+        def api(buffer, capacity):
+            assert capacity == len(buffer)
+            buffer.value = str(path)
+            return len(buffer.value)
+        return api
+
+    kernel = type("Kernel", (), {})()
+    kernel.GetSystemWindowsDirectoryW = result(windows)
+    kernel.GetSystemDirectoryW = result(system)
+    assert _system_directories(kernel) == (windows.resolve(), system.resolve())
+
+    for bad in (lambda _buffer, _size: 0, lambda _buffer, size: size,
+                result(tmp_path), result(windows / "missing")):
+        kernel.GetSystemDirectoryW = bad
+        with pytest.raises(LpacUnavailable, match="Windows system directory"):
+            _system_directories(kernel)
+
+
+def test_system_directory_rejects_environment_separators(tmp_path):
+    windows = tmp_path / "Windows;untrusted"
+    windows.mkdir()
+    def api(buffer, _size):
+        buffer.value = str(windows)
+        return len(buffer.value)
+    kernel = type("Kernel", (), {"GetSystemWindowsDirectoryW": staticmethod(api)})()
+    with pytest.raises(LpacUnavailable, match="Windows system directory is invalid"):
+        _system_directories(kernel)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows system directory APIs required")
+def test_system_directories_are_real_windows_directories(monkeypatch, tmp_path):
+    from omnix.windows_lpac_worker import _native
+
+    kernel, *_ = _native()
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    windows, system = _system_directories(kernel)
+    assert windows != tmp_path and windows.is_dir() and system.is_dir()
+    assert system.parent == windows
+
+
 @pytest.mark.parametrize("protected", [False, True])
 def test_launch_uses_verified_runtime_directory_only_for_protected_experiment(tmp_path, monkeypatch, protected):
     seen = []
+    environments = []
 
     class Kernel:
+        def GetSystemWindowsDirectoryW(self, buffer, _size):
+            buffer.value = str(tmp_path)
+            return len(buffer.value)
+
+        def GetSystemDirectoryW(self, buffer, _size):
+            buffer.value = str(tmp_path / "System32")
+            return len(buffer.value)
+
         def InitializeProcThreadAttributeList(self, _list, _count, _flags, size):
             size._obj.value = 128
             return True
@@ -44,12 +102,15 @@ def test_launch_uses_verified_runtime_directory_only_for_protected_experiment(tm
 
         def CreateProcessW(self, *_args):
             seen.append(_args[7])
+            environments.append(_args[6][:])
             return False  # Stop before any native process could be created.
 
         def DeleteProcThreadAttributeList(self, _list):
             pass
 
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    (tmp_path / "System32").mkdir()
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "untrusted"))
+    monkeypatch.setenv("PATH", str(tmp_path / "untrusted"))
     worker = LpacWorker.__new__(LpacWorker)
     worker._kernel = Kernel()
     worker._sid = ctypes.c_void_p(1)
@@ -60,6 +121,12 @@ def test_launch_uses_verified_runtime_directory_only_for_protected_experiment(tm
     with pytest.raises(LpacUnavailable, match="could not be created"):
         worker._launch("synthetic.exe", (), None)
     assert seen == [str(worker._runtime_stage_root if protected else worker._folder)]
+    assert len(environments) == 1
+    entries = dict(entry.split("=", 1) for entry in environments[0].split("\0") if entry)
+    assert set(entries) == {"LOCALAPPDATA", "PATH", "SystemRoot", "TEMP", "TMP", "WINDIR"}
+    assert entries["SystemRoot"] == entries["WINDIR"] == str(tmp_path)
+    assert entries["PATH"] == str(tmp_path / "System32")
+    assert str(tmp_path / "untrusted") not in environments[0]
 
 
 @pytest.mark.parametrize("size,count,success,accepted", [

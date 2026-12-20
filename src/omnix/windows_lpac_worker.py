@@ -155,6 +155,8 @@ def _native():
     bind(kernel, "LocalFree", c_void_p, c_void_p)
     bind(ole32, "CoTaskMemFree", None, c_void_p)
     bind(kernel, "CloseHandle", wintypes.BOOL, c_void_p)
+    bind(kernel, "GetSystemWindowsDirectoryW", wintypes.UINT, wintypes.LPWSTR, wintypes.UINT)
+    bind(kernel, "GetSystemDirectoryW", wintypes.UINT, wintypes.LPWSTR, wintypes.UINT)
     bind(kernel, "GetHandleInformation", wintypes.BOOL, c_void_p, POINTER(wintypes.DWORD))
     bind(kernel, "GetFileType", wintypes.DWORD, c_void_p)
     bind(kernel, "InitializeProcThreadAttributeList", wintypes.BOOL, c_void_p,
@@ -184,6 +186,30 @@ def _native():
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise LpacUnavailable(message)
+
+
+def _system_directories(kernel) -> tuple[Path, Path]:
+    """Resolve OS-owned directories without trusting inherited environment values."""
+    def directory(api) -> Path:
+        buffer = create_unicode_buffer(32768)
+        length = api(buffer, len(buffer))
+        _require(0 < length < len(buffer) and len(buffer.value) == length,
+                 "Windows system directory is unavailable")
+        value = buffer.value
+        _require(not any(char in value for char in "\x00\r\n;"),
+                 "Windows system directory is invalid")
+        path = Path(value)
+        try:
+            _require(path.is_absolute() and path.resolve(strict=True) == path and path.is_dir(),
+                     "Windows system directory is invalid")
+        except OSError:
+            raise LpacUnavailable("Windows system directory is unavailable") from None
+        return path
+
+    windows = directory(kernel.GetSystemWindowsDirectoryW)
+    system = directory(kernel.GetSystemDirectoryW)
+    _require(system.parent == windows, "Windows system directory is invalid")
+    return windows, system
 
 
 def _verify_no_capabilities(advapi, token) -> None:
@@ -484,15 +510,17 @@ class LpacWorker:
             if ipc_handles is not None:
                 startup.StartupInfo.dwFlags = 0x00000100  # STARTF_USESTDHANDLES
                 startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = ipc_handles
-            system_root = os.environ.get("SystemRoot")
-            _require(bool(system_root) and Path(system_root).is_dir(), "Windows system root is unavailable")
+            # Inherited environment variables are not authority for locating
+            # system code. Use the kernel's system directories for the child's
+            # minimal environment, even if the host environment was altered.
+            system_root, system_directory = _system_directories(kernel)
             # Windows derives the child's AC and Temp paths from the *host*
             # LOCALAPPDATA. Passing the already-rerouted AC path nests a second
             # Packages/<profile>/AC below it and makes staged files invisible.
             # Use the OS-reported profile root; the parent test process may
             # deliberately override LOCALAPPDATA to protect its own data.
             local_appdata = self._folder.parents[2]
-            environment = "\0".join((f"LOCALAPPDATA={local_appdata}", f"PATH={Path(system_root) / 'System32'}",
+            environment = "\0".join((f"LOCALAPPDATA={local_appdata}", f"PATH={system_directory}",
                                       f"SystemRoot={system_root}", f"TEMP={Path(local_appdata) / 'Temp'}",
                                       f"TMP={Path(local_appdata) / 'Temp'}", f"WINDIR={system_root}", "", ""))
             env_buffer = create_unicode_buffer(environment)

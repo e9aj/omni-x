@@ -1712,7 +1712,7 @@ jobs:
       - name: Experimental source-built DLLs without manifests
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && ((github.event_name == 'workflow_dispatch' && inputs.lpac_no_dll_manifest_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-no-dll-manifest-experiment]'))) }}
         shell: pwsh
-        timeout-minutes: 25
+        timeout-minutes: 35
         env:
           OMNIX_LPAC_CPYTHON_EXPERIMENT: '1'
           OMNIX_LPAC_NO_DLL_MANIFEST: '1'

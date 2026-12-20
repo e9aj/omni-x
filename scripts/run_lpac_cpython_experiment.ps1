@@ -89,8 +89,25 @@ try {
         $ctypes = Join-Path $out 'amd64\_ctypes.pyd'
         if (-not (Test-Path -LiteralPath $ctypes -PathType Leaf)) { throw 'Experimental ctypes extension was not built.' }
         if ($env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
+            # Build the probe entry point separately. It is never used in the
+            # product package and runs only against fixed synthetic fixtures.
+            $toolVersion = & $python -c 'import importlib.metadata; print(importlib.metadata.version("PyInstaller"))'
+            if ($LASTEXITCODE -ne 0 -or $toolVersion.Trim() -ne '6.22.3') { throw 'Pinned packaging tool required.' }
+            $boundaryRoot = Join-Path $work 'boundary-build'
+            $previousCache = $env:PYINSTALLER_CONFIG_DIR
+            try {
+                $env:PYINSTALLER_CONFIG_DIR = Join-Path $boundaryRoot 'cache'
+                & $python -m PyInstaller --clean --noconfirm --noupx --onedir --name omnix-backend --paths src `
+                    --distpath (Join-Path $boundaryRoot 'dist') --workpath (Join-Path $boundaryRoot 'work') `
+                    --specpath (Join-Path $boundaryRoot 'spec') scripts/lpac_boundary_entry.py *> $null
+                if ($LASTEXITCODE -ne 0) { throw 'Disposable boundary worker build failed.' }
+            } finally {
+                $env:PYINSTALLER_CONFIG_DIR = $previousCache
+            }
+            $boundaryBundle = Join-Path $boundaryRoot 'dist\omnix-backend'
             Invoke-CheckedCommand $python @('scripts/check_lpac_no_dll_manifest.py', '--bundle', $bundle, '--core', $core,
-                '--socket', $socket, '--ctypes', $ctypes, '--destination', (Join-Path $work 'experimental-bundle'))
+                '--socket', $socket, '--ctypes', $ctypes, '--boundary-bundle', $boundaryBundle,
+                '--destination', (Join-Path $work 'experimental-bundle'))
         } else {
             Invoke-CheckedCommand $python @('scripts/check_lpac_manifest_id3.py', '--bundle', $bundle, '--core', $core,
                 '--socket', $socket, '--ctypes', $ctypes, '--manifest', (Join-Path $source 'PC\python.manifest'),

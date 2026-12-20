@@ -1,0 +1,81 @@
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import check_lpac_candidate_boundaries as candidate
+
+
+def test_bundle_identity_accepts_only_explicit_runtime_replacements(tmp_path):
+    original, copied = tmp_path / "original", tmp_path / "copy"
+    for root in (original, copied):
+        (root / "_internal").mkdir(parents=True)
+        (root / "worker.exe").write_bytes(b"unchanged")
+        (root / "_internal" / "python313.dll").write_bytes(b"original")
+    built = tmp_path / "built.dll"
+    built.write_bytes(b"candidate")
+    (copied / "_internal" / "python313.dll").write_bytes(b"candidate")
+    images = (("python313.dll", built),)
+    candidate.verify_copy_identity(original, copied, images)
+    (copied / "worker.exe").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="identity"):
+        candidate.verify_copy_identity(original, copied, images)
+    assert (original / "_internal" / "python313.dll").read_bytes() == b"original"
+
+
+def test_rejection_cases_are_fixed_and_do_not_contain_real_credentials():
+    cases = candidate.rejection_cases()
+    assert len(cases) == 5
+    for label, argument, request, expected in cases:
+        assert argument in {"--provider-broker-worker", "--guardian-secret-worker"}
+        assert request.endswith(b"\n") and len(request) <= 512
+        output = json.dumps(expected).encode()
+        assert candidate._matches_rejection(1, output, b"", expected)
+        assert not candidate._matches_rejection(0, output, b"", expected)
+        assert not candidate._matches_rejection(1, output, b"synthetic", expected)
+        assert not candidate._matches_rejection(1, output + b" " * 4096, b"", expected)
+        assert not candidate._matches_rejection(1, b'{"error":1,"error":2}', b"", expected)
+
+
+def test_host_and_lpac_rejections_both_required(tmp_path, monkeypatch):
+    calls = []
+    cases = candidate.rejection_cases()
+    expected = {request: result for _, _, request, result in cases}
+
+    def response(request):
+        return json.dumps(expected[request]).encode()
+
+    def host(_command, *, input, **_kwargs):
+        calls.append("host")
+        return SimpleNamespace(returncode=1, stdout=response(input), stderr=b"")
+
+    def lpac(_exe, _argument, request, **kwargs):
+        assert kwargs["immutable_runtime"] is True
+        calls.append("lpac")
+        return 1, response(request), b""
+
+    monkeypatch.setattr(candidate.subprocess, "run", host)
+    monkeypatch.setattr(candidate, "_run_case", lpac)
+    candidate.check_candidate_rejections(tmp_path)
+    assert calls == ["host", "lpac"] * len(cases)
+    monkeypatch.setattr(candidate, "_run_case", lambda *_a, **_kw: (0, b"{}", b""))
+    with pytest.raises(ValueError, match="LPAC rejection"):
+        candidate.check_candidate_rejections(tmp_path)
+
+
+def test_synthetic_opt_ins_restored_on_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC", "previous")
+    monkeypatch.delenv("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", raising=False)
+
+    def failed(_bundle, *, immutable_runtime):
+        assert immutable_runtime
+        assert candidate.os.environ["OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC"] == "1"
+        assert candidate.os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] == "1"
+        raise RuntimeError("fixed failure")
+
+    monkeypatch.setattr(candidate, "check_worker_boundaries", failed)
+    with pytest.raises(RuntimeError):
+        candidate.check_instrumented_candidate(tmp_path)
+    assert candidate.os.environ["OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC"] == "previous"
+    assert "OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC" not in candidate.os.environ

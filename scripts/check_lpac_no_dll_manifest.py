@@ -13,6 +13,7 @@ import subprocess
 
 try:
     from .check_lpac_experimental_core import digest, host_load_control
+    from .check_lpac_candidate_boundaries import check_candidate_rejections, check_instrumented_candidate, verify_copy_identity
     from .check_lpac_python_pe import inspect_python_pe
     from .cleanup_lpac_cpython_experiment import _checked
     from .run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -20,6 +21,7 @@ try:
     from .verify_packaged_isolated_worker import verify_archive
 except ImportError:
     from check_lpac_experimental_core import digest, host_load_control
+    from check_lpac_candidate_boundaries import check_candidate_rejections, check_instrumented_candidate, verify_copy_identity
     from check_lpac_python_pe import inspect_python_pe
     from cleanup_lpac_cpython_experiment import _checked
     from run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
@@ -70,7 +72,7 @@ def replace_copy(bundle: Path, original: Path, built: Path, name: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    for name in ("bundle", "core", "socket", "ctypes", "destination"):
+    for name in ("bundle", "core", "socket", "ctypes", "destination", "boundary-bundle"):
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
@@ -80,7 +82,7 @@ def main() -> None:
             or os.environ.get("OMNIX_LPAC_MANIFEST_ID3") == "1"):
         raise SystemExit("hosted no-manifest experiment required")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    for path in (args.core, args.socket, args.ctypes, args.destination):
+    for path in (args.core, args.socket, args.ctypes, args.destination, args.boundary_bundle):
         if not path.resolve().is_relative_to(temp) or path.resolve() == temp:
             raise SystemExit("experiment files must be inside runner temporary storage")
     images = (("python313.dll", args.core), ("_socket.pyd", args.socket), ("_ctypes.pyd", args.ctypes))
@@ -103,6 +105,17 @@ def main() -> None:
             replace_copy(destination, original / "_internal" / name, built, name)
         if digest(destination / executable) != digest(original / executable):
             raise ValueError("executable manifest or image changed")
+        selected = tuple((name, built) for name, built in images
+                         if (original / "_internal" / name).exists())
+        verify_copy_identity(original, destination, selected)
+    # The separately built probe is never part of the product image. Its only
+    # purpose is to attempt fixed synthetic operations under the same LPAC policy.
+    boundary = args.destination.with_name("boundary-worker")
+    copy_bundle(args.boundary_bundle.absolute(), boundary.absolute())
+    for name, built in images:
+        replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name)
+    verify_copy_identity(args.boundary_bundle, boundary, images)
+    print("Candidate runtime bundle identities: verified")
     isolated_copy = copies[1][1]
     verify_archive(isolated_copy / "omnix-isolated-worker.exe")
     host_load_control(args.destination / "_internal" / "python313.dll")
@@ -119,6 +132,8 @@ def main() -> None:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
         try:
             isolated_ok = check_candidate(isolated_copy, packaged=True)
+            check_candidate_rejections(isolated_copy)
+            check_instrumented_candidate(boundary)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             print("Experimental no-DLL-manifest isolated controls: unavailable")
             isolated_ok = False

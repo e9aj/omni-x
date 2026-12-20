@@ -12,9 +12,12 @@ from omnix.worker_lock import WorkerLock
 
 
 @pytest.fixture
-def paused_goal(tmp_path):
+def paused_goal(tmp_path, monkeypatch):
     store = Store(tmp_path / "allowance.sqlite")
     service = TaskService(Settings(mode="FREE"), store=store, workspace=tmp_path)
+    # These tests own the durable claim and stop transitions explicitly.
+    # Starting the scheduler would race those transitions with real execution.
+    monkeypatch.setattr(service, "start", lambda: None)
     goal = store.create_goal("Review local work", ["Review evidence", "Summarise results"], request_limit=2, token_limit=1000)
     store.stop_goal(goal["id"], "paused")
     try:

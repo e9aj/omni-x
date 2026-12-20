@@ -410,7 +410,9 @@ def test_saved_workforce_outcomes_stage_only_reviewable_disabled_skill(tmp_path,
     parent = store.create_job("synthetic parent")
 
     def outcome(state="completed"):
-        child = store.create_job("private synthetic task prompt", parent_job_id=parent,
+        prompt = ("Goal milestone:\nprivate synthetic task prompt\n\nSpecialist role: Reviewer\n"
+                  "Saved specialist instructions:\n" + team["tasks"][0]["prompt"])
+        child = store.create_job(prompt, parent_job_id=parent,
             policy={"workforce_id": team_id, "workforce_revision": team["revision"],
                     "agent_id": agent_id}, delegation_role="Reviewer")
         assert store.finish_job(child, state, result="private synthetic result")
@@ -502,7 +504,9 @@ def test_sourced_skill_creation_rechecks_workforce_after_approval_before_write(t
 
     def outcome(state="completed"):
         parent = store.create_job("synthetic parent")
-        child = store.create_job("private synthetic task", parent_job_id=parent,
+        prompt = ("Goal milestone:\nprivate synthetic task\n\nSpecialist role: Reviewer\n"
+                  "Saved specialist instructions:\n" + team["tasks"][0]["prompt"])
+        child = store.create_job(prompt, parent_job_id=parent,
             policy={"workforce_id": team_id, "workforce_revision": team["revision"], "agent_id": agent_id},
             delegation_role="Reviewer")
         assert store.finish_job(child, state, result="private result" if state == "completed" else None,

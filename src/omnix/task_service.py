@@ -1256,7 +1256,7 @@ class TaskService:
             f"{source['prompt']}\n"
         )
         disclosure = (
-            f"The three most recent local child tasks attributed to this exact saved revision completed; "
+            "The three most recent local child tasks contain this exact saved specialist instruction and completed; "
             f"{source['rated_runs']} had owner ratings and {source['positive_ratings']} were positive. "
             "Attribution and ratings are observational, not independent verification. No historical task content, "
             "result, error, feedback, tool scope, credential scope, model or permission scope was copied. "

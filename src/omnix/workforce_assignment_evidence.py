@@ -42,6 +42,11 @@ def assignment_fingerprint(db, row, policy, versions):
     if not isinstance(context, str) or len(context) > 10000:
         return None
     context = context.strip()
+    # A saved Workforce with no shared context dispatches the specialist's
+    # instruction verbatim. Accept only the exact saved text in this case.
+    if not context and prompt == instruction:
+        return hashlib.sha256(json.dumps(["specialist_instruction_only_v1", "", ""],
+                                         ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
     suffix = (f"\n\nSaved Workforce context (owner-authored):\n{context}" if context else "")
     suffix += f"\n\nSpecialist role: {role}\nSaved specialist instructions:\n{instruction}"
     if prompt.startswith("Goal milestone:\n") and prompt.endswith(suffix):

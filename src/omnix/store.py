@@ -3728,7 +3728,10 @@ class Store:
                 or re.search(r"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b", prompt)):
             raise ValueError("saved specialist instruction is sensitive or too large for a skill candidate")
         runs = self.db.execute(
-            """SELECT j.id,j.state,j.finished,l.rating FROM jobs j
+            """SELECT j.id,j.state,j.finished,
+                      CASE WHEN length(j.prompt)<=10000 THEN j.prompt END AS prompt,
+                      CASE WHEN length(j.policy_json)<=20000 THEN j.policy_json END AS policy_json,
+                      d.role AS delegation_role,l.rating FROM jobs j
                JOIN delegations d ON d.child_job_id=j.id AND d.role=?
                LEFT JOIN task_learning l ON l.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
@@ -3741,12 +3744,24 @@ class Store:
             raise ValueError("skill candidate requires three consecutive completed specialist tasks on this revision")
         if any(run["rating"] is not None and int(run["rating"]) <= 2 for run in runs):
             raise ValueError("recent owner ratings do not support a reusable skill candidate")
+        from .workforce_assignment_evidence import assignment_fingerprint
+        versions, bindings = {}, []
+        for run in runs:
+            try:
+                policy = json.loads(run["policy_json"] or "{}")
+            except (ValueError, TypeError):
+                policy = None
+            fingerprint = assignment_fingerprint(self.db, run, policy, versions) if isinstance(policy, dict) else None
+            if fingerprint is None:
+                raise ValueError("recent specialist task instructions could not be verified; review their source")
+            bindings.append({key: run[key] for key in ("id", "state", "finished", "rating")} |
+                            {"assignment_sha256": fingerprint})
         ratings = [int(run["rating"]) for run in runs if run["rating"] is not None]
         return {"team_name": row["name"], "role": member.get("role", "Specialist"),
                 "prompt": prompt.strip(), "workforce_id": workforce_id, "agent_id": agent_id,
                 "revision": revision, "completed_runs": 3, "rated_runs": len(ratings),
                 "positive_ratings": sum(rating >= 4 for rating in ratings),
-                "outcome_sha256": hashlib.sha256(json.dumps([dict(run) for run in runs],
+                "outcome_sha256": hashlib.sha256(json.dumps(bindings,
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
 
     @_locked

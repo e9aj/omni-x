@@ -1581,13 +1581,6 @@ jobs:
         env:
           OMNIX_LPAC_ONEDIR: dist/omnix-backend
         run: python scripts/check_packaged_lpac_guardian.py
-      - name: Validate actual packaged LPAC worker protocol boundaries
-        if: always()
-        shell: pwsh
-        timeout-minutes: 8
-        env:
-          OMNIX_LPAC_ONEDIR: dist/omnix-backend
-        run: python scripts/check_packaged_lpac_protocol_boundaries.py
       - name: Summarise bounded LPAC side-by-side loader trace
         if: always() && env.OMNIX_LPAC_SXS_TRACE_ACTIVE == '1'
         shell: pwsh
@@ -1615,6 +1608,8 @@ jobs:
           $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-fileio.etl'
           & wpr.exe -stop $trace *> $null
           if ($LASTEXITCODE -ne 0) { Write-Host 'LPAC File I/O trace could not be stopped; no loader cause is inferred'; exit 0 }
+          # Only the provider and Guardian boot checks run inside this trace.
+          # Protocol boundary checks run after decoding to reduce ETL volume.
           # The bounded TraceEvent decoder below correlates the same worker
           # File I/O, registry and image events. The older PowerShell ETL walk
           # exceeded this step's deadline on the hosted runner while adding no
@@ -1637,6 +1632,13 @@ jobs:
           $workerPids = Join-Path $env:RUNNER_TEMP 'omnix-lpac-worker-pids.txt'
           dotnet run --project $project --configuration Release --no-build -- $trace $workerPids
           if ($LASTEXITCODE -ne 0) { throw 'LPAC TraceEvent decoder did not complete on this runner' }
+      - name: Validate actual packaged LPAC worker protocol boundaries
+        if: always()
+        shell: pwsh
+        timeout-minutes: 8
+        env:
+          OMNIX_LPAC_ONEDIR: dist/omnix-backend
+        run: python scripts/check_packaged_lpac_protocol_boundaries.py
       - name: Summarise scoped LPAC Code Integrity events
         if: always() && env.OMNIX_LPAC_TRACE_START != ''
         shell: pwsh

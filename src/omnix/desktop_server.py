@@ -13,6 +13,7 @@ import uuid
 from collections import deque
 from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from typing import Any
 
@@ -2438,6 +2439,17 @@ class _lazy_desktop_service:
 
 class DesktopServer(ThreadingHTTPServer):
     allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        """Avoid reverse DNS on the desktop's literal IPv4 loopback listener."""
+        if self.server_address[0] != "127.0.0.1":
+            super().server_bind()
+            return
+        # HTTPServer.server_bind resolves a fully qualified name even for a
+        # numeric loopback address. Authentication uses the request Host and
+        # bound port directly, so this listener needs no DNS-derived name.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, address: tuple[str, int], handler: type[Handler]) -> None:
         super().__init__(address, handler)

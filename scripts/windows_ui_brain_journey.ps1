@@ -3767,7 +3767,18 @@ try {
     throw "Reloaded Goal fixture policy did not match its zero-cost local configuration: provider=$($reloadedSettings.provider); model=$($reloadedSettings.model); mode=$($reloadedSettings.mode); paid=$($reloadedSettings.allow_paid)"
   }
   Write-Host "Reloaded local Goal fixture settings through owned backend recovery: launcher=$($ownedRoot.ProcessId); previous_backend=$($preRestartHealth.pid); new_backend=$($reloadedHealth.pid)"
-  Invoke-DesktopButton 'Start goal' -ForcePointer
+  # Starting a goal now requires an exact checkpoint preview and explicit
+  # approval. Exercise that real user journey before asserting dispatch.
+  Invoke-DesktopButton 'Preview start' -ForcePointer
+  [void](Find-DesktopTextContaining 'Handoff digest' 30)
+  $startApprovalLabel = 'I approve starting this exact checkpoint with these limits and policy.'
+  $startApproval = Find-DesktopControl $startApprovalLabel ([System.Windows.Automation.ControlType]::CheckBox)
+  $startApprovalPattern = $startApproval.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  Assert-DesktopForeground 'reviewed Goal start approval'
+  if ($startApprovalPattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Goal start approval was already selected' }
+  $startApprovalPattern.Toggle()
+  Assert-DesktopCheckboxState $startApprovalLabel ([System.Windows.Automation.ToggleState]::On)
+  Invoke-DesktopButton 'Start reviewed goal' -ForcePointer
   $runningGoal = $null
   for ($attempt = 0; $attempt -lt 60; $attempt++) {
     $runningGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]

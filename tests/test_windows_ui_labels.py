@@ -4,6 +4,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_packaged_goal_start_reviews_current_checkpoint_before_dispatch():
+    ui = (ROOT / "desktop/src/GoalResumeReview.tsx").read_text(encoding="utf-8")
+    journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    for label in ("Preview start", "Start reviewed goal"):
+        assert label in ui and label in journey
+    assert 'I approve {starting ? "starting" : "resuming"} this exact checkpoint with these limits and policy.' in ui
+    assert "I approve starting this exact checkpoint with these limits and policy." in journey
+    start = journey.index("Invoke-DesktopButton 'Preview start'")
+    end = journey.index("Invoke-DesktopButton 'Start reviewed goal'", start)
+    review = journey[start:end]
+    assert review.index("Handoff digest") < review.index("Assert-DesktopForeground")
+    assert review.index("Assert-DesktopForeground") < review.index("$startApprovalPattern.Toggle()")
+    assert review.index("$startApprovalPattern.Toggle()") < review.index("Assert-DesktopCheckboxState")
+    assert "Invoke-DesktopButton 'Start goal'" not in journey
+
+
 def test_packaged_migration_uses_the_current_accessible_input_name():
     app = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
     ui = (ROOT / "desktop/src/MigrationConversationView.tsx").read_text(encoding="utf-8")

@@ -150,3 +150,42 @@ test("region receipt saves the exact reviewed metadata and clears consent on can
   assert.deepEqual(calls, [["screen-region-receipt", JSON.stringify(receipt, null, 2)]]);
   assert.equal(checkbox(render()).checked, false);
 });
+
+test("batch receipt saves only the reviewed JSON and requires fresh consent after cancellation", async () => {
+  const calls = [];
+  const view = component("MigrationBatchReceiptReview", {
+    "@tauri-apps/api/core": { invoke: async () => { throw new Error("Unexpected access"); } },
+    "./migration-batch-receipt-plan": { encodeMigrationBatchReceipt: async () => '{"fixture":true}' },
+    "./migration-batch-repair": {},
+    "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); return false; } },
+  });
+  let props = { sourcePath: "fixture.zip", sourceHash: "a".repeat(64), receipts: [{}], disabled: false, onOpenSource: () => {} };
+  const render = () => view.render(props);
+  render(); button(render(), "Prepare current batch receipt").onClick(); await settle();
+  assert.equal(button(render(), "Save reviewed receipt").disabled, true);
+  checkbox(render()).onChange({ target: { checked: true } });
+  button(render(), "Save reviewed receipt").onClick(); await settle();
+  assert.deepEqual(calls, [["migration-batch-receipt", '{"fixture":true}']]);
+  assert.equal(checkbox(render()).checked, false);
+  checkbox(render()).onChange({ target: { checked: true } });
+  props = { ...props, sourcePath: "changed.zip" }; render();
+  assert.equal(find(render(), node => node.type === "textarea"), undefined);
+});
+
+test("passage plan save reports failure without retaining consent or accepting a changed draft", async () => {
+  const calls = [];
+  const view = component("MigrationPassagePlanTransfer", {
+    "./migration-passage-plan": { encodeMigrationPassagePlan: async () => '{"fixture":true}' },
+    "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); throw new Error("fixture"); } },
+  });
+  let props = { path: "fixture.zip", id: "id@1", sha: "a".repeat(64), draft: {}, reviewed: true, disabled: false };
+  const render = () => view.render(props);
+  render(); button(render(), "Prepare reviewed passage plan").onClick(); await settle();
+  checkbox(render()).onChange({ target: { checked: true } });
+  button(render(), "Save reviewed passage plan").onClick(); await settle();
+  assert.deepEqual(calls, [["migration-passage-plan", '{"fixture":true}']]);
+  assert.equal(checkbox(render()).checked, false);
+  assert.equal(button(render(), "Save reviewed passage plan").disabled, true);
+  props = { ...props, draft: {} };
+  assert.equal(find(render(), node => node.type === "textarea"), undefined);
+});

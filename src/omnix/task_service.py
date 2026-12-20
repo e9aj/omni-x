@@ -25,6 +25,7 @@ from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key, _goal_d
 from .callback_contract import call_with_optional_deadline
 from .runtime_policy import install_runtime_guards
 from .worker_lock import WorkerLock
+from .dispatch_resources import DispatchResources, SAMPLE_SECONDS
 
 if TYPE_CHECKING:
     from .workflow import WorkflowStep
@@ -105,6 +106,7 @@ class TaskService:
         self.cancellable_approver = cancellable_approver
         self._executor = executor
         self._max_workers = max_workers
+        self._dispatch_resources = DispatchResources()
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="omnix-worker")
         self._stop = threading.Event(); self._wake = threading.Event(); self._thread: threading.Thread | None = None
         self._cancel: dict[str, threading.Event] = {}
@@ -1516,15 +1518,20 @@ class TaskService:
             # Keep priority decisions in SQLite until a worker slot is free.
             # Submitting the entire durable queue to ThreadPoolExecutor would
             # hide later high-priority goals behind its unbounded FIFO backlog.
+            capacity = self._dispatch_resources.capacity(self._max_workers)
             with self._inflight_lock:
                 submitted = set(self._inflight)
-                available = min(1000, self._max_workers - len(submitted))
+                available = min(1000, capacity - len(submitted))
+            # Recheck pressure promptly only when it is holding queued work.
+            pressure_wait = (available <= 0 and capacity < self._max_workers
+                             and len(submitted) < self._max_workers
+                             and bool(self.store.queued_job_ids(1, submitted)))
             candidates = self.store.queued_job_ids(available, submitted) if available > 0 else []
             for job_id in candidates:
                 if self._stop.is_set():
                     break
                 with self._inflight_lock:
-                    if len(self._inflight) >= self._max_workers:
+                    if len(self._inflight) >= capacity:
                         break
                     if job_id in self._inflight:
                         continue
@@ -1543,6 +1550,8 @@ class TaskService:
             # bounds response to wall-clock changes without constant SQLite
             # polling; enqueue, schedule changes and completion signal wake.
             timeout = _idle_wait_timeout(next_schedule, time.time())
+            if pressure_wait:
+                timeout = min(timeout, SAMPLE_SECONDS)
             self._wake.wait(timeout)
 
     def _run(self, job_id: str) -> None:

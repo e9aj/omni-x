@@ -626,3 +626,7 @@ The queue projection now selects only eligible IDs for available worker slots. E
 **High, open.** The three-second OS-cold input target is unproved. One hosted cold run took 37,586 ms, including 23,039 ms in the hidden WebView builder. The new opt-in trace uses a pinned Microsoft profile on a disposable hosted runner, deletes its known raw trace file and publishes only bounded event headers. Tracing changes timing and cannot establish an uninstrumented improvement.
 
 **Medium, open.** Packaged pointer recovery now permits one semantic scroll only inside the verified app window near its top edge. Exact foreground and hit checks remain mandatory. Hosted acceptance is pending. Optional selective report text uses pattern redaction, which cannot guarantee removal of unknown secrets.
+
+### 20 December 2026 - memory-aware dispatch risk
+
+Medium, open. Aggregate host memory can be affected by unrelated applications and is not a per-worker limit. Scheduling may slow under sustained pressure. Telemetry contains no user data, never authorises work and does not stop running jobs. Production resource use requires observation.

@@ -781,3 +781,7 @@ The clean 1511194 to ea57e21 comparison measured 1,614 fewer initial JavaScript 
 **Not release-ready.** The d0e6c51 local checks passed 2,076 Python tests (48 skipped), 357 frontend tests, Rust tests (33 passed, one ignored), Clippy, Bandit and npm audit. Rust validation used compile-only bundle configuration. Later feature commits require exact-head hosted validation.
 
 Restricted execution remains disabled. Actual packaged LPAC boundaries, complete Windows acceptance and the three-second OS-cold target remain open. The optional hosted WebView trace publishes only bounded event counts and offsets; its raw data must remain on the disposable runner. No deployment, migration or release is authorised. Roll back code by reverting the individual commits.
+
+### 20 December 2026 - memory-aware dispatch gate
+
+Local synthetic tests verify bounded dispatch and recovery. The measured memory reduction trades throughput for lower Python allocations under simulated pressure. No native-memory or inference improvement is established. Production LPAC isolation, full Windows acceptance and OS-cold startup remain open. Roll back by reverting the implementation commit. No migration or deployment is required.

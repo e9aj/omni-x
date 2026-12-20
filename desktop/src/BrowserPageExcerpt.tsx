@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { browserPageExcerptMatches, previewBrowserPageExcerpt, type BrowserPageExcerpt as Excerpt, type BrowserPageSource } from "./browser-page-excerpt";
+import { findBrowserPageText } from "./browser-page-find";
 
 export default function BrowserPageExcerpt({ source, disabled, onStage }: {
   source: BrowserPageSource; disabled: boolean; onStage: (content: string, title: string) => boolean;
@@ -8,6 +9,10 @@ export default function BrowserPageExcerpt({ source, disabled, onStage }: {
   const [includeOrigin, setIncludeOrigin] = useState(false);
   const [review, setReview] = useState<Excerpt | null>(null);
   const [message, setMessage] = useState("");
+  const [query, setQuery] = useState("");
+  const [matchIndex, setMatchIndex] = useState(-1);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const found = useMemo(() => source.text.length <= 200_100 ? findBrowserPageText(source.text, query) : { matches: [], limited: false }, [source.text, query]);
   const current = review && range && browserPageExcerptMatches(review, source, range.start, range.end, includeOrigin) ? review : null;
   if (!source.text || source.text.length > 200_100) return <p role="status">This page exceeds the local excerpt limit.</p>;
   const display = source.text.replace(/\r\n?/g, "\n");
@@ -16,7 +21,17 @@ export default function BrowserPageExcerpt({ source, disabled, onStage }: {
     <p className="muted">Select a passage from the already retrieved page. Preview the exact draft before opening Studio. This makes no new request and does not add the page to Council.</p>
     <fieldset disabled={disabled}>
       <legend>Page excerpt</legend>
-      <label>Page text for selection<textarea className="document-preview" readOnly value={display} onSelect={(event) => {
+      <label>Find literal text in this retrieved page<input type="search" maxLength={200} value={query} onChange={event => {
+        setQuery(event.target.value); setMatchIndex(-1); setRange(null); setReview(null); setMessage("");
+      }} /></label>
+      {query.trim() && <><p role="status">{found.matches.length} matches{found.limited ? " (first 1,000 shown)" : ""}{matchIndex >= 0 ? ` · selected ${matchIndex + 1}` : ""}</p>
+        {([-1, 1] as const).map(direction => <button key={direction} type="button" disabled={!found.matches.length} onClick={() => {
+          const index = matchIndex < 0 ? (direction > 0 ? 0 : found.matches.length - 1) : (matchIndex + direction + found.matches.length) % found.matches.length;
+          const match = found.matches[index];
+          setMatchIndex(index); setRange(match); setReview(null); setMessage("Match selected. Preview it or adjust the selection.");
+          editor.current?.focus(); editor.current?.setSelectionRange(match.start, match.end);
+        }}>{direction < 0 ? "Previous match" : "Next match"}</button>)}</>}
+      <label>Page text for selection<textarea ref={editor} className="document-preview" readOnly value={display} onSelect={(event) => {
         const { selectionStart: start, selectionEnd: end } = event.currentTarget;
         setRange(start < end ? { start, end } : null); setReview(null); setMessage("");
       }} /></label>

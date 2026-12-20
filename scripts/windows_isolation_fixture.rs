@@ -347,6 +347,32 @@ fn run() -> i32 {
                 result
             }
         }
+        "runtime-load-socket-manifest-control" => {
+            // Hosted-only fixed copies. The caller supplies no image path and
+            // neither Python's module initializer nor product code is invoked.
+            let name = match args[2].as_str() {
+                "control" => "omnix-lpac-socket-control.pyd",
+                "removed" => "omnix-lpac-socket-no-manifest.pyd",
+                _ => return 92,
+            };
+            let Some(internal) = staged_internal() else { return 93; };
+            let core: Vec<u16> = internal.join("python313.dll").as_os_str().encode_wide().chain(Some(0)).collect();
+            let extension: Vec<u16> = internal.join(name).as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                let loaded_core = LoadLibraryExW(core.as_ptr(), ptr::null_mut(), 0x1100);
+                if loaded_core.is_null() {
+                    let error = GetLastError();
+                    return 100 + if error == 127 { 88 } else { diagnostic_load_error(error) };
+                }
+                let loaded_extension = LoadLibraryExW(extension.as_ptr(), ptr::null_mut(), 0x1100);
+                let result = if loaded_extension.is_null() {
+                    let error = GetLastError();
+                    if error == 127 { 88 } else { diagnostic_load_error(error) }
+                } else { FreeLibrary(loaded_extension); 0 };
+                FreeLibrary(loaded_core);
+                result
+            }
+        }
         "runtime-load-socket-extension" => {
             // Hosted diagnostic only. Resolve one fixed packaged extension
             // using CPython's scoped DLL search flags. Never call PyInit.

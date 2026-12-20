@@ -5,14 +5,17 @@ import hashlib
 import os
 from pathlib import Path
 import stat
+import subprocess
 import uuid
 
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
     from .check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
+    from .check_lpac_socket_manifest import check_socket_manifest
 except ImportError:  # Direct hosted script invocation.
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
     from check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
+    from check_lpac_socket_manifest import check_socket_manifest
 
 
 def copy_bundle(source: Path, destination: Path) -> None:
@@ -82,8 +85,11 @@ def main() -> int:
         # Collect both observations even if the first is inconclusive.
         extension = check_socket_extension(bundle, environment)
         dependencies = check_socket_dependencies(bundle, environment)
-        success = extension and dependencies
-    except (OSError, ValueError, RuntimeError):
+        manifest_bundle = root / "manifest-bundle"
+        copy_bundle(Path("dist/omnix-backend").absolute(), manifest_bundle)
+        manifest = check_socket_manifest(manifest_bundle, environment)
+        success = extension and dependencies and manifest
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         print("LPAC dependency experiment: unavailable")
     finally:
         if created:

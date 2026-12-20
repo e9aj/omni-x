@@ -1,4 +1,4 @@
-import { updateMigrationBatchSelection, type MigrationBatchItem } from "./migration-batch";
+import { updateMigrationBatchSelection, type MigrationBatchItem } from "./migration-batch.ts";
 
 export const MIGRATION_SELECTION_PLAN_KEY = "omnix-migration-selection-plan-v1";
 export type MigrationSelectionPlan = { version: 1; source_sha256: string; folder: string; positions: number[] };
@@ -6,7 +6,7 @@ type PlanStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const digest = /^[a-f0-9]{64}$/;
 const folderPattern = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
-function validatePlan(value: unknown): MigrationSelectionPlan {
+export function validateMigrationSelectionPlan(value: unknown): MigrationSelectionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The saved selection plan is invalid.");
   const plan = value as MigrationSelectionPlan;
   if (Object.keys(plan).sort().join(",") !== "folder,positions,source_sha256,version" || plan.version !== 1 ||
@@ -17,6 +17,8 @@ function validatePlan(value: unknown): MigrationSelectionPlan {
         (index === 0 || position > plan.positions[index - 1]))) throw new Error("The saved selection plan is invalid.");
   return { version: 1, source_sha256: plan.source_sha256, folder: plan.folder, positions: [...plan.positions] };
 }
+
+const validatePlan = validateMigrationSelectionPlan;
 
 export function readMigrationSelectionPlan(store: PlanStorage): MigrationSelectionPlan | null {
   const raw = store.getItem(MIGRATION_SELECTION_PLAN_KEY);

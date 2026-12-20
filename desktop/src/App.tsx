@@ -147,6 +147,7 @@ const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").t
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
+const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
 const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((module) => ({ default: module.MeetingMinutesReview })));
@@ -4168,6 +4169,16 @@ export function App() {
       setMigrationSelectionPlan(null); setMigrationPlanIssue(""); setMigrationPlanNotice("Saved selection plan cleared. No notes were changed.");
     } catch (error) { setMigrationPlanNotice(`Selection plan could not be cleared: ${String(error)}`); }
   }
+  function importMigrationSelectionPlan(plan: MigrationSelectionPlan): boolean {
+    if (migrationBusy || migrationPlanIssue || migrationImportInFlightRef.current) return false;
+    try {
+      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) return false;
+      writeMigrationSelectionPlan(localStorage, plan);
+      setMigrationSelectionPlan(plan);
+      setMigrationPlanNotice("Reviewed selection plan saved locally. Inspect the exact export before restoring it.");
+      return true;
+    } catch { return false; }
+  }
   async function restoreSavedMigrationSelectionPlan() {
     const plan = migrationSelectionPlan, source = migrationSourceHash, path = migrationPath.trim();
     if (!plan || !status.connected || !migrationSourceVerified || !path || migrationBusy || migrationImportInFlightRef.current || migrationPlanIssue) return;
@@ -7850,6 +7861,8 @@ export function App() {
                 </>}
                 <button type="button" disabled={migrationBusy} onClick={clearMigrationSelectionPlan}>Clear saved selection plan</button>
               </section>}
+              <Suspense fallback={<p role="status">Loading selection plan transfer…</p>}><MigrationPortablePlan
+                plan={migrationSelectionPlan} disabled={migrationBusy || !!migrationPlanIssue} onImport={importMigrationSelectionPlan} /></Suspense>
               {migrationPlanNotice && <p role="status">{migrationPlanNotice}</p>}
               {(migrationItems.length > 0 || migrationBatchSelected.length > 0) && <details className="migration-batch">
                 <summary>Import several reviewed conversations (up to 10)</summary>

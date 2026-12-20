@@ -7,6 +7,7 @@ import { WorkforceReconsideration } from "./WorkforceReconsideration";
 import { WorkforceRestoredDecision } from "./WorkforceRestoredDecision";
 import { WorkforceMonitorRebaseline } from "./WorkforceMonitorRebaseline";
 import { WorkforceTrial } from "./WorkforceTrial";
+import { WorkforceComparisonCoverage } from "./WorkforceComparisonCoverage";
 
 function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }: {
   comparison: CandidateComparison; proposalId: string; sourceRevision: string;
@@ -36,6 +37,7 @@ function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }
         <p>Matches exact verified assignments, recorded provider/model, specialist tool scope and requested model. Unrecognised prompts, missing usage or scope, external connections and mixed routes are excluded. Matching does not establish equivalent outcomes.</p>
         {c.matched.status === "unavailable" ? <p>The saved source sample changed or could not be verified.</p> :
           <p>{c.matched.matched_per_side} matched task(s) per side · {c.matched.baseline_excluded} source and {c.matched.candidate_excluded} candidate tasks excluded.</p>}
+        {c.matched.status === "insufficient" && <WorkforceComparisonCoverage matched={c.matched} left="Source" right="Candidate" />}
         {c.matched.status === "matched" && c.matched.baseline && c.matched.candidate && c.matched.deltas ? <>
           <p>Matched sample <code>{c.matched.sample_sha256}</code></p>
           <table><thead><tr><th>Measure</th><th>Source</th><th>Candidate</th><th>Change</th></tr></thead><tbody>

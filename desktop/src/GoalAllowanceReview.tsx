@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { parseGoalAllowanceReview, type GoalAllowanceReviewData as Review } from "./goal-allowance-review";
 
 type GoalAllowance = { id: string; state: string; paid_authorized: boolean;
   request_budget?: { limit_count: number; used: number } | null; token_budget?: { limit_count: number; reserved: number; reported: number; unreported: number } | null };
-type Review = { goal_id: string; step_index: number; step_id: string;
-  settled_tasks: { total: number; completed: number; failed: number; cancelled: number };
-  current: { request: { limit_count: number; used: number }; token: { limit_count: number; reserved: number; reported: number; unreported: number } };
-  proposed: { request_limit: number; token_limit: number }; reason: string; review_sha256: string };
 
 export default function GoalAllowanceReview({ goal, disabled, onSaved }: {
   goal: GoalAllowance; disabled: boolean; onSaved: (goal: unknown) => void;
@@ -26,11 +23,10 @@ export default function GoalAllowanceReview({ goal, disabled, onSaved }: {
     if (disabled || busy || !valid) return;
     setBusy(true); reset();
     try {
-      const result = await invoke<Review>("backend_goal_allowance_review", { requestBody: {
+      const raw = await invoke<unknown>("backend_goal_allowance_review", { requestBody: {
         action: "preview", goal_id: goal.id, request_limit: requests, token_limit: tokens, reason,
       } });
-      if (result.goal_id !== goal.id || result.proposed.request_limit !== requests || result.proposed.token_limit !== tokens ||
-          !/^[a-f0-9]{64}$/.test(result.review_sha256)) throw new Error("Invalid allowance preview.");
+      const result = parseGoalAllowanceReview(raw, goal.id, requests, tokens, reason);
       setReview(result); setMessage("Review the exact limits and charged usage. No task was started.");
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }

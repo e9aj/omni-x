@@ -6,7 +6,7 @@ import re
 
 from .workforce_applied_monitor import applied_monitor_comparison
 from .workforce_candidate_comparison import historical_candidate_comparison
-from .workforce_matched_comparison import _groups, _matched_rows, _rows
+from .workforce_matched_comparison import _groups, _matched_rows, _rows, _coverage_counts
 from .workforce_restored_monitor import restored_monitor_comparison
 
 
@@ -19,13 +19,8 @@ def _coverage(db, left, right):
     """Explain exclusions using the same eligibility groups as the comparison."""
     left_groups, right_groups = _groups(db, left), _groups(db, right)
 
-    def side(rows, groups, other):
-        eligible = sum(len(group) for group in groups.values())
-        no_scope = sum(len(group) for key, group in groups.items() if not other.get(key))
-        surplus = sum(max(0, len(group) - len(other[key])) for key, group in groups.items() if other.get(key))
-        return {"unusable_metadata": len(rows) - eligible, "no_matching_scope": no_scope, "surplus_in_scope": surplus}
-
-    return {"left": side(left, left_groups, right_groups), "right": side(right, right_groups, left_groups)}
+    return {"left": _coverage_counts(left, left_groups, right_groups),
+            "right": _coverage_counts(right, right_groups, left_groups)}
 
 
 def matched_review_page(store, ident, comparison, offset, expected_sha256):

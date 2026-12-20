@@ -48,6 +48,7 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
         assert result["status"] == "matched"
         assert result["matched_per_side"] == 3
         assert result["baseline_excluded"] == 2 and result["candidate_excluded"] == 3
+        assert "coverage" not in result  # Preserve the saved matched decision schema.
         assert result["deltas"]["failure_rate"] == -1
         assert result["deltas"]["owner_rating"] == 2
         assert result["deltas"]["provider_tokens"] == 10
@@ -65,6 +66,7 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
                                  (json.dumps(binding), candidate["revision"]))
             different = matched_candidate_comparison(store.db, proposal, candidate["revision"])
             assert different["status"] == "insufficient" and different["matched_per_side"] == 0
+            assert sum(different["coverage"]["right"].values()) == different["candidate_excluded"]
         with store.db:
             store.db.execute("UPDATE jobs SET policy_json=json_set(policy_json,'$.settings_binding',json(?)) "
                              "WHERE json_extract(policy_json,'$.workforce_revision')=?",

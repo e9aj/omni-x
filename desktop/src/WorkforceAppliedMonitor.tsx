@@ -3,6 +3,7 @@ import type { AppliedMonitor, RestoredMonitor } from "./workforce-applied-monito
 import { renderWorkforceMonitorReport } from "./workforce-monitor-report";
 import { WorkforceMonitorDecision } from "./WorkforceMonitorDecision";
 import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
+import { WorkforceComparisonCoverage } from "./WorkforceComparisonCoverage";
 
 export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonNullable<AppliedMonitor>; proposalId: string }) {
   const m = monitor.matched;
@@ -39,6 +40,7 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
         proposalId={proposalId} appliedRevision={monitor.revision} monitor={monitor} />}
       {m.status === "unavailable" ? <p>The saved baseline changed or could not be verified.</p> :
         <p>{m.matched_per_side} matched task(s) per side · {m.baseline_excluded} baseline and {m.candidate_excluded} applied tasks excluded.</p>}
+      {m.status === "insufficient" && <WorkforceComparisonCoverage matched={m} left="Baseline" right="Applied" />}
       {m.status === "matched" && m.baseline && m.candidate && m.deltas ? <>
         <p>Matched sample <code>{m.sample_sha256}</code></p>
         <table><thead><tr><th>Measure</th><th>Baseline</th><th>Applied</th><th>Change</th></tr></thead><tbody>
@@ -72,6 +74,7 @@ export function WorkforceRestoredMonitor({ monitor }: { monitor: RestoredMonitor
     {monitor.status !== "observational" || !m ? <p>The recorded rollback lineage could not be verified.</p> : <>
       <p>Restored revision <code>{monitor.restored_revision}</code>. Compared with applied revision <code>{monitor.applied_revision}</code>.</p>
       <p>{m.matched_per_side} matched task(s) per side · {m.baseline_excluded} applied and {m.candidate_excluded} restored tasks excluded.</p>
+      {m.status === "insufficient" && <WorkforceComparisonCoverage matched={m} left="Applied" right="Restored" />}
       {m.status === "matched" && m.baseline && m.candidate && m.deltas ? <>
         <p>Matched sample <code>{m.sample_sha256}</code></p>
         <table><thead><tr><th>Measure</th><th>Applied</th><th>Restored</th><th>Change</th></tr></thead><tbody>

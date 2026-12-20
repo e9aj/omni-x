@@ -115,6 +115,10 @@ def matched_candidate_comparison(db, proposal: dict, candidate_revision: str) ->
 
 def _matched_rows(db, baseline, candidate):
     left, right = _groups(db, baseline), _groups(db, candidate)
+    return _match_groups(left, right)
+
+
+def _match_groups(left, right):
     matched_left, matched_right, review_rows = [], [], []
     for key in left:
         count = min(len(left[key]), len(right.get(key, [])))
@@ -125,16 +129,27 @@ def _matched_rows(db, baseline, candidate):
     return matched_left, matched_right, review_rows
 
 
+def _coverage_counts(rows, groups, other):
+    eligible = sum(len(group) for group in groups.values())
+    return {"unusable_metadata": len(rows) - eligible,
+            "no_matching_scope": sum(len(group) for key, group in groups.items() if not other.get(key)),
+            "surplus_in_scope": sum(max(0, len(group) - len(other[key]))
+                                    for key, group in groups.items() if other.get(key))}
+
+
 def compare_revision_rows(db, baseline, candidate):
     """Compare already bounded, exact-revision cohorts without executing work."""
     result = {"status": "unavailable", "matched_per_side": 0, "baseline_excluded": 0,
               "candidate_excluded": 0, "baseline": None, "candidate": None, "deltas": None,
               "sample_sha256": None, "review_sha256": None}
-    matched_left, matched_right, review_rows = _matched_rows(db, baseline, candidate)
+    left, right = _groups(db, baseline), _groups(db, candidate)
+    matched_left, matched_right, review_rows = _match_groups(left, right)
     count = len(matched_left)
     result.update(status="insufficient" if count < 3 else "matched", matched_per_side=count,
                   baseline_excluded=len(baseline) - count, candidate_excluded=len(candidate) - count)
     if count < 3:
+        result["coverage"] = {"left": _coverage_counts(baseline, left, right),
+                              "right": _coverage_counts(candidate, right, left)}
         return result
     before, after = _metrics(matched_left), _metrics(matched_right)
 

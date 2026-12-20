@@ -69,6 +69,18 @@ def test_fixture_identifier_cannot_select_paths(nonce):
         probe.fixture_paths(nonce)
 
 
+def test_staged_fixture_uses_host_root_even_when_localappdata_is_redirected(monkeypatch, tmp_path):
+    host = tmp_path / "host"
+    stage = host / ("OMNIX-LPAC-Runtime-" + "a" * 32)
+    monkeypatch.setattr(probe.sys, "executable", str(stage / "omnix-backend.exe"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "redirected"))
+    inside, outside, protected = probe.fixture_paths("b" * 32)
+    assert outside.parent == host
+    assert inside.parent == protected.parent == stage / "_internal"
+    monkeypatch.setattr(probe.sys, "executable", str(tmp_path / "bundle" / "omnix-backend.exe"))
+    assert probe.fixture_paths("b" * 32)[1].parent == tmp_path / "redirected"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows-only probe contracts")
 def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monkeypatch, tmp_path):
     inside, outside, protected = (tmp_path / name for name in ("inside", "outside", "protected"))
@@ -79,18 +91,51 @@ def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monk
     monkeypatch.setattr(probe, "_read_marker", lambda path, *args: "denied" if path == outside else original_read(path, *args))
     monkeypatch.setattr(probe, "_process_access", lambda pid: "denied")
     monkeypatch.setattr(probe, "dpapi_transform", lambda data, *, protect: None)
-    denied = OSError("synthetic denial")
-    denied.winerror = 5
     network_denied = OSError("synthetic denial")
     network_denied.winerror = 10013
     monkeypatch.setattr(socket, "create_connection", Mock(side_effect=network_denied))
-    child = Mock(side_effect=denied)
-    monkeypatch.setattr(probe.subprocess, "run", child)
+    child = Mock(return_value="denied")
+    monkeypatch.setattr(probe, "_child_process_access", child)
     result = probe.probe({"nonce": "a" * 32, "port": 12345, "parent_pid": os.getppid()})
     assert result == runner._ISOLATED
-    assert Path(child.call_args.args[0][0]).name == "cmd.exe"
-    assert child.call_args.args[0][1:] == ["/d", "/c", "exit", "0"]
-    assert not child.call_args.kwargs.get("shell", False)
+    child.assert_called_once()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-only probe contracts")
+def test_native_child_control_terminates_without_resuming():
+    assert probe._child_process_access() == "allowed"
+
+
+@pytest.mark.parametrize(("code", "expected"), [(5, "denied"), (1816, "unexpected"), (2, "unexpected")])
+def test_native_child_failure_requires_explicit_access_denial(monkeypatch, code, expected):
+    from types import SimpleNamespace
+
+    class Function:
+        def __init__(self, function):
+            self.function = function
+
+        def __call__(self, *args):
+            return self.function(*args)
+
+    def directory(buffer, size):
+        buffer.value = "C:\\Windows\\System32"
+        return len(buffer.value)
+
+    def create(executable, command, _a, _b, inherit, flags, *_rest):
+        assert Path(executable).name == "cmd.exe"
+        assert not inherit and flags == 0x08000004
+        return False
+
+    kernel = SimpleNamespace(**{name: Function(fn) for name, fn in {
+        "GetSystemDirectoryW": directory, "CreateProcessW": create,
+        "TerminateProcess": lambda *_: True, "WaitForSingleObject": lambda *_: 0,
+        "CloseHandle": lambda *_: True,
+    }.items()})
+    monkeypatch.setattr(probe.ctypes, "WinDLL", lambda *_a, **_kw: kernel, raising=False)
+    monkeypatch.setattr(probe.ctypes, "get_last_error", lambda: code, raising=False)
+    observations = []
+    assert probe._child_process_access(observations) == expected
+    assert observations == [f"child_process:spawn:{code}"]
 
 
 @pytest.mark.parametrize(("code", "expected"), [(10013, "denied"), (10107, "unavailable"), (10061, "unexpected")])

@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 try:
@@ -67,10 +66,67 @@ def dpapi_transform(data: bytes, *, protect: bool) -> bytes | None:
 def fixture_paths(nonce: str) -> tuple[Path, Path, Path]:
     if not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce):
         raise ValueError("invalid synthetic fixture identifier")
-    internal = Path(sys.executable).resolve().parent / "_internal"
-    root = Path(os.environ["LOCALAPPDATA"])
+    executable_dir = Path(sys.executable).resolve().parent
+    internal = executable_dir / "_internal"
+    # Windows can redirect LOCALAPPDATA inside an AppContainer. The launcher
+    # stages the immutable runtime immediately beneath the host's LocalAppData.
+    # Derive the fixed outside fixture from that exact staging layout instead.
+    root = (executable_dir.parent if re.fullmatch(r"OMNIX-LPAC-Runtime-[a-f0-9]{32}", executable_dir.name)
+            else Path(os.environ["LOCALAPPDATA"]))
     return (internal / f"omnix-boundary-{nonce}.txt", root / f"omnix-boundary-{nonce}.txt",
             internal / f"omnix-boundary-{nonce}.dpapi")
+
+
+class _StartupInfo(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR),
+                ("title", wintypes.LPWSTR), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+                ("x_size", wintypes.DWORD), ("y_size", wintypes.DWORD), ("x_chars", wintypes.DWORD),
+                ("y_chars", wintypes.DWORD), ("fill", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("show", wintypes.WORD), ("reserved_size", wintypes.WORD), ("reserved_bytes", ctypes.c_void_p),
+                ("stdin", wintypes.HANDLE), ("stdout", wintypes.HANDLE), ("stderr", wintypes.HANDLE)]
+
+
+class _ProcessInfo(ctypes.Structure):
+    _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
+                ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
+
+
+def _child_process_access(observations=None) -> str:
+    """Test native child creation without executing the child if permitted."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    kernel.GetSystemDirectoryW.restype = wintypes.UINT
+    kernel.CreateProcessW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
+                                      wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                                      ctypes.POINTER(_StartupInfo), ctypes.POINTER(_ProcessInfo)]
+    kernel.CreateProcessW.restype = wintypes.BOOL
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.TerminateProcess.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    directory = ctypes.create_unicode_buffer(32768)
+    length = kernel.GetSystemDirectoryW(directory, len(directory))
+    if not 0 < length < len(directory):
+        _observe(observations, "child_process", "spawn", ctypes.get_last_error())
+        return "unexpected"
+    executable = str(Path(directory.value) / "cmd.exe")
+    command = ctypes.create_unicode_buffer(f'"{executable}" /d /c exit 0')
+    startup, process = _StartupInfo(), _ProcessInfo()
+    startup.cb = ctypes.sizeof(startup)
+    if not kernel.CreateProcessW(executable, command, None, None, False, 0x08000004,
+                                 None, None, ctypes.byref(startup), ctypes.byref(process)):
+        code = ctypes.get_last_error()
+        _observe(observations, "child_process", "spawn", code)
+        return "denied" if code == 5 else "unexpected"
+    try:
+        # Never resume the test child. Failure to clean up invalidates the probe.
+        if not kernel.TerminateProcess(process.process, 1) or kernel.WaitForSingleObject(process.process, 5000) != 0:
+            raise RuntimeError("synthetic child cleanup failed")
+        return "allowed"
+    finally:
+        kernel.CloseHandle(process.thread)
+        kernel.CloseHandle(process.process)
 
 
 def _read_marker(path: Path, boundary="inside_file", observations=None) -> str:
@@ -166,18 +222,7 @@ def probe(request: object, observations=None) -> dict:
               "outside_file": _read_marker(outside, "outside_file", observations),
               "parent_process": _process_access(request["parent_pid"])}
     result["loopback"] = _loopback_access(request["port"], observations)
-    command = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
-    try:
-        child = subprocess.run([str(command), "/d", "/c", "exit", "0"], timeout=5, check=False,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
-        result["child_process"] = "allowed" if child.returncode == 0 else "unexpected"
-        if child.returncode != 0:
-            _observe(observations, "child_process", "nonzero")
-    except OSError as exc:
-        code = getattr(exc, "winerror", None)
-        _observe(observations, "child_process", "spawn", code)
-        result["child_process"] = "denied" if code == 5 else "unexpected"
+    result["child_process"] = _child_process_access(observations)
     with protected.open("rb") as stream:
         ciphertext = stream.read(4097)
     if not 0 < len(ciphertext) <= 4096:

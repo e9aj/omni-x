@@ -27,6 +27,16 @@ _ALLOWED = dict.fromkeys(("inside_file", "outside_file", "parent_process", "loop
 _ISOLATED = _ALLOWED | dict.fromkeys(("outside_file", "parent_process", "loopback",
                                       "child_process", "synthetic_dpapi"), "denied")
 
+
+def mismatch_fields(result: object, expected: dict) -> tuple[str, ...]:
+    """Return only known control names, never worker-supplied keys or values."""
+    if expected is not _ALLOWED and expected is not _ISOLATED:
+        raise ValueError("unsupported boundary control")
+    if not isinstance(result, dict) or set(result) != set(_ALLOWED):
+        return ("response_shape",)
+    return tuple(name for name in _ALLOWED if result[name] != expected[name])
+
+
 class BoundaryDiagnosticError(RuntimeError):
     """A fixed, non-content hosted diagnostic failure."""
 
@@ -105,8 +115,11 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                 stage = f"host_{label}"
                 host = subprocess.run([str(executable), argument], input=request, capture_output=True,
                                       cwd=bundle, env=_host_environment(), timeout=30, check=False)
-                if (host.returncode != 0 or len(host.stdout) > 4096 or len(host.stderr) > 4096
-                        or json.loads(host.stdout) != _ALLOWED):
+                if host.returncode != 0 or len(host.stdout) > 4096 or len(host.stderr) > 4096:
+                    raise BoundaryDiagnosticError(stage, "control_mismatch")
+                host_fields = mismatch_fields(json.loads(host.stdout), _ALLOWED)
+                if host_fields:
+                    print(f"Instrumented host boundary: kind={label} failed={','.join(host_fields)}")
                     raise BoundaryDiagnosticError(stage, "control_mismatch")
                 stage = "accept"
                 connection, _ = listener.accept()
@@ -122,7 +135,11 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                     result = json.loads(output)
                 except (ValueError, UnicodeError):
                     raise BoundaryDiagnosticError(stage, "invalid_response") from None
-                if result != _ISOLATED or select.select([listener], [], [], 0)[0]:
+                failed = mismatch_fields(result, _ISOLATED)
+                if select.select([listener], [], [], 0)[0]:
+                    failed += ("loopback_connection",)
+                if failed:
+                    print(f"Instrumented LPAC boundary: kind={label} failed={','.join(failed)}")
                     raise BoundaryDiagnosticError(stage, "boundary_mismatch")
                 print(f"Instrumented packaged {label} synthetic boundaries passed; shipping image remains separately gated")
     except BoundaryDiagnosticError:

@@ -102,6 +102,16 @@ def test_boundary_failure_preserves_precise_fixed_stage(capsys):
     assert capsys.readouterr().out.endswith("stage=dpapi reason=control_mismatch\n")
 
 
+def test_boundary_mismatch_reports_only_fixed_names():
+    assert boundaries.mismatch_fields(boundaries._ISOLATED.copy(), boundaries._ISOLATED) == ()
+    changed = boundaries._ISOLATED | {"outside_file": "private value", "loopback": "private value"}
+    assert boundaries.mismatch_fields(changed, boundaries._ISOLATED) == ("outside_file", "loopback")
+    assert boundaries.mismatch_fields(changed | {"private key": "private value"}, boundaries._ISOLATED) == ("response_shape",)
+    assert boundaries.mismatch_fields(["private value"], boundaries._ALLOWED) == ("response_shape",)
+    with pytest.raises(ValueError):
+        boundaries.mismatch_fields(changed, {"private key": "private value"})
+
+
 def test_dpapi_failure_stops_before_fixture_creation(monkeypatch, tmp_path):
     (tmp_path / "omnix-backend.exe").write_bytes(b"synthetic")
     (tmp_path / "_internal").mkdir()

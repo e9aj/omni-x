@@ -634,3 +634,7 @@ Medium, open. Aggregate host memory can be affected by unrelated applications an
 ### 20 December 2026 - signing-key transition risk
 
 Medium, open. Dual signatures establish possession only. The owner must independently establish key custody and revocation status. This review does not provide release freshness, Windows code-signing validation or installation authorisation.
+
+### 20 December 2026 - tool probe evidence risk
+
+Medium, open. A successful probe demonstrates one bounded response at one time. Gateway aliases may change upstream behaviour. Failed tool probes block further tool requests until another successful probe. No spending or credential policy is changed.

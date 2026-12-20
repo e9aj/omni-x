@@ -5584,7 +5584,7 @@ class Store:
             }
             self.db.execute("""INSERT INTO model_health(model,upstream,free,context_length,declared_tool_calling,tested,available,tool_verified,successes,timeouts,auth_failures,rate_limits,provider_errors,tool_successes,tool_failures,avg_latency_ms,p50_latency_ms,p95_latency_ms,input_tokens,output_tokens,latency_samples,last_error,updated)
                 VALUES (:model,:upstream,:free,:context_length,:declared_tool_calling,:tested,:available,:tool_verified,:successes,:timeouts,:auth_failures,:rate_limits,:provider_errors,:tool_successes,:tool_failures,:avg_latency_ms,:p50_latency_ms,:p95_latency_ms,:input_tokens,:output_tokens,:latency_samples,:last_error,:updated)
-                ON CONFLICT(model) DO UPDATE SET upstream=excluded.upstream,free=excluded.free,context_length=excluded.context_length,declared_tool_calling=excluded.declared_tool_calling,tested=1,available=excluded.available,tool_verified=MAX(model_health.tool_verified,excluded.tool_verified),successes=model_health.successes+excluded.successes,timeouts=model_health.timeouts+excluded.timeouts,auth_failures=model_health.auth_failures+excluded.auth_failures,rate_limits=model_health.rate_limits+excluded.rate_limits,provider_errors=model_health.provider_errors+excluded.provider_errors,tool_successes=model_health.tool_successes+excluded.tool_successes,tool_failures=model_health.tool_failures+excluded.tool_failures,avg_latency_ms=excluded.avg_latency_ms,p50_latency_ms=excluded.p50_latency_ms,p95_latency_ms=excluded.p95_latency_ms,input_tokens=model_health.input_tokens+excluded.input_tokens,output_tokens=model_health.output_tokens+excluded.output_tokens,latency_samples=excluded.latency_samples,last_error=excluded.last_error,updated=excluded.updated""", values)
+                ON CONFLICT(model) DO UPDATE SET upstream=excluded.upstream,free=excluded.free,context_length=excluded.context_length,declared_tool_calling=excluded.declared_tool_calling,tested=1,available=excluded.available,tool_verified=CASE WHEN excluded.tool_failures>0 THEN 0 WHEN excluded.tool_verified=1 THEN 1 ELSE model_health.tool_verified END,successes=model_health.successes+excluded.successes,timeouts=model_health.timeouts+excluded.timeouts,auth_failures=model_health.auth_failures+excluded.auth_failures,rate_limits=model_health.rate_limits+excluded.rate_limits,provider_errors=model_health.provider_errors+excluded.provider_errors,tool_successes=model_health.tool_successes+excluded.tool_successes,tool_failures=model_health.tool_failures+excluded.tool_failures,avg_latency_ms=excluded.avg_latency_ms,p50_latency_ms=excluded.p50_latency_ms,p95_latency_ms=excluded.p95_latency_ms,input_tokens=model_health.input_tokens+excluded.input_tokens,output_tokens=model_health.output_tokens+excluded.output_tokens,latency_samples=excluded.latency_samples,last_error=excluded.last_error,updated=excluded.updated""", values)
             self.db.commit()
 
     @_locked
@@ -5609,13 +5609,13 @@ class Store:
 
     @_locked
     def record_model_tool_result(self, model: str, success: bool) -> None:
-        """Promote only an actually executed tool result to tool evidence."""
+        """Count execution outcomes without granting model probe verification."""
         with self._lock:
             row = self.db.execute("SELECT model FROM model_health WHERE model=?", (model,)).fetchone()
             if not row:
                 return
             self.db.execute(
-                "UPDATE model_health SET tool_successes=tool_successes+?, tool_failures=tool_failures+?, tool_verified=MAX(tool_verified,?), updated=? WHERE model=?",
-                (int(success), int(not success), int(success), time.time(), model),
+                "UPDATE model_health SET tool_successes=tool_successes+?, tool_failures=tool_failures+?, updated=? WHERE model=?",
+                (int(success), int(not success), time.time(), model),
             )
             self.db.commit()

@@ -1102,3 +1102,7 @@ The durable dispatcher samples aggregate physical memory at most every two secon
 ### 20 December 2026 - offline signing-key transition
 
 The local update review now verifies a canonical transition statement signed by both independently fingerprint-pinned Ed25519 keys. Synthetic tests cover swapped keys, changed statements, invalid signatures and bounded reads. No trusted key is changed and no installation occurs.
+
+### 20 December 2026 - recorded tool probe admission
+
+OmniRoute tool requests now require recorded positive tool evidence before credentials or inference. A failed explicit tool probe invalidates prior verification. Executed tool results are counted without granting verification. Focused routing, probe, store and runtime tests passed using synthetic fixtures.

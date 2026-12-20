@@ -789,3 +789,7 @@ Local synthetic tests verify bounded dispatch and recovery. The measured memory 
 ### 20 December 2026 - offline signing-key transition gate
 
 Focused cryptographic tests and frontend validation cover local transition review. Production signing, key custody, revocation and release approval remain owner-controlled and unverified. Revert the feature commit to roll back. No deployment or migration is required.
+
+### 20 December 2026 - recorded tool probe gate
+
+Focused synthetic tests pass for unverified, failed and renewed tool evidence. Exact-head hosted checks remain necessary. Restricted execution remains disabled. Roll back by reverting the tool admission commit. No data migration or deployment is required.

@@ -121,6 +121,10 @@ class ModelProbe:
             result["available"] = True
             result["successes"] = 1
         except ProviderError as exc:
+            if tool and not result["tool_verified"]:
+                # A failed tool probe must invalidate earlier positive evidence,
+                # including authentication or timeout failures.
+                result["tool_failures"] = 1
             category = self._category(str(exc))
             result["last_error"] = f"Model probe failed ({category})"
             result[category] = 1

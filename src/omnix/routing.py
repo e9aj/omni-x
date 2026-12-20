@@ -147,8 +147,8 @@ class Router:
                 # each fallback. Custom callers may still supply a full catalogue.
                 health = (self.model_health_lookup(route.model) if self.model_health_lookup is not None
                           else self.model_health_provider())
-                if tool_probe_state(route, health) == "probe_rejected":
-                    errors.append(f"{route.model}: tool calling is not verified")
+                if tool_probe_state(route, health) != "verified":
+                    errors.append(f"{route.model}: tool calling is not verified; run a recorded probe")
                     continue
             if chatgpt_plan and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
                 errors.append("chatgpt: plan-funded inference requires explicit request-level financial authorisation and is blocked in Strict Free mode")

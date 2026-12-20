@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkedCompleteMigrationPart, type CompleteMigrationPart } from "./migration-complete-parts";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
+
+const MigrationReviewedMarkdownExport = lazy(() => import("./MigrationReviewedMarkdownExport"));
 
 export default function MigrationCompleteParts({ path, conversationId, source, disabled, onImport }: {
   path: string; conversationId: string; source: string; disabled: boolean;
@@ -68,6 +70,11 @@ export default function MigrationCompleteParts({ path, conversationId, source, d
       }}>Next note page</button>
       <label className="checkbox-row"><input type="checkbox" checked={reviewed} disabled={disabled || busy || !migrationFullReviewPagesShown(part.content, highest)}
         onChange={event => { setReviewed(event.target.checked); setConfirm(false); }} /> I reviewed every page of this exact part.</label>
+      {reviewed && migrationFullReviewPagesShown(part.content, highest) && <Suspense fallback={<p role="status">Loading part export…</p>}>
+        <MigrationReviewedMarkdownExport key={`${part.source_sha256}:${part.conversation_id}:${part.part}`}
+          review={part} receipt={{ conversation_id: part.conversation_id, source_sha256: part.source_sha256, content_sha256: part.note_sha256 }}
+          source={source} id={conversationId} subject="part" disabled={disabled || busy} />
+      </Suspense>}
       <label>New Brain note path<input maxLength={400} value={destination} disabled={disabled || busy}
         placeholder={`imports/conversation-part-${part.part + 1}.md`} onChange={event => { setDestination(event.target.value); setConfirm(false); }} /></label>
       <label className="checkbox-row"><input type="checkbox" checked={confirm} disabled={disabled || busy || !reviewed || !destination.trim()}

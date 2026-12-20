@@ -5,8 +5,8 @@ import { reviewedMigrationMarkdown } from "./migration-markdown-export";
 type Review = { conversation_id: string; source_sha256: string; content: string };
 type Receipt = { conversation_id: string; source_sha256: string; content_sha256: string };
 
-export default function MigrationReviewedMarkdownExport({ review, receipt, source, id, disabled }: {
-  review: Review; receipt: Receipt; source: string; id: string; disabled: boolean;
+export default function MigrationReviewedMarkdownExport({ review, receipt, source, id, disabled, subject = "note" }: {
+  review: Review; receipt: Receipt; source: string; id: string; disabled: boolean; subject?: "note" | "part";
 }) {
   const [preview, setPreview] = useState<{ text: string; review: Review; digest: string; source: string; id: string }>();
   const [consent, setConsent] = useState(false);
@@ -52,8 +52,9 @@ export default function MigrationReviewedMarkdownExport({ review, receipt, sourc
     } finally { if (ticket === generation.current) setBusy(false); }
   }
   return <section aria-label="Export reviewed migration note">
-    <h4>Export reviewed note as Markdown</h4>
+    <h4>Export reviewed {subject} as Markdown</h4>
     <p className="muted">This plaintext file contains the exact reviewed note, including its title and source path. Keep it private. To re-import, place the file in the local workspace and use Markdown import. That import adds a provenance notice and normalises line endings.</p>
+    {subject === "part" && <p>Each part is saved separately. Choose a distinct filename that preserves the part number and order.</p>}
     <button type="button" disabled={disabled || busy} onClick={() => void prepare()}>Prepare reviewed Markdown export</button>
     {current && <><label>Exact plaintext file contents<textarea className="document-preview" readOnly value={current.text} /></label>
       <label className="checkbox-row"><input type="checkbox" checked={consent} disabled={disabled || busy}

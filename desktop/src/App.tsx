@@ -6,6 +6,7 @@ import type { ProfilePreferences } from "./profile-settings-types";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
 import { scheduleWorkspaceFrame } from "./startup-frame";
+import { loadMigrationRecovery, loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
@@ -625,12 +626,8 @@ export function App() {
   const [screenNoteSaving, setScreenNoteSaving] = useState(false);
   const [screenNoteSavedPath, setScreenNoteSavedPath] = useState("");
   const [screenNoteVerifiedContent, setScreenNoteVerifiedContent] = useState("");
-  const [initialScreenNoteRecovery] = useState(() => {
-    try { return { notes: readScreenNoteRecovery(localStorage), issue: "" }; }
-    catch { return { notes: [] as UnconfirmedScreenNote[], issue: "Screen note recovery metadata could not be read. Review Brain before clearing it; new Screen note creation is paused." }; }
-  });
-  const [screenNoteUnconfirmed, setScreenNoteUnconfirmed] = useState<UnconfirmedScreenNote[]>(initialScreenNoteRecovery.notes);
-  const [screenNoteRecoveryIssue, setScreenNoteRecoveryIssue] = useState(initialScreenNoteRecovery.issue);
+  const [screenNoteUnconfirmed, setScreenNoteUnconfirmed] = useState<UnconfirmedScreenNote[]>([]);
+  const [screenNoteRecoveryIssue, setScreenNoteRecoveryIssue] = useState("Screen note recovery is loading. New Screen note creation is paused.");
   const screenNoteInFlightRef = useRef(false);
   const clipboardImageBlobRef = useRef<Blob | null>(null);
   const clipboardImageUrlRef = useRef("");
@@ -769,12 +766,8 @@ export function App() {
   const [matrixOptions, setMatrixOptions] = useState(["", ""]);
   const [matrixCriteria, setMatrixCriteria] = useState<StudioMatrixCriterion[]>([{ label: "", weight: 1, scores: [null, null], note: "" }]);
   const [matrixSaving, setMatrixSaving] = useState(false);
-  const [initialMatrixRecovery] = useState(() => {
-    try { return { notes: readMatrixRecovery(localStorage), issue: "" }; }
-    catch { return { notes: [] as UnconfirmedStudioNote[], issue: "Matrix recovery metadata could not be read. New matrix saves are paused." }; }
-  });
-  const [matrixUnconfirmed, setMatrixUnconfirmed] = useState(initialMatrixRecovery.notes);
-  const [matrixRecoveryIssue, setMatrixRecoveryIssue] = useState(initialMatrixRecovery.issue);
+  const [matrixUnconfirmed, setMatrixUnconfirmed] = useState<UnconfirmedStudioNote[]>([]);
+  const [matrixRecoveryIssue, setMatrixRecoveryIssue] = useState("Matrix recovery is loading. New matrix saves are paused.");
   const matrixSaveLockRef = useRef(false);
   const [matrixLoading, setMatrixLoading] = useState(false);
   const matrixLoadLockRef = useRef(false);
@@ -1105,23 +1098,15 @@ export function App() {
   const [migrationBatchReviewed, setMigrationBatchReviewed] = useState<MigrationReviewReceipt[]>([]);
   const [migrationSingleReviewed, setMigrationSingleReviewed] = useState<MigrationReviewReceipt | null>(null);
   const [migrationBatchFolder, setMigrationBatchFolder] = useState("imports/chatgpt-batch");
-  const [initialMigrationPlan] = useState(() => {
-    try { return { plan: readMigrationSelectionPlan(localStorage), issue: "" }; }
-    catch { return { plan: null, issue: "Saved selection plan could not be read. Clear it explicitly before saving another." }; }
-  });
-  const [migrationSelectionPlan, setMigrationSelectionPlan] = useState<MigrationSelectionPlan | null>(initialMigrationPlan.plan);
-  const [migrationPlanIssue, setMigrationPlanIssue] = useState(initialMigrationPlan.issue);
+  const [migrationSelectionPlan, setMigrationSelectionPlan] = useState<MigrationSelectionPlan | null>(null);
+  const [migrationPlanIssue, setMigrationPlanIssue] = useState("Saved selection plan is loading. Saving is paused.");
   const [migrationPlanNotice, setMigrationPlanNotice] = useState("");
   const [migrationBatchConfirming, setMigrationBatchConfirming] = useState(false);
   const [migrationBatchStatus, setMigrationBatchStatus] = useState("");
   const [migrationBatchImportedPaths, setMigrationBatchImportedPaths] = useState<string[]>([]);
   const [migrationBatchAudit, setMigrationBatchAudit] = useState<{ sourcePath: string; sourceHash: string; receipts: import("./migration-batch-audit").MigrationBatchReceipt[] }>();
-  const [initialMigrationRecovery] = useState(() => {
-    try { return { notes: readMigrationRecovery(localStorage), issue: "" }; }
-    catch { return { notes: [] as UnconfirmedMigrationNote[], issue: "Conversation recovery metadata could not be read. Inspect Brain before clearing it; new imports are paused." }; }
-  });
-  const [migrationUnconfirmedNotes, setMigrationUnconfirmedNotes] = useState<UnconfirmedMigrationNote[]>(initialMigrationRecovery.notes);
-  const [migrationRecoveryIssue, setMigrationRecoveryIssue] = useState(initialMigrationRecovery.issue);
+  const [migrationUnconfirmedNotes, setMigrationUnconfirmedNotes] = useState<UnconfirmedMigrationNote[]>([]);
+  const [migrationRecoveryIssue, setMigrationRecoveryIssue] = useState("Conversation recovery is loading. New imports are paused.");
   const migrationImportInFlightRef = useRef(false);
   const migrationRecoveryBatchCancelRef = useRef(false);
   const [migrationRecoveryChecking, setMigrationRecoveryChecking] = useState(false);
@@ -1139,13 +1124,44 @@ export function App() {
   const [markdownMigrationConfirming, setMarkdownMigrationConfirming] = useState<MarkdownImportConfirmation>();
   const [markdownMigrationStatus, setMarkdownMigrationStatus] = useState("");
   const [markdownMigrationBusy, setMarkdownMigrationBusy] = useState(false);
-  const [initialMarkdownRecovery] = useState(() => {
-    try { return { notes: readMarkdownRecovery(localStorage), issue: "" }; }
-    catch { return { notes: [] as UnconfirmedMarkdownNote[], issue: "Markdown recovery metadata could not be read. Inspect Brain before clearing it; new Markdown imports are paused." }; }
-  });
-  const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>(initialMarkdownRecovery.notes);
-  const [markdownRecoveryIssue, setMarkdownRecoveryIssue] = useState(initialMarkdownRecovery.issue);
+  const [markdownMigrationUnconfirmed, setMarkdownMigrationUnconfirmed] = useState<UnconfirmedMarkdownNote[]>([]);
+  const [markdownRecoveryIssue, setMarkdownRecoveryIssue] = useState("Markdown recovery is loading. New Markdown imports are paused.");
   const markdownImportInFlightRef = useRef(false);
+  // Each journal is loaded once before its feature becomes interactive. Chat
+  // can open without synchronously reading unrelated local recovery data.
+  const recoveryLoadedRef = useRef({ screen: false, studio: false, migration: false });
+  const [recoveryLoaded, setRecoveryLoaded] = useState({ screen: false, studio: false, migration: false });
+  const activeRecoveryFeature = recoveryFeature(section, navigationSelection);
+  useEffect(() => {
+    const loaded = recoveryLoadedRef.current;
+    let changed = false;
+    if (activeRecoveryFeature === "screen" && !loaded.screen) {
+      const result = loadScreenRecovery(localStorage);
+      setScreenNoteUnconfirmed(result.value);
+      setScreenNoteRecoveryIssue(result.issue);
+      loaded.screen = true;
+      changed = true;
+    }
+    if (activeRecoveryFeature === "studio" && !loaded.studio) {
+      const result = loadStudioRecovery(localStorage);
+      setMatrixUnconfirmed(result.value);
+      setMatrixRecoveryIssue(result.issue);
+      loaded.studio = true;
+      changed = true;
+    }
+    if (activeRecoveryFeature === "migration" && !loaded.migration) {
+      const result = loadMigrationRecovery(localStorage);
+      setMigrationSelectionPlan(result.plan.value);
+      setMigrationPlanIssue(result.plan.issue);
+      setMigrationUnconfirmedNotes(result.conversation.value);
+      setMigrationRecoveryIssue(result.conversation.issue);
+      setMarkdownMigrationUnconfirmed(result.markdown.value);
+      setMarkdownRecoveryIssue(result.markdown.issue);
+      loaded.migration = true;
+      changed = true;
+    }
+    if (changed) setRecoveryLoaded({ ...loaded });
+  }, [activeRecoveryFeature]);
   const [voiceCapabilities, setVoiceCapabilities] =
     useState<VoiceCapabilities>();
   const [voicePath, setVoicePath] = useState("");
@@ -7315,7 +7331,9 @@ export function App() {
         {tasksError && (section === "Tasks" || section === "Agents") && (
           <p className="error-notice" role="alert">Task list could not be refreshed. OMNI-X will retry.</p>
         )}
-        {section === "Chat" ? (
+        {activeRecoveryFeature && !recoveryLoaded[activeRecoveryFeature] ? (
+          <p role="status">Loading local recovery information…</p>
+        ) : section === "Chat" ? (
           <section className="chat-workspace">
           <section className="chat-panel" aria-label="Conversation">
             {sessionLoadError && <div className="error-notice" role="alert">This conversation could not be loaded. <button type="button" disabled={!status.connected} onClick={() => setSessionRefresh((value) => value + 1)}>Retry</button></div>}

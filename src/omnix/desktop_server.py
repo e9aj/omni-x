@@ -807,7 +807,14 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 store = self._store()
                 action = body.get("action")
-                if action == "add" and set(body) in ({"action", "content"}, {"action", "content", "attachment_path"},
+                if action == "add" and set(body) == {"action", "content", "attachment_file"}:
+                    from .queued_text_files import seal_text_attachment
+                    attachment = seal_text_attachment(session_id, body["attachment_file"])
+                    result = {"item": store.add_queued_message(session_id, body["content"], attachment)}
+                elif action == "read_attachment" and set(body) == {"action", "id"}:
+                    from .queued_text_files import read_queued_text_file
+                    result = read_queued_text_file(store, session_id, body["id"])
+                elif action == "add" and set(body) in ({"action", "content"}, {"action", "content", "attachment_path"},
                                                        {"action", "content", "attachment_paths"}):
                     from .queued_attachments import resolve_queued_notes
                     paths = [body["attachment_path"]] if "attachment_path" in body else body.get("attachment_paths")
@@ -821,18 +828,26 @@ class Handler(BaseHTTPRequestHandler):
                     result = store.remove_queued_message(session_id, body["id"])
                 elif action == "move" and set(body) == {"action", "id", "position"}:
                     result = {"queue": store.move_queued_message(session_id, body["id"], body["position"])}
-                elif action == "claim" and set(body) == {"action", "id", "content"}:
+                elif action == "claim" and set(body) in ({"action", "id", "content"}, {"action", "id", "content", "attachment_snapshot"}):
                     from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
-                    result = store.claim_queued_message(session_id, body["id"], body["content"])
-                elif action == "retry" and set(body) == {"action", "id", "content"}:
+                        if head[0]["attachment"].get("version") == 3:
+                            from .queued_text_files import read_queued_text_file
+                            read_queued_text_file(store, session_id, body["id"])
+                        else:
+                            verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
+                    result = store.claim_queued_message(session_id, body["id"], body["content"], expected_attachment=body.get("attachment_snapshot"))
+                elif action == "retry" and set(body) in ({"action", "id", "content"}, {"action", "id", "content", "attachment_snapshot"}):
                     from .queued_attachments import verify_queued_notes
                     head = store.queued_messages(session_id)[0:1]
                     if head and head[0]["id"] == body["id"] and head[0]["attachment"]:
-                        verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
-                    result = store.claim_queued_message(session_id, body["id"], body["content"], reviewed_retry=True)
+                        if head[0]["attachment"].get("version") == 3:
+                            from .queued_text_files import read_queued_text_file
+                            read_queued_text_file(store, session_id, body["id"])
+                        else:
+                            verify_queued_notes(head[0]["attachment"], _queued_brain_note_reference)
+                    result = store.claim_queued_message(session_id, body["id"], body["content"], reviewed_retry=True, expected_attachment=body.get("attachment_snapshot"))
                 elif action == "review" and set(body) == {"action", "id"}:
                     result = store.mark_queued_message_for_review(session_id, body["id"])
                 elif action == "complete" and set(body) == {"action", "id"}:

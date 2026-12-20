@@ -993,3 +993,9 @@ Exact b21548b passed 1,778 Python tests with 47 skipped, including provider-proc
 Recent batches add exact short JSON Goal checks, historical adaptive decisions, conflicting Screen-note recovery and deferred optional Chat suggestions. Frontend typecheck, production build and all Node tests passed. Rust tests passed 31 with one ignored, and Clippy passed using the compile-only bundle configuration.
 
 Hosted diagnostic 50561733950 passed the native access fixture and both manifest-free host controls. The actual protected provider, Guardian and protocol checks failed. The next exact-head diagnostic adds bounded boot categories. The original signed runtime was not modified.
+
+### 20 December 2026 - governed journeys and accounting
+
+8c412e4 adds explicit, revision-bound preferences for one direct Chat send. db05944 adds separately consented suggestions for rejected Goal milestones. 6d01e32 adds local connection recovery guidance and a bounded health recheck. 794e5a6 caches exact JSON string lengths within one task. The synthetic offline benchmark reported 0.496 ms full encoding and 0.029 ms cached median preparation over 100 runs, with equal accounting. This is not a provider token or billing measurement.
+
+Exact db05944 passed 1,810 Python tests with 47 skipped. Rust tests passed 31 with one ignored and Clippy passed. Exact 6d01e32 passed the local Bandit medium/high check, with an existing nosec warning. Hosted acceptance remains open.

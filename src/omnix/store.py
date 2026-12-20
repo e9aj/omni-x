@@ -4975,6 +4975,7 @@ class Store:
     @_locked
     def queued_messages(self, session_id: str) -> list[dict]:
         from .queued_attachments import queued_note_references
+        from .queued_text_files import public_text_attachment
         if not isinstance(session_id, str) or not re.fullmatch(r"[a-fA-F0-9-]{1,64}", session_id):
             raise ValueError("session id is invalid")
         if not self.db.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone():
@@ -4983,12 +4984,17 @@ class Store:
             "SELECT id,content,position,created,dispatch_state,attachment_json FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 50",
             (session_id,),
         ).fetchall()
-        for row in rows:
-            if row["attachment_json"]:
-                queued_note_references(json.loads(row["attachment_json"]))
+        def public_attachment(raw):
+            if not raw:
+                return None
+            attachment = json.loads(raw)
+            if isinstance(attachment, dict) and attachment.get("version") == 3:
+                return public_text_attachment(attachment)
+            queued_note_references(attachment)
+            return attachment
         return [{"id": row["id"], "content": row["content"], "position": row["position"],
                  "created": row["created"], "dispatch_state": row["dispatch_state"],
-                 "attachment": json.loads(row["attachment_json"]) if row["attachment_json"] else None}
+                 "attachment": public_attachment(row["attachment_json"])}
                 for row in rows]
 
     @_locked
@@ -5003,8 +5009,11 @@ class Store:
     @_locked
     def add_queued_message(self, session_id: str, content: str, attachment: dict | None = None) -> dict:
         from .queued_attachments import queued_note_references
+        from .queued_text_files import public_text_attachment
         content = self._validate_queued_text(content)
-        if attachment is not None and any(_LEARNING_SECRET_MARKERS.search(note["path"])
+        is_text_file = isinstance(attachment, dict) and attachment.get("version") == 3
+        public = public_text_attachment(attachment) if is_text_file else attachment
+        if attachment is not None and not is_text_file and any(_LEARNING_SECRET_MARKERS.search(note["path"])
                                           for note in queued_note_references(attachment)):
             raise ValueError("queued Brain note path appears to contain a credential")
         with self._lock, self.db:
@@ -5019,21 +5028,29 @@ class Store:
                             (ident, session_id, content, count, created,
                              json.dumps(attachment, sort_keys=True) if attachment else None))
         return {"id": ident, "content": content, "position": count, "created": created,
-                "dispatch_state": "pending", "attachment": attachment}
+                "dispatch_state": "pending", "attachment": public}
 
     @_locked
-    def claim_queued_message(self, session_id: str, ident: str, expected_content: str, *, reviewed_retry: bool = False) -> dict:
+    def claim_queued_message(self, session_id: str, ident: str, expected_content: str, *, reviewed_retry: bool = False, expected_attachment=None) -> dict:
         """Atomically claim the exact disclosed queue text at-most-once."""
         expected_content = self._validate_queued_text(expected_content)
         expected = "review" if reviewed_retry else "pending"
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             head = self.db.execute(
-                "SELECT id,content,dispatch_state FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 1",
+                "SELECT id,content,dispatch_state,attachment_json FROM session_message_queue WHERE session_id=? ORDER BY position,created,id LIMIT 1",
                 (session_id,),
             ).fetchone()
             if not head or head["id"] != ident or head["content"] != expected_content or head["dispatch_state"] != expected:
                 raise ValueError("queued message content or status changed, or it is no longer the FIFO head; review it before sending")
+            attachment = json.loads(head["attachment_json"]) if head["attachment_json"] else None
+            if isinstance(attachment, dict) and attachment.get("version") == 3:
+                from .queued_text_files import open_text_attachment, public_text_attachment
+                if expected_attachment != public_text_attachment(attachment):
+                    raise ValueError("The queued file changed. Review it again before sending.")
+                open_text_attachment(session_id, attachment)
+            elif expected_attachment is not None:
+                raise ValueError("The queued attachment changed. Review it again before sending.")
             cursor = self.db.execute(
                 "UPDATE session_message_queue SET dispatch_state='dispatching' WHERE session_id=? AND id=? AND dispatch_state=? AND content=?",
                 (session_id, ident, expected, expected_content),

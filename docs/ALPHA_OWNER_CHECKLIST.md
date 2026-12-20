@@ -113,3 +113,10 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Record paired fresh-profile and reused-profile input samples and hidden-builder timings without changing security settings. Treat OS-cold performance as unverified until measured comparably.
 - [ ] Require actual packaged provider and Guardian filesystem, network, process and credential boundary evidence. Keep restricted execution disabled while any check fails.
 - [ ] Review local Goal, adaptive history, Screen recovery and transcription journeys using synthetic data. Preserve existing owner data and keep public release unapproved.
+
+### 20 December 2026 - additional owner acceptance
+
+- Review a saved instruction scope, select it for one direct Chat send and verify a changed revision is rejected. Confirm queued messages and Goals do not inherit it.
+- Opt into rejected-milestone suggestions, inspect one paused Goal, dismiss and restore it, then stage an unsent draft. Confirm no execution starts.
+- Disconnect the local runtime and inspect the recovery guidance. Retry the bounded health check and confirm it does not restart a process.
+- On a disposable Windows runner, verify actual provider and Guardian isolation and strict packaged journeys. Record cold and warm input timings with OS cache conditions. Keep restricted execution disabled until all boundaries pass.

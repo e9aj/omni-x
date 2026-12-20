@@ -36,7 +36,8 @@ import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { SECURITY_NEXT_ACTIONS, type SecurityFinding, type SecurityAssessment, type SecurityNextAction, type SecurityRemediationWorklist } from "./security-types";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
-import { readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment } from "./queued-note-attachment";
+import { isQueuedTextFile, readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment, type SelectedQueueTextFile } from "./queued-note-attachment";
+import { readQueueAttachmentSource } from "./queue-attachment-source";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, noteDigest, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { migrationExcerptMatches, type MigrationExcerpt as ReviewedMigrationExcerpt } from "./migration-excerpt";
 import type { RedactedMigrationDraft } from "./migration-redacted-draft";
@@ -117,6 +118,7 @@ const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const ModelProbeEvidence = lazy(() => import("./ModelProbeEvidence").then((module) => ({ default: module.ModelProbeEvidence })));
 const ConnectionCompatibilityReview = lazy(() => import("./ConnectionCompatibilityReview").then((module) => ({ default: module.ConnectionCompatibilityReview })));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
+const QueueLocalTextImport = lazy(() => import("./QueueLocalTextImport"));
 const QueueSendReconciliation = lazy(() => import("./QueueSendReconciliation"));
 const WorkforceLearningDashboard = lazy(() => import("./WorkforceLearningDashboard"));
 const WorkforceEditor = lazy(() => import("./WorkforceEditor"));
@@ -768,6 +770,8 @@ export function App() {
   const [matrixSavedPath, setMatrixSavedPath] = useState("");
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [queuedNotePath, setQueuedNotePath] = useState("");
+  const [queuedTextFile, setQueuedTextFile] = useState<SelectedQueueTextFile | null>(null);
+  const [showQueueFileImport, setShowQueueFileImport] = useState(false);
   const [queuedAdditionalNotePaths, setQueuedAdditionalNotePaths] = useState(["", ""]);
   const [queuedNoteReview, setQueuedNoteReview] = useState<{ itemId: string; draft: string; attachment: QueuedAttachment } | null>(null);
   const queueReadRevisionRef = useRef(0);
@@ -2175,7 +2179,7 @@ export function App() {
       });
     return () => { current = false; };
   }, [sessionId, status.connected, sessionRefresh, temporarySession, chatHydrationReady]);
-  useEffect(() => { setQueuedDraftId(undefined); setQueuedNoteReview(null); setQueuedNotePath(""); setQueuedAdditionalNotePaths(["", ""]); setQueueRefreshStatus(""); }, [sessionId]);
+  useEffect(() => { setQueuedDraftId(undefined); setQueuedNoteReview(null); setQueuedNotePath(""); setQueuedTextFile(null); setShowQueueFileImport(false); setQueuedAdditionalNotePaths(["", ""]); setQueueRefreshStatus(""); }, [sessionId, sessionRefresh, temporarySession, status.connected]);
   useEffect(() => {
     if (section !== "Chat" || !status.connected || running || !chatStartupReady) return;
     let current = true;
@@ -2639,19 +2643,24 @@ export function App() {
     } catch (error) { setModelsError(String(error)); }
   }
 
-  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete", item?: QueuedMessage, content?: string, position?: number, attachmentPaths?: string[]): Promise<boolean> {
+  async function changeQueuedMessage(action: "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete", item?: QueuedMessage, content?: string, position?: number, attachmentPaths?: string[], attachmentFile?: SelectedQueueTextFile | null): Promise<boolean> {
     if (!sessionId || temporarySession || !status.connected) return false;
     try {
       const result = await invoke<{ item?: QueuedMessage; queue?: QueuedMessage[]; removed?: boolean; claimed?: boolean; updated?: boolean }>("backend_session_queue", {
         sessionId, action, itemId: item?.id ?? null, content: content ?? null, position: position ?? null,
         attachmentPaths: action === "add" && attachmentPaths?.length ? attachmentPaths : null,
+        attachmentFile: action === "add" ? attachmentFile ?? null : null,
       });
       if (sessionIdRef.current !== sessionId) return false;
       if (action === "add") {
         if (!result.item || typeof result.item.id !== "string" || !result.item.id ||
             result.item.content !== content || result.item.dispatch_state !== "pending" ||
             queuedMessages.some((entry) => entry.id === result.item?.id) ||
-            (attachmentPaths?.length ? !result.item.attachment ||
+            (attachmentFile ? !result.item.attachment || !isQueuedTextFile(result.item.attachment) ||
+              queuedNoteReferences(result.item.attachment)[0].path !== attachmentFile.name ||
+              queuedNoteReferences(result.item.attachment)[0].sha256 !== attachmentFile.sha256 ||
+              queuedNoteReferences(result.item.attachment)[0].bytes !== new TextEncoder().encode(attachmentFile.content).length :
+            attachmentPaths?.length ? !result.item.attachment ||
               (() => { try { const refs = queuedNoteReferences(result.item!.attachment!);
                 return refs.length !== attachmentPaths.length || refs.some((ref, index) => ref.path !== attachmentPaths[index]);
               } catch { return true; } })() : result.item.attachment !== null)) {
@@ -2659,6 +2668,7 @@ export function App() {
         }
         setQueuedMessages((items) => [...items, result.item!].sort((a, b) => a.position - b.position));
         if (attachmentPaths?.length) { setQueuedNotePath(""); setQueuedAdditionalNotePaths(["", ""]); stopQueueContinuation(); }
+        if (attachmentFile) { setQueuedTextFile(null); stopQueueContinuation(); }
         queueReadRevisionRef.current++;
         return true;
       }
@@ -2707,13 +2717,14 @@ export function App() {
   }
 
   async function loadQueuedMessage(item: QueuedMessage) {
+    setQueuedTextFile(null);
     setQueueDraftError("");
     setQueuedNoteReview(null);
     const selectedSession = sessionId;
     try {
       if (item.attachment) {
         const draft = await readQueuedNoteDraft(item.content, item.attachment,
-          (path) => invoke<{ path: string; content: string }>("backend_brain_note", { path }));
+          (path) => readQueueAttachmentSource(item.attachment!, selectedSession, item.id, path));
         if (sessionIdRef.current !== selectedSession) {
           throw new Error("The queued Brain note changed or is unavailable. Nothing was sent; remove and queue a fresh reference after reviewing the note.");
         }
@@ -2731,6 +2742,23 @@ export function App() {
       setQueuedDraftId(undefined);
       setQueueDraftError(error instanceof Error ? error.message : "The queued Brain note could not be opened. Nothing was sent.");
     }
+  }
+
+  async function saveSelectedTextFileToQueue() {
+    if (!queuedTextFile || !sessionId || temporarySession || runningRef.current || queuedDraftId ||
+        !status.connected || queueRevisionSavingRef.current || sessionLoading || sessionLoadError) return;
+    const visible = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
+    if (!visible.trim() || !screenChatDraftMatchesReview(visible, screenChatDraftBlock, screenOcrText)) {
+      setQueueDraftError("Review the draft and any staged screenshot text before saving. Nothing was queued."); return;
+    }
+    queueRevisionSavingRef.current = true; setQueueRevisionSaving(true); setQueueDraftError("");
+    try {
+      if (await changeQueuedMessage("add", undefined, visible.trim(), undefined, undefined, queuedTextFile)) {
+        setPrompt((current) => current === visible ? "" : current);
+        setChatInstructionSelection(null); setShowChatInstructionReview(false);
+        setQueueRefreshStatus("Draft and encrypted file copy saved to the queue. Review them before sending.");
+      }
+    } finally { queueRevisionSavingRef.current = false; setQueueRevisionSaving(false); }
   }
 
   function stageQueuedMessage(item: QueuedMessage, automaticContinuation = false) {
@@ -2903,7 +2931,7 @@ export function App() {
               !sameQueuedAttachment(queuedNoteReview.attachment, saved.attachment) ||
               text !== queuedNoteReview.draft) throw new Error("The reviewed attached draft changed. Nothing was sent; reload the saved queue item.");
           const draft = await readQueuedNoteDraft(saved.content, saved.attachment,
-            (path) => invoke<{ path: string; content: string }>("backend_brain_note", { path }));
+            (path) => readQueueAttachmentSource(saved.attachment!, sessionId, saved.id, path));
           if (draft !== text) {
             throw new Error("The attached Brain note changed before sending. Nothing was sent; queue a fresh reference.");
           }
@@ -2920,6 +2948,10 @@ export function App() {
       return;
     }
     setScreenChatDraftError("");
+    if (queuedTextFile && !running) {
+      setQueueDraftError("Save the selected file and draft to the queue, or remove the file before sending directly. Nothing was sent.");
+      return;
+    }
     if (running) {
       if (temporarySession) { setModelsError("Temporary chats do not retain a message queue."); return; }
       if (queueRevisionSavingRef.current) return;
@@ -2928,7 +2960,7 @@ export function App() {
         return;
       }
       const attachments = [queuedNotePath, ...queuedAdditionalNotePaths].filter(Boolean);
-      if (await changeQueuedMessage("add", undefined, text, undefined, attachments.length ? attachments : undefined)) {
+      if (await changeQueuedMessage("add", undefined, text, undefined, attachments.length ? attachments : undefined, queuedTextFile)) {
         setPrompt(""); setQueuedDraftId(undefined); setQueuedNoteReview(null);
       }
       return;
@@ -2962,6 +2994,7 @@ export function App() {
         const claim = await invoke<{ claimed?: boolean; queue?: QueuedMessage[] }>("backend_session_queue", {
           sessionId: sendingQueueSessionId, action: sendingQueueItem?.dispatch_state === "review" ? "retry" : "claim",
           itemId: sendingQueuedId, content: sendingQueueItem?.content ?? text, position: null,
+          attachmentSnapshot: isQueuedTextFile(sendingQueueItem?.attachment) ? sendingQueueItem?.attachment : null,
         });
         if (!claim?.claimed) throw new Error("Queued message could not be claimed for sending.");
         queuedClaimed = true;
@@ -7064,7 +7097,7 @@ export function App() {
               {autoContinueQueue && <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>}
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>
-                {item.attachment && <div className="muted"><p>Brain note references, in review order</p><ul>{queuedNoteReferences(item.attachment).map((note) => <li key={note.path}>{note.path} · {note.bytes} UTF-8 bytes · SHA-256 {note.sha256}</li>)}</ul><p>Only references are queued. Every note is read and shown again before an explicit send.</p></div>}
+                {item.attachment && <div className="muted"><p>{isQueuedTextFile(item.attachment) ? "Encrypted local file copy" : "Brain note references, in review order"}</p><ul>{queuedNoteReferences(item.attachment).map((note) => <li key={note.path}>{note.path} · {note.bytes} UTF-8 bytes · SHA-256 {note.sha256}</li>)}</ul><p>{isQueuedTextFile(item.attachment) ? "The protected copy is checked again before an explicit send. Its text enters the chat transcript and current provider request." : "Only references are queued. Every note is read and shown again before an explicit send."}</p></div>}
                 {item.dispatch_state === "dispatching" && !running && <button type="button" onClick={() => {
                   if (window.confirm("This item was being sent when the app stopped. Check the conversation history first. Mark it for review without retrying?")) void changeQueuedMessage("review", item);
                 }}>Review interrupted send</button>}
@@ -7103,9 +7136,22 @@ export function App() {
                 rows={2}
               />
               {(screenChatDraftError || (screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText))) && <p className="error-notice" role="alert">{screenChatDraftError || "The reviewed screenshot text or its staged Chat block changed. Update or remove it before sending."} <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review screenshot text</button></p>}
+              {!temporarySession && sessionId && !queuedDraftId && <div>
+                <button type="button" disabled={!status.connected || queueRevisionSaving} aria-expanded={showQueueFileImport} onClick={() => setShowQueueFileImport(open => !open)}>
+                  {queuedTextFile ? `Review queued file selection: ${queuedTextFile.name}` : "Import local text for a queued follow-up"}
+                </button>
+                {showQueueFileImport && <Suspense fallback={<p role="status">Loading file review…</p>}>
+                <QueueLocalTextImport key={sessionId} selected={queuedTextFile} disabled={!status.connected || queueRevisionSaving} onSelect={(file) => {
+                  setQueuedTextFile(file);
+                  if (file) { setQueuedNotePath(""); setQueuedAdditionalNotePaths(["", ""]); }
+                }} />
+                </Suspense>}
+                {queuedTextFile && !running && <button type="button" disabled={queueRevisionSaving || !prompt.trim() || !status.connected || sessionLoading || sessionLoadError}
+                  onClick={() => void saveSelectedTextFileToQueue()}>Save draft and selected file to queue</button>}
+              </div>}
               {running && !temporarySession && <div>
                 <label>Attach a saved Brain note to this queued follow-up (optional)
-                  <select aria-label="Brain note for queued follow-up" value={queuedNotePath} onChange={(event) => { setQueuedNotePath(event.target.value); setQueuedAdditionalNotePaths(["", ""]); }}>
+                  <select aria-label="Brain note for queued follow-up" value={queuedNotePath} onChange={(event) => { setQueuedNotePath(event.target.value); setQueuedAdditionalNotePaths(["", ""]); setQueuedTextFile(null); }}>
                     <option value="">No attachment</option>{notes.filter((note) => note.size > 0 && note.size <= 4000).map((note) => <option key={note.path} value={note.path}>{note.path}</option>)}
                   </select>
                 </label>

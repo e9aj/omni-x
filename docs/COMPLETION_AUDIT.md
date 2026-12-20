@@ -76,3 +76,11 @@ P0-05 remains Blocked. [Hosted worker comparison](https://github.com/e9aj/omni-x
 INTEL-02 remains Partially implemented. [Short automatic result checks](../tests/test_goal_short_automatic_result.py) and [task inspection](../tests/test_goal_recovery_inspection.py) have local evidence. INTEL-01 remains Partially implemented with [historical decision review](../tests/test_workforce_monitor_decision.py). PRODUCT-01 and PRODUCT-03 remain Partially implemented with [Screen recovery](../desktop/src/screen-note-recovery.ts) and [redacted migration recovery](../desktop/src/migration-redacted-recovery.ts). Local checks do not establish packaged acceptance.
 
 Exact d5c6c10 passed 1,787 Python tests with 47 skipped. Current hosted validation and full packaged user journeys remain outstanding. No requirement is marked complete solely from these local results.
+
+### 20 December 2026 - additional evidence
+
+INTEL-03 and PRODUCT-19 remain partially implemented. [Reviewed next-message preferences](../desktop/src/ChatInstructionReview.tsx) are opt-in, revision-bound and excluded from queued and Goal requests. PRODUCT-12 remains partially implemented with [consented rejected-milestone suggestions](../src/omnix/proactive_assistance.py). PRODUCT-20 remains partially implemented with [local connection recovery guidance](../desktop/src/OfflineRecoveryReview.tsx).
+
+INTEL-05 remains partially implemented. The [exact length cache benchmark](../scripts/benchmark_governor_length_cache.py) uses synthetic offline input and preserves the existing accounting result. Exact db05944 passed 1,810 Python tests with 47 skipped. Rust tests passed 31 with one ignored and Clippy passed. Exact 6d01e32 passed the local Bandit medium/high check with an existing nosec warning.
+
+P0-05 remains Blocked. [Hosted run 50563541175](https://github.com/e9aj/omni-x/actions/runs/50563541175) failed actual worker boot and strict packaged smoke. A disposable comparison reached Python importer bootstrap. P0-06 remains Blocked for OS-cold performance. That run recorded an 8,159 ms process-cold input sample and a 6,897 ms builder return, with 78 ms desktop process CPU during the build. Three fresh-profile samples were 1,008, 1,195 and 1,036 ms. OS caches were uncontrolled. No release is approved.

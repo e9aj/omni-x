@@ -551,3 +551,9 @@ Windows virtual-environment launchers create an intermediate process. Native dev
 ### 20 December 2026 - protected worker comparison
 
 High - Hosted run 50561733950 failed the actual protected workers even after disposable manifest removal. Native access and host controls passed. The failure does not establish production isolation. Modified PE images invalidate signatures and remain diagnostic-only. Restricted execution stays disabled.
+
+### 20 December 2026 - current hosted isolation evidence
+
+High - [Hosted run 50563541175](https://github.com/e9aj/omni-x/actions/runs/50563541175) passed the native boundary fixture but failed the actual protected provider, Guardian and protocol checks. Normal workers reported Python runtime access denied. A disposable modified comparison reached Python bootstrap and failed in the importer. These modified images are diagnostic only and cannot establish product isolation. Restricted execution remains disabled.
+
+Medium - The reviewed local Nemotron alias binds to a loopback endpoint and rechecks the catalogue. Model identity, forwarding and cost remain unverified. Strict Free and paid-route controls remain authoritative.

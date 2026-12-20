@@ -3394,6 +3394,7 @@ async fn backend_session_branch(session_id: String, app: AppHandle) -> Result<Va
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn backend_session_queue(
     session_id: String,
     action: String,
@@ -3401,13 +3402,15 @@ async fn backend_session_queue(
     content: Option<String>,
     position: Option<u64>,
     attachment_paths: Option<Vec<String>>,
+    attachment_file: Option<Value>,
+    attachment_snapshot: Option<Value>,
     app: AppHandle,
 ) -> Result<Value, String> {
     if session_id.is_empty() || session_id.len() > 64
         || !session_id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-' || c == b'_') {
         return Err("session id is invalid".into());
     }
-    if !matches!(action.as_str(), "list" | "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete") {
+    if !matches!(action.as_str(), "list" | "add" | "update" | "remove" | "move" | "claim" | "retry" | "review" | "complete" | "read_attachment") {
         return Err("queue action is invalid".into());
     }
     if content.as_ref().is_some_and(|value| value.chars().count() > 8000)
@@ -3416,6 +3419,25 @@ async fn backend_session_queue(
             || paths.iter().any(|path| path.is_empty() || path.len() > 400))
         || position.is_some_and(|value| value >= 50) {
         return Err("queue action parameters are invalid".into());
+    }
+    if let Some(file) = attachment_file.as_ref() {
+        let valid = action == "add" && attachment_paths.is_none() && file.as_object().is_some_and(|object| {
+            object.len() == 3 && object.get("name").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
+                && object.get("content").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 4000)
+                && object.get("sha256").and_then(Value::as_str).is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        });
+        if !valid { return Err("invalid queued text file".into()); }
+    }
+    if let Some(snapshot) = attachment_snapshot.as_ref() {
+        let valid = matches!(action.as_str(), "claim" | "retry") && snapshot.as_object().is_some_and(|object| {
+            object.len() == 2 && object.get("version").and_then(Value::as_u64) == Some(3)
+                && object.get("file").and_then(Value::as_object).is_some_and(|file| {
+                    file.len() == 3 && file.get("path").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
+                        && file.get("sha256").and_then(Value::as_str).is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                        && file.get("bytes").and_then(Value::as_u64).is_some_and(|n| (1..=4000).contains(&n))
+                })
+        });
+        if !valid { return Err("invalid queued file snapshot".into()); }
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BackendState>();
@@ -3428,6 +3450,8 @@ async fn backend_session_queue(
             if let Some(text) = content { body.insert("content".into(), json!(text)); }
             if let Some(index) = position { body.insert("position".into(), json!(index)); }
             if let Some(paths) = attachment_paths { body.insert("attachment_paths".into(), json!(paths)); }
+            if let Some(file) = attachment_file { body.insert("attachment_file".into(), file); }
+            if let Some(snapshot) = attachment_snapshot { body.insert("attachment_snapshot".into(), snapshot); }
             request(&state, "POST", &format!("/v1/sessions/{session_id}/queue"), Some(Value::Object(body)))
         }
     })

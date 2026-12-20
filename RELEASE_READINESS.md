@@ -723,3 +723,9 @@ Exact 3c23462 passed local Python, frontend, Bandit and Rust validation as recor
 Exact d5c6c10 passed the local isolated Python suite with 1,787 passed and 47 skipped. The later test cleanup passed focused checks. Frontend typecheck, production build and Node tests passed locally. Rust tests passed 31 with one ignored, and Clippy passed with the compile-only bundle configuration. The local Bandit medium/high gate passed with version 1.9.4.
 
 Hosted Windows run 50561733950 failed actual protected provider, Guardian and protocol checks. The native access fixture and manifest-free host controls passed. This does not establish production worker isolation. The newer exact-head hosted diagnostic is pending. Hosted paired fresh-profile input medians were 741 ms for the product and 590 ms for the control, with uncontrolled OS caches. The earlier 6,395 ms hidden-builder sample remains unexplained. Strict packaged acceptance and OS-cold performance remain open. No release or deployment is approved.
+
+### 20 December 2026 - latest validation checkpoint
+
+Release remains blocked. Exact db05944 passed 1,810 Python tests with 47 skipped. Rust tests passed 31 with one ignored and Clippy passed. Exact 6d01e32 passed the local Bandit medium/high check with an existing nosec warning. [Windows run 50563541175](https://github.com/e9aj/omni-x/actions/runs/50563541175) failed strict smoke and actual protected workers despite the native fixture passing. The normal runtime reported access denied and a disposable comparison reached importer bootstrap.
+
+The same hosted run measured one 8,159 ms process-cold input outlier and three fresh-profile inputs of 1,008, 1,195 and 1,036 ms. OS-cold conditions were uncontrolled. The three-second target and production worker isolation remain unproved. No release or deployment is authorised.

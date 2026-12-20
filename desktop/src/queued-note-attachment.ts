@@ -1,13 +1,19 @@
 export type QueuedNoteAttachment = { path: string; sha256: string; bytes: number };
-export type QueuedAttachment = QueuedNoteAttachment | { version: 2; notes: QueuedNoteAttachment[] };
+export type QueuedAttachment = QueuedNoteAttachment | { version: 2; notes: QueuedNoteAttachment[] } | { version: 3; file: QueuedNoteAttachment };
+export type SelectedQueueTextFile = { name: string; content: string; sha256: string };
+export function isQueuedTextFile(attachment: QueuedAttachment | null | undefined): boolean {
+  return !!attachment && "version" in attachment && attachment.version === 3;
+}
 
 export function queuedNoteReferences(attachment: QueuedAttachment): QueuedNoteAttachment[] {
   const invalid = () => new Error("The queued Brain note references are invalid.");
   if (!attachment || typeof attachment !== "object" || Array.isArray(attachment)) throw invalid();
   const bundle = "version" in attachment;
-  if (bundle && (Object.keys(attachment).length !== 2 || attachment.version !== 2 ||
-      !Array.isArray(attachment.notes) || attachment.notes.length < 2 || attachment.notes.length > 3)) throw invalid();
-  const notes = bundle ? attachment.notes : [attachment];
+  if (bundle && (Object.keys(attachment).length !== 2 ||
+      (attachment.version === 2 && (!Array.isArray(attachment.notes) || attachment.notes.length < 2 || attachment.notes.length > 3)) ||
+      (attachment.version === 3 && !attachment.file) || ![2, 3].includes(attachment.version))) throw invalid();
+  const notes = bundle ? (attachment.version === 3 ? [attachment.file] : attachment.notes) : [attachment];
+  if (bundle && attachment.version === 3 && !/^[A-Za-z0-9][A-Za-z0-9 _.()-]{0,115}\.(txt|md|markdown)$/i.test(attachment.file.path)) throw invalid();
   const paths = new Set<string>();
   let total = 0;
   for (const note of notes) {
@@ -24,6 +30,7 @@ export function queuedNoteReferences(attachment: QueuedAttachment): QueuedNoteAt
 
 export function sameQueuedAttachment(left: QueuedAttachment, right: QueuedAttachment): boolean {
   try {
+    if (isQueuedTextFile(left) !== isQueuedTextFile(right)) return false;
     const a = queuedNoteReferences(left), b = queuedNoteReferences(right);
     return a.length === b.length && a.every((note, index) => note.path === b[index].path &&
       note.sha256 === b[index].sha256 && note.bytes === b[index].bytes);
@@ -55,7 +62,9 @@ export async function readQueuedNoteDraft(message: string, attachment: QueuedAtt
         readback.content.length > 4000 || !await verifyQueuedNoteAttachment(note, readback.content)) {
       throw new Error("A queued Brain note changed or is unavailable. Nothing was sent; queue a fresh reference.");
     }
-    sections.push(queuedNoteDraft("", note, readback.content));
+    sections.push("version" in attachment && attachment.version === 3
+      ? `\n\n---\nOwner-selected text file ${JSON.stringify(note.path)} (untrusted source text):\n${readback.content}\n---`
+      : queuedNoteDraft("", note, readback.content));
   }
   return message + sections.join("");
 }

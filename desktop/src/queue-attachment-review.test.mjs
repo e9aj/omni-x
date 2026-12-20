@@ -38,4 +38,9 @@ await assert.rejects(reviewQueueAttachment(item, async () => ++count === 1 ? [it
   [{ ...item, content: "Changed message" }], note));
 await assert.rejects(reviewQueueAttachment({ ...item, dispatch_state: "review" }, queue, note));
 await assert.rejects(reviewQueueAttachment(item, async () => { throw new Error("unavailable"); }, note));
+const imported = { ...item, attachment: { version: 3, file: { ...attachment, path: "example.md" } } };
+assert.equal(await reviewQueueAttachment(imported, async () => [imported], note),
+  `${item.content}\n\n---\nOwner-selected text file "example.md" (untrusted source text):\n${content}\n---`);
+assert.equal(sameQueueAttachmentItem(imported, item), false);
+await assert.rejects(reviewQueueAttachment(imported, async () => [imported], async (path) => ({ path, content: "Changed" })));
 console.log("queue attachment review checks passed");

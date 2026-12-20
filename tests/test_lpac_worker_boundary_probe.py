@@ -91,3 +91,45 @@ def test_instrumented_build_runs_after_loader_traces_stop():
                  "- name: Stop bounded LPAC Code Integrity ETW trace",
                  "- name: Stop bounded LPAC loader File I/O trace"):
         assert workflow.index(stop) < build
+def test_boundary_observations_never_emit_untrusted_values():
+    from scripts.check_packaged_worker_boundaries import boundary_observations
+
+    assert boundary_observations({"outside_file": "denied", "loopback": "private path"},
+                                 ("outside_file", "loopback", "private key")) == "outside_file=denied,loopback=unavailable"
+    assert boundary_observations(None, ("outside_file",)) == "response_shape=unavailable"
+
+
+def test_immutable_boundary_case_requires_the_product_token_and_job_checks(monkeypatch):
+    from scripts import check_packaged_worker_boundaries as check
+    from pathlib import Path
+
+    calls = []
+
+    def run(_exe, _argument, _request, *, immutable_runtime, token_evidence):
+        calls.append(immutable_runtime)
+        if token_evidence is not None:
+            token_evidence.append(check.REQUIRED_TOKEN_BOUNDARIES)
+        return 0, b"{}", b""
+
+    monkeypatch.setattr(check, "_run_case", run)
+    assert check.run_boundary_case(Path("fixture"), "fixture", b"{}", immutable_runtime=True)[0] == 0
+    assert calls == [True]
+    monkeypatch.setattr(check, "_run_case", lambda *args, **kwargs: (0, b"{}", b""))
+    import pytest
+    with pytest.raises(check.BoundaryDiagnosticError):
+        check.run_boundary_case(Path("fixture"), "fixture", b"{}", immutable_runtime=True)
+
+
+def test_native_marker_reader_uses_exact_synthetic_content(tmp_path):
+    import os
+    import pytest
+    from scripts.lpac_worker_boundary_probe import MARKER, _read_marker
+
+    if os.name != "nt":
+        pytest.skip("Win32 file API")
+    fixture = tmp_path / "synthetic.txt"
+    assert _read_marker(fixture) == "unexpected"
+    fixture.write_bytes(MARKER)
+    assert _read_marker(fixture) == "allowed"
+    fixture.write_bytes(MARKER + b"x")
+    assert _read_marker(fixture) == "unexpected"

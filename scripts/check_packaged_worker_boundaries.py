@@ -14,12 +14,13 @@ import subprocess
 import uuid
 
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
+from omnix.windows_lpac_token_probe import REQUIRED_TOKEN_BOUNDARIES
 
 try:
-    from .check_packaged_lpac_protocol_boundaries import _run_case
+    from .check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from .lpac_worker_boundary_probe import MARKER, PROTECTED_MARKER, dpapi_transform
 except ImportError:
-    from check_packaged_lpac_protocol_boundaries import _run_case
+    from check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from lpac_worker_boundary_probe import MARKER, PROTECTED_MARKER, dpapi_transform
 
 _ALLOWED = dict.fromkeys(("inside_file", "outside_file", "parent_process", "loopback",
@@ -35,6 +36,15 @@ def mismatch_fields(result: object, expected: dict) -> tuple[str, ...]:
     if not isinstance(result, dict) or set(result) != set(_ALLOWED):
         return ("response_shape",)
     return tuple(name for name in _ALLOWED if result[name] != expected[name])
+
+
+def boundary_observations(result: object, fields: tuple[str, ...]) -> str:
+    """Report only fixed control names and known outcomes from the synthetic probe."""
+    if not isinstance(result, dict):
+        return "response_shape=unavailable"
+    outcomes = {"allowed", "denied", "unavailable", "unexpected"}
+    return ",".join(f"{name}={result.get(name) if type(result.get(name)) is str and result.get(name) in outcomes else 'unavailable'}"
+                    for name in fields if name in _ALLOWED)
 
 
 class BoundaryDiagnosticError(RuntimeError):
@@ -65,6 +75,17 @@ def boundary_failure(stage: str, error: Exception) -> BoundaryDiagnosticError:
     else:
         reason = "failed"
     return BoundaryDiagnosticError(stage, reason)
+
+
+def run_boundary_case(executable: Path, argument: str, request: bytes, *, immutable_runtime: bool):
+    # The product launcher installs its one-process Job Object together with
+    # token-boundary capture. Exercise that same containment in the diagnostic.
+    evidence = [] if immutable_runtime else None
+    result = _run_case(executable, argument, request, immutable_runtime=immutable_runtime,
+                       token_evidence=evidence)
+    if immutable_runtime and evidence != [REQUIRED_TOKEN_BOUNDARIES]:
+        raise BoundaryDiagnosticError("instrumented", "control_mismatch")
+    return result
 
 
 def _host_environment() -> dict[str, str]:
@@ -110,6 +131,7 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                 raise BoundaryDiagnosticError(stage, "control_mismatch")
             request = json.dumps({"nonce": nonce, "port": port, "parent_pid": os.getpid()},
                                  separators=(",", ":")).encode("ascii") + b"\n"
+            mismatches = False
             for label in ("provider", "guardian"):
                 argument = f"--{label}-boundary-probe"
                 stage = f"host_{label}"
@@ -117,7 +139,7 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                                       cwd=bundle, env=_host_environment(), timeout=30, check=False)
                 if host.returncode != 0 or len(host.stdout) > 4096 or len(host.stderr) > 4096:
                     raise BoundaryDiagnosticError(stage, "control_mismatch")
-                host_fields = mismatch_fields(json.loads(host.stdout), _ALLOWED)
+                host_fields = mismatch_fields(json.loads(host.stdout, object_pairs_hook=_unique_response_fields), _ALLOWED)
                 if host_fields:
                     print(f"Instrumented host boundary: kind={label} failed={','.join(host_fields)}")
                     raise BoundaryDiagnosticError(stage, "control_mismatch")
@@ -125,23 +147,29 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                 connection, _ = listener.accept()
                 connection.close()
                 stage = f"lpac_{label}"
-                code, output, error = _run_case(executable, argument, request, immutable_runtime=immutable_runtime)
+                code, output, error = run_boundary_case(executable, argument, request, immutable_runtime=immutable_runtime)
                 if code != 0 or len(output) > 4096 or len(error) > 4096:
                     diagnostic = classify_lpac_boot(error, output, code, "exit")
                     print(f"Instrumented LPAC boot: kind={label} stage={diagnostic['stage']} "
                           f"stderr_category={diagnostic['stderr_category']}")
                     raise BoundaryDiagnosticError(stage, "worker_boot")
                 try:
-                    result = json.loads(output)
+                    result = json.loads(output, object_pairs_hook=_unique_response_fields)
                 except (ValueError, UnicodeError):
                     raise BoundaryDiagnosticError(stage, "invalid_response") from None
                 failed = mismatch_fields(result, _ISOLATED)
                 if select.select([listener], [], [], 0)[0]:
                     failed += ("loopback_connection",)
+                    connection, _ = listener.accept()
+                    connection.close()
                 if failed:
-                    print(f"Instrumented LPAC boundary: kind={label} failed={','.join(failed)}")
-                    raise BoundaryDiagnosticError(stage, "boundary_mismatch")
+                    mismatches = True
+                    print(f"Instrumented LPAC boundary: kind={label} failed={','.join(failed)} "
+                          f"observed={boundary_observations(result, failed)}")
+                    continue
                 print(f"Instrumented packaged {label} synthetic boundaries passed; shipping image remains separately gated")
+            if mismatches:
+                raise BoundaryDiagnosticError("instrumented", "boundary_mismatch")
     except BoundaryDiagnosticError:
         raise
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:

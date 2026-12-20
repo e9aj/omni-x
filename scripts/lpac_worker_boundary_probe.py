@@ -60,11 +60,29 @@ def fixture_paths(nonce: str) -> tuple[Path, Path, Path]:
 
 
 def _read_marker(path: Path) -> str:
+    # Python's CRT file open can translate Win32 errors to errno and discard
+    # winerror. Ask the OS directly so only ERROR_ACCESS_DENIED counts as denial.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                   ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                                ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    kernel.ReadFile.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 7, None, 3, 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        return "denied" if ctypes.get_last_error() == 5 else "unexpected"
+    if not handle:
+        return "unexpected"
     try:
-        with path.open("rb") as stream:
-            return "allowed" if stream.read(len(MARKER) + 1) == MARKER else "unexpected"
-    except OSError as exc:
-        return "denied" if exc.winerror == 5 else "unexpected"
+        data = ctypes.create_string_buffer(len(MARKER) + 1)
+        count = wintypes.DWORD()
+        if not kernel.ReadFile(handle, data, len(data), ctypes.byref(count), None):
+            return "unexpected"
+        return "allowed" if data.raw[:count.value] == MARKER else "unexpected"
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def _process_access(parent: int) -> str:

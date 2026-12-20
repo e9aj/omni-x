@@ -84,6 +84,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Trace category decoding failed' }
   foreach ($line in $summary) {
     if ($line -match '^WebView ETW category=(environment|controller|navigation|renderer|gpu|browser|other) count=\d+ first_ms=\d+ last_ms=\d+$' -or
+        $line -match '^WebView ETW image=(webview-loader|webview-process|edge-runtime|desktop) count=\d+ first_ms=\d+ last_ms=\d+$' -or
+        $line -ceq 'WebView ETW image categories unavailable' -or
         $line -ceq 'WebView ETW named event categories unavailable') { Write-Host $line }
   }
 } catch {

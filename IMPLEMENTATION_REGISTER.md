@@ -1376,3 +1376,7 @@ The meeting follow-up review now summarises explicit status choices by due-date 
 ### 20 December 2026 - Media type normalisation
 
 Migration omission counts now recognise supported visible media types in either type field, including case and surrounding whitespace differences. Hidden blocks and payloads remain excluded. The focused migration suite passed 55 tests.
+
+### 20 December 2026 - WebView image-load diagnostics
+
+The opt-in hosted WebView trace decoder now reports launch-relative image mapping times for a fixed set of WebView and desktop binaries in owned processes. It emits no image paths or process IDs. Kernel event attribution can be incomplete and mapping time does not establish load duration or antivirus causation. PowerShell parsing passed locally. Hosted C# compilation and trace evidence remain pending.

@@ -2123,12 +2123,14 @@ class Store:
     @_locked
     def configure_goal_json_check(self, ident: str, step_index: int, step_id: str, criterion_id: str,
                                   pointer: str | None, expected_json: str | None, *, structured: bool = False,
-                                  numeric_range: bool = False) -> dict:
+                                  numeric_range: bool = False, literal_text: bool = False) -> dict:
         """Save or remove an owner-configured check on an untouched milestone."""
         from .goal_result_check import (check_goal_json_result, check_goal_json_document, check_goal_json_range,
+                                        check_goal_literal_text, goal_literal_text_criterion,
                                         goal_json_check_criterion, goal_json_document_criterion, goal_json_range_criterion)
 
-        if type(structured) is not bool or type(numeric_range) is not bool or structured and numeric_range:
+        if (any(type(flag) is not bool for flag in (structured, numeric_range, literal_text))
+                or sum((structured, numeric_range, literal_text)) > 1):
             raise ValueError("goal JSON check type is invalid")
         if isinstance(step_index, bool) or not isinstance(step_index, int) or step_index < 0:
             raise ValueError("goal milestone index is invalid")
@@ -2137,7 +2139,8 @@ class Store:
                     or _LEARNING_SECRET_MARKERS.search(pointer) or _LEARNING_SECRET_MARKERS.search(expected_json)
                     or any(ord(char) < 32 for char in pointer + expected_json)):
                 raise ValueError("goal JSON check is invalid or sensitive")
-            (check_goal_json_range if numeric_range else check_goal_json_document if structured else check_goal_json_result)("null", pointer, expected_json)
+            (check_goal_literal_text if literal_text else check_goal_json_range if numeric_range else
+             check_goal_json_document if structured else check_goal_json_result)("null", pointer, expected_json)
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
@@ -2152,7 +2155,8 @@ class Store:
                     or step.get("state") != "pending" or step.get("job_id") or step.get("attempts")
                     or step.get("accepted_at") or step.get("evidence")):
                 raise ValueError("only the exact untouched milestone can be configured")
-            criterion = goal_json_range_criterion if numeric_range else goal_json_document_criterion if structured else goal_json_check_criterion
+            criterion = (goal_literal_text_criterion if literal_text else goal_json_range_criterion if numeric_range
+                         else goal_json_document_criterion if structured else goal_json_check_criterion)
             if pointer is not None and criteria[step_index]["text"] != criterion(pointer, expected_json):
                 raise ValueError("automatic verification requires the exact content-only JSON criterion")
             if pointer is None:
@@ -2163,10 +2167,13 @@ class Store:
                     step["automatic_json_check"]["kind"] = "structured_exact_v1"
                 if numeric_range:
                     step["automatic_json_check"]["kind"] = "numeric_range_v1"
+                if literal_text:
+                    step["automatic_json_check"]["kind"] = "literal_text_v1"
             now = time.time()
             self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
-            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_json_check_configured',?,?)",
-                            (ident, f"Owner {'removed' if pointer is None else 'configured'} automatic verification for milestone {step_index + 1}", now))
+            event_kind = "goal_text_check_configured" if literal_text else "goal_json_check_configured"
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                            (ident, event_kind, f"Owner {'removed' if pointer is None else 'configured'} automatic verification for milestone {step_index + 1}", now))
         return self.get_goal(ident)
 
     @_locked
@@ -2195,7 +2202,7 @@ class Store:
             if _LEARNING_SECRET_MARKERS.search(excerpt):
                 return None
             digest = hashlib.sha256(result.encode("utf-8")).hexdigest()
-            return self.accept_goal_step(ident, index, "Owner-configured JSON content check matched the saved result. This verifies result content only.",
+            return self.accept_goal_step(ident, index, "Owner-configured content check matched the saved result. This verifies result content only.",
                 step["criterion_ids"], expected_step_id=step["id"], expected_job_id=step["job_id"],
                 result_sha256=digest, result_excerpt=excerpt, _automatic_check=True)
         except (ValueError, TypeError):
@@ -2286,8 +2293,8 @@ class Store:
             cursor = step_index if finished else step_index + 1
             self.db.execute("UPDATE goals SET steps_json=?,state=?,current_step=?,updated=? WHERE id=?",
                             (json.dumps(steps, ensure_ascii=False), state, cursor, time.time(), ident))
-            kind = "goal_json_check_accepted" if _automatic_check else "goal_evidence_accepted"
-            detail = f"Owner-configured JSON check accepted milestone {step_index + 1}" if _automatic_check else f"Owner accepted evidence for milestone {step_index + 1}"
+            kind = ("goal_text_check_accepted" if config.get("kind") == "literal_text_v1" else "goal_json_check_accepted") if _automatic_check else "goal_evidence_accepted"
+            detail = f"Owner-configured content check accepted milestone {step_index + 1}" if _automatic_check else f"Owner accepted evidence for milestone {step_index + 1}"
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)", (ident, kind, detail, time.time()))
         return self.get_goal(ident)
 

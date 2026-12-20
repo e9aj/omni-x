@@ -2481,14 +2481,14 @@ blocking_backend_command! {
         let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
         if !valid_id(&id) || !valid_id(&step_id) || !valid_id(&criterion_id) || step_index >= 10
             || pointer.is_some() != expected_json.is_some()
-            || kind.as_deref().is_some_and(|value| !matches!(value, "scalar" | "structured_exact_v1" | "numeric_range_v1"))
+            || kind.as_deref().is_some_and(|value| !matches!(value, "scalar" | "structured_exact_v1" | "numeric_range_v1" | "literal_text_v1"))
             || (kind.as_deref().is_some_and(|value| value != "scalar") && pointer.is_none())
             || pointer.as_ref().is_some_and(|value| value.len() > 300)
             || expected_json.as_ref().is_some_and(|value| value.len() > 1000) {
             return Err("goal JSON check is invalid".into());
         }
         request(&state, "POST", &format!("/v1/goals/{id}"), Some(json!({
-            "action": match kind.as_deref() { Some("numeric_range_v1") => "configure_json_range_check", Some("structured_exact_v1") => "configure_json_document_check", _ => "configure_json_check" }, "step_index": step_index, "expected_step_id": step_id,
+            "action": match kind.as_deref() { Some("literal_text_v1") => "configure_text_check", Some("numeric_range_v1") => "configure_json_range_check", Some("structured_exact_v1") => "configure_json_document_check", _ => "configure_json_check" }, "step_index": step_index, "expected_step_id": step_id,
             "expected_criterion_id": criterion_id, "check_pointer": pointer, "check_expected_json": expected_json
         })))
     }

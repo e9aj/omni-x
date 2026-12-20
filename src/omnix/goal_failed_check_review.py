@@ -1,4 +1,4 @@
-"""Review a failed owner-configured JSON check before pausing a Goal milestone."""
+"""Review a failed owner-configured content check before pausing a Goal milestone."""
 
 import hashlib
 import json
@@ -57,7 +57,7 @@ def goal_failed_check_review(store, ident, body):
             return {"review": snapshot}
         if body["confirmed"] is not True or body["review_sha256"] != snapshot["review_sha256"]:
             raise ValueError("The failed-check review changed or was not confirmed.")
-        reason = (f"Owner reviewed the configured JSON check ({snapshot['status']}). "
+        reason = (f"Owner reviewed the configured content check ({snapshot['status']}). "
                   "Revise the milestone to address the checked result before resuming.")
         goal = store.reject_goal_step(ident, snapshot["step_index"], body["step_id"], body["job_id"], reason,
                                       _check_review_sha256=snapshot["review_sha256"])

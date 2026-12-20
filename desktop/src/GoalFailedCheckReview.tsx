@@ -14,7 +14,7 @@ export function GoalFailedCheckReview<T extends { id: string }>({ goalId, index,
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const hash = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-  const explanation = { different: "The saved JSON value differs from the configured value.",
+  const explanation = { different: "The saved result differs from the configured check.",
     path_missing: "The configured JSON pointer was absent.", not_valid_json: "The saved result was not unambiguous valid JSON." };
   async function inspect() {
     if (!connected || busy) return;
@@ -54,8 +54,9 @@ export function GoalFailedCheckReview<T extends { id: string }>({ goalId, index,
       <h5>Configured check did not match</h5>
       <p>{explanation[review.status]} Result SHA-256 <code>{review.result_sha256}</code></p>
       <p>Criterion · {review.criterion}</p>
-      <p>Pointer <code>{review.check.pointer || "(root)"}</code> · expected <code>{review.check.expected_json}</code></p>
-      <p className="muted">This check covers saved JSON content only. Review the full result before rejecting. Rejection pauses the goal and starts no work.</p>
+      {review.check.kind === "literal_text_v1" ? <p>Expected case-sensitive literal <code>{review.check.expected_json}</code></p> :
+        <p>Pointer <code>{review.check.pointer || "(root)"}</code> · expected <code>{review.check.expected_json}</code></p>}
+      <p className="muted">This check covers saved result content only. Review the full result before rejecting. Rejection pauses the goal and starts no work.</p>
       <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
         I reviewed this exact result and want to reject the milestone.</label>
       <button type="button" disabled={!connected || busy || !confirmed} onClick={() => void reject()}>Reject and pause</button>

@@ -653,11 +653,11 @@ class TaskService:
             goal = self.store.replan_goal_step(goal_id, step_index, expected_step_id,
                                                expected_job_id, revised_criterion)
             return {"goal": goal, "task_id": None, "continued": False}
-        if action in {"configure_json_check", "configure_json_document_check", "configure_json_range_check"}:
+        if action in {"configure_json_check", "configure_json_document_check", "configure_json_range_check", "configure_text_check"}:
             goal = self.store.configure_goal_json_check(goal_id, step_index, expected_step_id,
                 expected_criterion_id, check_pointer, check_expected_json,
                 structured=action == "configure_json_document_check",
-                numeric_range=action == "configure_json_range_check")
+                numeric_range=action == "configure_json_range_check", literal_text=action == "configure_text_check")
             return {"goal": goal, "task_id": None, "continued": False}
         if action == "remove_future":
             goal = self.store.remove_goal_future_milestone(goal_id, expected_current_step,

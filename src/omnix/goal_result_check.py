@@ -180,6 +180,32 @@ def check_goal_json_range(result: str, pointer: str, expected_json: str) -> str:
     return "matched" if type(actual) in (int, Decimal) and lower <= actual <= upper else "different"
 
 
+def _literal_text(pointer: str, expected_json: str) -> str:
+    if pointer != "" or not isinstance(expected_json, str) or len(expected_json) > 1000:
+        raise ValueError("literal text check is invalid")
+    try:
+        value = _strict_json(expected_json)
+    except (ValueError, RecursionError, OverflowError, DecimalException):
+        raise ValueError("literal text check is invalid") from None
+    if (not isinstance(value, str) or not 8 <= len(value) <= 200 or value != value.strip()
+            or any(ord(c) < 32 or 0x7f <= ord(c) <= 0x9f or 0xd800 <= ord(c) <= 0xdfff for c in value)):
+        raise ValueError("literal text must contain 8 to 200 printable characters")
+    return value
+
+
+def goal_literal_text_criterion(pointer: str, expected_json: str) -> str:
+    value = _literal_text(pointer, expected_json)
+    return f"Text result contains the literal {json.dumps(value, ensure_ascii=False)}."
+
+
+def check_goal_literal_text(result: str, pointer: str, expected_json: str) -> str:
+    """Case-sensitive literal presence only, with no pattern or code execution."""
+    value = _literal_text(pointer, expected_json)
+    if not isinstance(result, str) or len(result) > 100_000:
+        raise ValueError("saved result exceeds the text check limit")
+    return "matched" if value in result else "different"
+
+
 def configured_goal_json_check(result: str, config: dict) -> str:
     if set(config) == {"criterion_id", "pointer", "expected_json"}:
         return check_goal_json_result(result, config["pointer"], config["expected_json"])
@@ -187,6 +213,8 @@ def configured_goal_json_check(result: str, config: dict) -> str:
         return check_goal_json_document(result, config["pointer"], config["expected_json"])
     if set(config) == {"criterion_id", "pointer", "expected_json", "kind"} and config["kind"] == "numeric_range_v1":
         return check_goal_json_range(result, config["pointer"], config["expected_json"])
+    if set(config) == {"criterion_id", "pointer", "expected_json", "kind"} and config["kind"] == "literal_text_v1":
+        return check_goal_literal_text(result, config["pointer"], config["expected_json"])
     raise ValueError("unknown goal JSON check")
 
 
@@ -194,8 +222,10 @@ def configured_goal_json_criterion(config: dict) -> str:
     if not isinstance(config, dict) or set(config) not in (
             {"criterion_id", "pointer", "expected_json"}, {"criterion_id", "pointer", "expected_json", "kind"}):
         raise ValueError("unknown goal JSON check")
-    if "kind" in config and config["kind"] not in {"structured_exact_v1", "numeric_range_v1"}:
+    if "kind" in config and config["kind"] not in {"structured_exact_v1", "numeric_range_v1", "literal_text_v1"}:
         raise ValueError("unknown goal JSON check")
+    if config.get("kind") == "literal_text_v1":
+        return goal_literal_text_criterion(config["pointer"], config["expected_json"])
     if config.get("kind") == "numeric_range_v1":
         return goal_json_range_criterion(config["pointer"], config["expected_json"])
     if config.get("kind") == "structured_exact_v1":

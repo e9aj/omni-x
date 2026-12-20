@@ -748,3 +748,7 @@ High risk remains open for production Windows isolation. The isolated worker tra
 High: production LPAC execution remains disabled. Hosted traces at 78b48e7 identified Python runtime loading as access denied; a manifest-removed diagnostic copy loaded, but this does not establish a signed, shippable runtime. The hosted-only disposable copy experiment and exact worker tests remain pending. A quota-denied child creation observation can now report independently read-back Job Object limits. Existing acceptance gates remain unchanged.
 
 Reviewed Goal retry preparation does not start work. Brain handoffs use create-only writes and exact readback. Adaptive token proposals require complete reported usage and comparable quality evidence; approval remains separate. No external scanning, provider calls or new spending are authorised by these changes.
+
+### Hosted LPAC manifest differential
+
+Exact dca6de5 demonstrated that a disposable Python DLL without its embedded manifest permitted the real narrow Guardian protocol, while the broker handshake remained unverified. The next hosted comparison additionally changes only the disposable ctypes image and retains the original token, ACL and Job controls. Modified images have invalid signatures and are never shipped. High risk remains open until a trusted packaged runtime and actual worker filesystem, network, process and credential boundaries pass. Restricted execution stays disabled.

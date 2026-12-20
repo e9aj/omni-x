@@ -32,3 +32,22 @@ def test_unchanged_manifest_is_rejected_before_copy(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         diagnostic.prepare_copy(internal.parent, tmp_path)
     assert not (tmp_path / "isolated-worker").exists()
+
+
+def test_ctypes_comparison_changes_only_two_verified_images(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    internal = source / "_internal"
+    internal.mkdir(parents=True)
+    for name in ("python313.dll", "_ctypes.pyd", "other.dll"):
+        (internal / name).write_bytes(name.encode())
+    (source / "omnix-isolated-worker.exe").write_bytes(b"synthetic executable")
+    root = tmp_path / "diagnostic"
+    root.mkdir()
+    monkeypatch.setattr(diagnostic, "without_manifest_resource", lambda data: data + b"-removed")
+    monkeypatch.setattr(diagnostic, "copy_bundle", lambda src, dst, **kwargs: shutil.copytree(src, dst))
+    monkeypatch.setattr(diagnostic, "verify_archive", lambda executable: None)
+    copy = diagnostic.prepare_ctypes_copy(source, root) / "_internal"
+    for name in ("python313.dll", "_ctypes.pyd"):
+        assert (internal / name).read_bytes() == name.encode()
+        assert (copy / name).read_bytes() == name.encode() + b"-removed"
+    assert (copy / "other.dll").read_bytes() == (internal / "other.dll").read_bytes()

@@ -1232,3 +1232,9 @@ The [78b48e7 CI](https://github.com/e9aj/omni-x/actions/runs/50614619971) failed
 Reviewed failed Goal retries can now be prepared without dispatch, then resumed through the existing policy-bound review. Guardian report handoff and recovered Screen text can create new Brain notes with exact readback and recovery. AI Migration supports reviewed excerpt and redacted-fragment recovery. Adaptive proposals can identify a reported-token regression across comparable rated outcomes, subject to existing approval and quality checks.
 
 Exact a682e15 passed 2,387 Python tests, with 50 skipped and one native Windows test reserved for hosted validation. Exact ba29af1 passed 36 Rust tests with one ignored and Clippy. The new frontend fixture corrections preserve the reported-usage and permission assertions and exercise the editor under React's hook dispatcher. Their focused checks passed. Later exact-head hosted results remain pending.
+
+### Hosted worker and startup evidence
+
+Exact dca6de5 hosted trace mapped and unloaded Python 3.13 after access denial. Removing the embedded manifest in a disposable copy allowed the packaged Guardian protocol to pass; the broker still rejected the valid handshake. The hosted comparison now separately tests Python-only and Python plus ctypes manifest removal. Original product images remain unchanged. The earlier native-access diagnostic also required an unrelated Winsock opt-in; the comparison now exercises the native control without that separate probe.
+
+The same run recorded 6,970 ms to initial accessible input, including 6,036 ms in the hidden builder, and 1,174 ms warm. Ten subsequent launches had a 1,164.5 ms median. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.

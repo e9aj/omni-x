@@ -47,6 +47,30 @@ def prepare_copy(source: Path, root: Path) -> Path:
     return destination
 
 
+def prepare_ctypes_copy(source: Path, root: Path) -> Path:
+    """Compare the broker's additional native import in a separate owned copy."""
+    destination = prepare_copy(source, root)
+    original = source / "_internal" / "_ctypes.pyd"
+    target = destination / "_internal" / "_ctypes.pyd"
+    if not 0 < original.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("invalid extension size")
+    original_bytes = original.read_bytes()
+    if target.read_bytes() != original_bytes:
+        raise ValueError("extension copy mismatch")
+    modified = without_manifest_resource(original_bytes)
+    if modified == original_bytes:
+        raise ValueError("extension manifest copy was unchanged")
+    target.unlink()
+    with target.open("xb") as stream:
+        stream.write(modified)
+    verify_copy_identity(source, destination, (
+        ("python313.dll", destination / "_internal" / "python313.dll"), ("_ctypes.pyd", target),
+    ))
+    if original.read_bytes() != original_bytes:
+        raise ValueError("original extension changed")
+    return destination
+
+
 def main():
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -54,14 +78,20 @@ def main():
         raise SystemExit("hosted diagnostic required")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     source = Path("desktop/src-tauri/binaries/isolated-worker").absolute()
-    with tempfile.TemporaryDirectory(prefix="omnix-surgical-manifest-", dir=root) as folder:
-        candidate = prepare_copy(source, Path(folder))
-        print("Surgical LPAC diagnostic: disposable image identity verified; signature invalidated")
-        valid = check_candidate(candidate, packaged=True, winsock_diagnostic=True)
-        check_candidate_rejections(candidate)
-        if not valid:
-            raise SystemExit("surgical LPAC worker controls failed")
-        print("Surgical LPAC worker protocol controls: passed; production gate unchanged")
+    results = []
+    for label, prepare in (("python", prepare_copy), ("python_and_ctypes", prepare_ctypes_copy)):
+        with tempfile.TemporaryDirectory(prefix="omnix-surgical-manifest-", dir=root) as folder:
+            candidate = prepare(source, Path(folder))
+            print(f"Surgical LPAC diagnostic: variant={label} disposable identity verified; signature invalidated")
+            # Winsock has its own hosted-only experiment and requires a different
+            # opt-in. Keep this comparison limited to the actual worker protocol
+            # and the unchanged native filesystem/process control.
+            valid = check_candidate(candidate, packaged=True, winsock_diagnostic=False)
+            check_candidate_rejections(candidate)
+            results.append(valid)
+            print(f"Surgical LPAC protocol: variant={label} result={'passed' if valid else 'failed'}; production gate unchanged")
+    if not results[-1]:
+        raise SystemExit("surgical LPAC worker controls failed")
 
 
 if __name__ == "__main__":

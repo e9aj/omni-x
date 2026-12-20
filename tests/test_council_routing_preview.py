@@ -57,7 +57,11 @@ def test_preview_handler_reads_only_local_health(monkeypatch):
     monkeypatch.setattr("omnix.desktop_server.load_settings", lambda: current)
     monkeypatch.setattr("omnix.desktop_server.config_path", lambda: SimpleNamespace(exists=lambda: True))
     output = []
-    fake_store = SimpleNamespace(model_health=lambda: {"m1": {"tested": 1, "available": 1}})
+    from omnix.model_probe import gateway_probe_scope
+    def scoped_health(scope):
+        assert scope == gateway_probe_scope(current)
+        return {"m1": {"tested": 1, "available": 1}}
+    fake_store = SimpleNamespace(gateway_model_health=scoped_health)
     handler = SimpleNamespace(server=SimpleNamespace(tasks=SimpleNamespace(store=fake_store)),
                               _json=lambda status, body: output.append((status, body)))
     Handler._council_preview(handler, {"mode": "standard", "models": []})

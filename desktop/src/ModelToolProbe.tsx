@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type ProbeResult = { model: string; available: boolean; tool_verified: boolean; input_tokens: number; output_tokens: number; latency_ms: number; error?: string };
+type ProbeResult = { model: string; available: boolean; tool_verified: boolean; input_tokens: number | null; output_tokens: number | null; latency_ms: number; error?: string };
 
 export default function ModelToolProbe({ model, connected, onComplete }: { model: string; connected: boolean; onComplete: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -12,7 +12,8 @@ export default function ModelToolProbe({ model, connected, onComplete }: { model
     try {
       const { probe } = await invoke<{ probe: ProbeResult }>("backend_model_tool_probe", { model, confirmed: true });
       if (probe.model !== model) throw new Error("Unexpected probe identity");
-      setMessage(probe.tool_verified ? `Tool probe passed · ${probe.input_tokens} input / ${probe.output_tokens} output tokens · ${probe.latency_ms} ms` : probe.error ?? "Tool probe did not verify this model.");
+      const usage = probe.input_tokens === null || probe.output_tokens === null ? "token usage not reported" : `${probe.input_tokens} input / ${probe.output_tokens} output tokens`;
+      setMessage(probe.tool_verified ? `Tool probe passed · ${usage} · ${probe.latency_ms} ms` : probe.error ?? "Tool probe did not verify this model.");
       onComplete();
     } catch { setMessage("The probe could not run. Check Strict Free settings and the gateway catalogue."); }
     finally { setBusy(false); }

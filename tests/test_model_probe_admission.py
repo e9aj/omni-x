@@ -60,6 +60,7 @@ def test_probe_records_only_matching_synthetic_responses(monkeypatch, message, t
     result = probe.probe(model, tool)
     assert result["available"] is expected
     assert result["tool_verified"] is (expected and tool)
+    assert result["usage_reported"] is True
     assert records.rows[0]["input_tokens"] == 2
 
 
@@ -83,3 +84,4 @@ def test_probe_uses_catalogue_metadata_and_deduplicates_batch(monkeypatch):
     assert len(probe.probe_models([forged, forged])) == 1
     assert records.rows[0]["context_length"] == 123
     assert records.rows[0]["declared_tool_calling"] is False
+    assert records.rows[0]["usage_reported"] is False

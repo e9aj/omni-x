@@ -72,6 +72,7 @@ class ModelProbe:
             "successes": 0,
             "input_tokens": 0,
             "output_tokens": 0,
+            "usage_reported": False,
             "latency_ms": 0,
         }
         messages = [{"role": "user", "content": "Reply with exactly: OMNIX_PROBE_OK"}]
@@ -94,6 +95,8 @@ class ModelProbe:
                 if type(count) is not int or not 0 <= count <= 1_000_000_000:
                     raise ProviderError("Invalid probe token usage")
                 result[target] = count
+            result["usage_reported"] = (any(key in usage for key in ("prompt_tokens", "input_tokens"))
+                                        and any(key in usage for key in ("completion_tokens", "output_tokens")))
             choices = response.get("choices")
             if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
                 raise ProviderError("Invalid probe choices")

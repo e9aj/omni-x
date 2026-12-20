@@ -28,9 +28,12 @@ def test_coverage_counts_supported_skipped_and_truncated_without_content(tmp_pat
     assert result == {
         "source_sha256": digest, "rows": 202, "supported": 2, "skipped": 200, "truncated": 1,
         "pages": [{"offset": 0, "rows": 200, "supported": 1, "truncated": 0,
-                   "exclusions": {"invalid_row": 198, "unsupported_structure": 1, "ambiguous_branch": 0, "no_visible_text": 0}},
+                   "exclusions": {"invalid_row": 198, "unsupported_structure": 1, "ambiguous_branch": 0, "no_visible_text": 0},
+                   "skipped_rows": [{"index": 1, "reason": "unsupported_structure"}]
+                                   + [{"index": i, "reason": "invalid_row"} for i in range(2, 200)]},
                   {"offset": 200, "rows": 2, "supported": 1, "truncated": 1,
-                   "exclusions": {"invalid_row": 0, "unsupported_structure": 0, "ambiguous_branch": 1, "no_visible_text": 0}}],
+                   "exclusions": {"invalid_row": 0, "unsupported_structure": 0, "ambiguous_branch": 1, "no_visible_text": 0},
+                   "skipped_rows": [{"index": 201, "reason": "ambiguous_branch"}]}],
     }
     assert "Private synthetic" not in json.dumps(result)
     assert len(inspect_export(extractor, "export.zip", 200)["conversations"]) == 1
@@ -45,6 +48,9 @@ def test_coverage_classifies_visible_text_and_ambiguous_branches_without_disclos
     result = inspect_export_coverage(DocumentExtractor(tmp_path), source.name, hashlib.sha256(source.read_bytes()).hexdigest())
     assert result["pages"][0]["exclusions"] == {"invalid_row": 1, "unsupported_structure": 1,
                                                 "ambiguous_branch": 1, "no_visible_text": 1}
+    assert result["pages"][0]["skipped_rows"] == [
+        {"index": 0, "reason": "no_visible_text"}, {"index": 1, "reason": "ambiguous_branch"},
+        {"index": 2, "reason": "unsupported_structure"}, {"index": 3, "reason": "invalid_row"}]
     assert result["supported"] == 1
     assert "Private" not in json.dumps(result)
 

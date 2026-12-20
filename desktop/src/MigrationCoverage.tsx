@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MIGRATION_EXCLUSION_LABELS, parseMigrationCoverage, type MigrationCoverage as Coverage, type MigrationExclusion } from "./migration-coverage";
+import { MIGRATION_EXCLUSION_LABELS, migrationCoverageReport, parseMigrationCoverage, type MigrationCoverage as Coverage, type MigrationExclusion } from "./migration-coverage";
 
 const reasonKeys = Object.keys(MIGRATION_EXCLUSION_LABELS) as MigrationExclusion[];
 
@@ -10,33 +10,77 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
   const [result, setResult] = useState<Coverage>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [pageOffset, setPageOffset] = useState(0);
+  const [reason, setReason] = useState<MigrationExclusion | "all">("all");
+  const [report, setReport] = useState<{ context: string; reason: MigrationExclusion | "all"; text: string }>();
+  const context = JSON.stringify([path, source]);
+  const latest = useRef({ context, disabled });
+  latest.current = { context, disabled };
+  const generation = useRef(0);
+  useEffect(() => {
+    ++generation.current; setResult(undefined); setReport(undefined); setBusy(false); setNotice(""); setPageOffset(0); setReason("all");
+    return () => { ++generation.current; };
+  }, [context]);
+  const current = result?.source_sha256 === source ? result : undefined;
+  const skippedPages = current?.pages.filter((page) => page.skipped_rows.length) ?? [];
+  const page = skippedPages.find((item) => item.offset === pageOffset) ?? skippedPages[0];
+  const preview = report?.context === context && report.reason === reason ? report : undefined;
   async function check() {
     if (disabled || busy) return;
-    setBusy(true); setResult(undefined); setNotice("Checking the exact local export…");
+    const ticket = ++generation.current;
+    const isCurrent = () => ticket === generation.current && latest.current.context === context && !latest.current.disabled;
+    setBusy(true); setResult(undefined); setReport(undefined); setNotice("Checking the exact local export…");
     try {
       const response = await invoke<unknown>("backend_brain_conversation_coverage", { path, sourceSha256: source });
+      if (!isCurrent()) return;
       setResult(parseMigrationCoverage(response, source));
+      setPageOffset(0); setReason("all");
       setNotice("Local coverage check finished. Nothing was imported.");
     } catch {
-      setNotice("Coverage could not be verified. Reinspect the exact export before retrying. Nothing was imported.");
-    } finally { setBusy(false); }
+      if (isCurrent()) setNotice("Coverage could not be verified. Reinspect the exact export before retrying. Nothing was imported.");
+    } finally { if (ticket === generation.current) setBusy(false); }
+  }
+  function download() {
+    if (disabled || !preview || latest.current.context !== context) return;
+    const url = URL.createObjectURL(new Blob([preview.text], { type: "application/json;charset=utf-8" }));
+    try {
+      const link = document.createElement("a");
+      link.href = url; link.download = "omnix-migration-coverage.json"; link.click();
+    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    setNotice("Coverage report download requested. No source content was included.");
   }
   return <section className="candidate" aria-label="Conversation export coverage">
     <h4>Check export coverage</h4>
     <p className="muted">Count supported and skipped rows across this exact local export. Skipped rows may be unsupported, ambiguous or contain no supported visible text. The check creates no notes.</p>
     <button type="button" disabled={disabled || busy} onClick={() => void check()}>{busy ? "Checking coverage…" : "Check local export coverage"}</button>
     {notice && <p role="status">{notice}</p>}
-    {result && <>
-      <p>{result.rows} source rows · {result.supported} supported · {result.skipped} skipped · {result.truncated} supported notes would be truncated</p>
-      {!!result.skipped && <>
+    {current && <>
+      <p>{current.rows} source rows · {current.supported} supported · {current.skipped} skipped · {current.truncated} supported notes would be truncated</p>
+      {!!current.skipped && <>
         <h5>Why rows were skipped</h5>
         <p className="muted">These counts describe the local importer’s checks. Hidden and internal text remains excluded. No source text is shown here.</p>
-        <ul>{reasonKeys.map((reason) => ({ reason, count: result.pages.reduce((sum, page) => sum + page.exclusions[reason], 0) }))
+        <ul>{reasonKeys.map((reason) => ({ reason, count: current.pages.reduce((sum, page) => sum + page.exclusions[reason], 0) }))
           .filter(({ count }) => count > 0).map(({ reason, count }) => <li key={reason}>{MIGRATION_EXCLUSION_LABELS[reason]} · {count}</li>)}</ul>
+        <h5>Locate skipped source rows</h5>
+        <p className="muted">Row numbers start at 1 in the export array. Numbered ZIP shards are joined in numeric order. Check the original export locally to investigate a skipped row. No hidden text is shown.</p>
+        <label>Export page<select value={page?.offset ?? 0} onChange={(event) => setPageOffset(Number(event.target.value))}>
+          {skippedPages.map((item) => <option key={item.offset} value={item.offset}>Page {item.offset / 200 + 1}</option>)}
+        </select></label>
+        <label>Skip reason<select value={reason} onChange={(event) => { setReason(event.target.value as MigrationExclusion | "all"); setReport(undefined); }}>
+          <option value="all">All reasons</option>{reasonKeys.map((key) => <option key={key} value={key}>{MIGRATION_EXCLUSION_LABELS[key]}</option>)}
+        </select></label>
+        <ul>{page?.skipped_rows.filter((row) => reason === "all" || row.reason === reason).map((row) => <li key={row.index}>
+          Source row {row.index + 1} · {MIGRATION_EXCLUSION_LABELS[row.reason]}</li>)}</ul>
+        {page && !page.skipped_rows.some((row) => reason === "all" || row.reason === reason) && <p>No rows on this page match the selected reason.</p>}
+        <button type="button" disabled={disabled} onClick={() => { setReport({ context, reason, text: migrationCoverageReport(current, reason) }); }}>
+          Preview skipped-row report for this reason filter</button>
+        {preview && <><label>Exact report for all pages<textarea className="document-preview" readOnly value={preview.text} /></label>
+          <button type="button" disabled={disabled} onClick={download}>Download reviewed coverage report</button>
+          <button type="button" onClick={() => setReport(undefined)}>Discard report preview</button></>}
       </>}
-      {result.pages.some((page) => page.rows > page.supported) && <details>
+      {current.pages.some((page) => page.rows > page.supported) && <details>
         <summary>Pages with skipped rows</summary>
-        <ul>{result.pages.filter((page) => page.rows > page.supported).map((page) => <li key={page.offset}>
+        <ul>{current.pages.filter((page) => page.rows > page.supported).map((page) => <li key={page.offset}>
           Page {page.offset / 200 + 1} · {page.rows - page.supported} skipped · {page.supported} supported
           <ul>{reasonKeys.filter((reason) => page.exclusions[reason] > 0).map((reason) => <li key={reason}>{MIGRATION_EXCLUSION_LABELS[reason]} · {page.exclusions[reason]}</li>)}</ul>
           {page.supported > 0 && <button type="button" disabled={disabled || busy} onClick={() => onOpenPage(page.offset)}>Open page {page.offset / 200 + 1}</button>}

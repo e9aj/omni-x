@@ -23,6 +23,7 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
     for offset in range(0, len(rows), MAX_LISTED_CONVERSATIONS):
         page_supported = page_truncated = 0
         reasons = dict.fromkeys(EXCLUSION_REASONS, 0)
+        skipped_rows = []
         page = rows[offset:offset + MAX_LISTED_CONVERSATIONS]
         for index, row in enumerate(page, offset):
             exclusions: list[str] = []
@@ -31,10 +32,14 @@ def inspect_export_coverage(extractor, path: str, expected_sha256: str) -> dict:
                 page_supported += 1
                 page_truncated += int(parsed.import_truncated)
             else:
-                reasons[exclusions[0]] += 1
+                reason = exclusions[0]
+                reasons[reason] += 1
+                # Ordinals and fixed reason codes let the owner locate skipped
+                # rows without exposing titles, message text or hidden branches.
+                skipped_rows.append({"index": index, "reason": reason})
         supported += page_supported
         truncated += page_truncated
         pages.append({"offset": offset, "rows": len(page), "supported": page_supported,
-                      "truncated": page_truncated, "exclusions": reasons})
+                      "truncated": page_truncated, "exclusions": reasons, "skipped_rows": skipped_rows})
     return {"source_sha256": digest, "rows": len(rows), "supported": supported,
             "skipped": len(rows) - supported, "truncated": truncated, "pages": pages}

@@ -6,10 +6,11 @@ export const MIGRATION_EXCLUSION_LABELS = {
 } as const;
 export type MigrationExclusion = keyof typeof MIGRATION_EXCLUSION_LABELS;
 export type MigrationExclusions = Record<MigrationExclusion, number>;
+export type MigrationSkippedRow = { index: number; reason: MigrationExclusion };
 
 export type MigrationCoverage = {
   source_sha256: string; rows: number; supported: number; skipped: number; truncated: number;
-  pages: Array<{ offset: number; rows: number; supported: number; truncated: number; exclusions: MigrationExclusions }>;
+  pages: Array<{ offset: number; rows: number; supported: number; truncated: number; exclusions: MigrationExclusions; skipped_rows: MigrationSkippedRow[] }>;
 };
 
 /** Reject inconsistent or unexpected local coverage responses. */
@@ -29,7 +30,7 @@ export function parseMigrationCoverage(value: unknown, source: string): Migratio
     const raw: unknown = result.pages[index];
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return invalid();
     const page = raw as Record<string, unknown>;
-    if (!keys(page, ["offset", "rows", "supported", "truncated", "exclusions"]) || page.offset !== index * 200 ||
+    if (!keys(page, ["offset", "rows", "supported", "truncated", "exclusions", "skipped_rows"]) || page.offset !== index * 200 ||
         page.rows !== Math.min(200, result.rows - index * 200) || !count(page.supported) ||
         !count(page.truncated) || page.supported > (page.rows as number) || page.truncated > page.supported) return invalid();
     const reasons = page.exclusions;
@@ -38,9 +39,34 @@ export function parseMigrationCoverage(value: unknown, source: string): Migratio
     const reasonKeys = Object.keys(MIGRATION_EXCLUSION_LABELS);
     if (!keys(exclusionCounts, reasonKeys) || !reasonKeys.every((key) => count(exclusionCounts[key])) ||
         reasonKeys.reduce((sum, key) => sum + (exclusionCounts[key] as number), 0) !== (page.rows as number) - page.supported) return invalid();
+    if (!Array.isArray(page.skipped_rows) || page.skipped_rows.length !== (page.rows as number) - page.supported) return invalid();
+    const observed = Object.fromEntries(reasonKeys.map((key) => [key, 0])) as Record<string, number>;
+    let previous = (page.offset as number) - 1;
+    for (const rawRow of page.skipped_rows as unknown[]) {
+      if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) return invalid();
+      const row = rawRow as Record<string, unknown>;
+      if (!keys(row, ["index", "reason"]) || !Number.isSafeInteger(row.index) ||
+          (row.index as number) <= previous || (row.index as number) >= (page.offset as number) + (page.rows as number) ||
+          typeof row.reason !== "string" || !Object.hasOwn(MIGRATION_EXCLUSION_LABELS, row.reason)) return invalid();
+      previous = row.index as number;
+      observed[row.reason]++;
+    }
+    if (reasonKeys.some((key) => observed[key] !== exclusionCounts[key])) return invalid();
     supported += page.supported;
     truncated += page.truncated;
   }
   if (supported !== result.supported || truncated !== result.truncated) return invalid();
   return result as MigrationCoverage;
+}
+
+/** An exact, local report of row positions and fixed reasons only. */
+export function migrationCoverageReport(coverage: MigrationCoverage, reason: MigrationExclusion | "all"):
+  string {
+  const checked = parseMigrationCoverage(coverage, coverage.source_sha256);
+  if (reason !== "all" && !Object.hasOwn(MIGRATION_EXCLUSION_LABELS, reason)) throw new Error("Invalid exclusion filter.");
+  const rows = checked.pages.flatMap((page) => page.skipped_rows)
+    .filter((row) => reason === "all" || row.reason === reason)
+    .map((row) => ({ source_row: row.index + 1, reason: row.reason }));
+  return JSON.stringify({ format: "omnix-migration-coverage-v1", source_sha256: checked.source_sha256,
+    source_rows: checked.rows, supported: checked.supported, skipped: checked.skipped, reason_filter: reason, rows }, null, 2) + "\n";
 }

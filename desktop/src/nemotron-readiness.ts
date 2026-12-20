@@ -23,12 +23,17 @@ export function reviewNemotronReadiness(value: unknown, expected: string): Nemot
   }
   const endpoint = settings.nemotron_local_endpoint;
   const alias = settings.nemotron_local_alias;
+  const thinking = settings.nemotron_local_thinking;
+  const usage = settings.nemotron_local_usage_enabled;
   if (typeof endpoint !== "string" || !validLoopbackEndpoint(endpoint) || typeof alias !== "string" ||
+      typeof thinking !== "string" || !["default", "on", "off"].includes(thinking) || typeof usage !== "boolean" ||
       (alias !== "" && (!/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,199}$/.test(alias) || alias.includes("..") || alias.includes("//") || /[/:]$/.test(alias)))) {
     throw new Error("Saved local endpoint or model binding could not be validated.");
   }
   checks.push({ label: "Saved endpoint", detail: endpoint });
   checks.push({ label: "Requested model ID", detail: alias || NEMOTRON_ULTRA });
+  checks.push({ label: "Saved thinking preference", detail: thinking === "default" ? "Service default" : `Explicitly ${thinking}` });
+  checks.push({ label: "Streaming usage", detail: usage ? "Final usage chunk requested; service support remains unverified." : "Final usage chunk not requested; token usage may be unavailable." });
   checks.push({ label: "Identity and cost unverified", detail: "A loopback address and model name do not prove model identity, forwarding behaviour or cost." });
   checks.push({ label: "Text only", detail: "Tool calling is disabled for this route. The service catalogue and actual request admission are checked separately at execution." });
   const blocked = settings.mode === "FREE" || settings.allow_paid !== true;

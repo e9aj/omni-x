@@ -5,6 +5,8 @@ unknown content blocks are never flattened into a visible conversation.
 """
 from __future__ import annotations
 
+from .migration_media import recognised_media_blocks
+
 _ZERO_ID = "00000000-0000-0000-0000-000000000000"
 
 
@@ -62,7 +64,7 @@ def claude_conversation(item: dict) -> dict | None:
                              and isinstance(block.get("text"), str))
         elif visible and content is None and isinstance(message.get("text"), str):
             text = message["text"]
-        mapping[ident] = {"parent": previous, "message": {
+        mapping[ident] = {"parent": previous, "_omnix_omitted_media": recognised_media_blocks(content) if visible else 0, "message": {
             "author": {"role": "user" if sender == "human" else "assistant"},
             "content": {"parts": [text]},
         } if text else None}

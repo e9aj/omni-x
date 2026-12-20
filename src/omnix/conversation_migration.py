@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from .document_intelligence import DocumentError, DocumentExtractor
 from .claude_migration import claude_conversation
+from .migration_media import recognised_media_blocks
 
 MAX_EXPORT_BYTES = 25_000_000
 MAX_CONVERSATIONS = 10_000
@@ -37,6 +38,7 @@ class ImportedConversation:
     preview_truncated: bool
     import_truncated: bool
     visible_match: bool = False
+    omitted_media_blocks: int = 0
 
 
 def _full_message_text(message: dict) -> str:
@@ -136,7 +138,12 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
     fragment_messages = {} if fragment is not None else None
     full_messages = {} if full_visible is not None else None
     full_characters = 0
+    omitted_media_blocks = 0
     for order, node in enumerate(nodes):
+        if source_name == "Claude" and isinstance(node, dict):
+            # The adapter records only recognised, visible media counts. A
+            # media-only message has no text message but still needs a warning.
+            omitted_media_blocks += node.get("_omnix_omitted_media", 0)
         message = node.get("message") if isinstance(node, dict) else None
         if not isinstance(message, dict):
             continue
@@ -162,6 +169,13 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
             continue
         if recipient is not None and (not isinstance(recipient, str) or recipient not in {"all", ""}):
             continue
+        if (source_name == "ChatGPT" and message.get("is_hidden", False) is False
+                and message.get("is_visually_hidden_from_conversation", False) is False):
+            content = message.get("content")
+            if (isinstance(content, dict) and content.get("is_hidden", False) is False
+                    and content.get("is_visually_hidden_from_conversation", False) is False):
+                parts = content.get("parts")
+                omitted_media_blocks += recognised_media_blocks(parts if isinstance(parts, list) else [content])
         text, message_truncated = _message_text(message)
         if not text:
             continue
@@ -247,7 +261,7 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
         return excluded("no_visible_text")
     preview_source = re.sub(r"\s+", " ", " ".join(entry[3] for entry in messages)).strip()
     return ImportedConversation(ident, title, preview_source[:400], len(messages), content,
-                                len(preview_source) > 400, truncated, visible_match)
+                                len(preview_source) > 400, truncated, visible_match, omitted_media_blocks)
 
 
 def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> dict:
@@ -263,7 +277,8 @@ def inspect_export(extractor: DocumentExtractor, path: str, offset: int = 0) -> 
         if parsed:
             results.append({"id": parsed.id, "title": parsed.title, "preview": parsed.preview,
                             "message_count": parsed.message_count, "preview_truncated": parsed.preview_truncated,
-                            "import_truncated": parsed.import_truncated})
+                            "import_truncated": parsed.import_truncated,
+                            "omitted_media_blocks": parsed.omitted_media_blocks})
     return {"source_sha256": digest, "conversations": results, "offset": offset,
             "total_conversations": len(conversations), "next_offset": end if end < len(conversations) else None,
             "truncated": end < len(conversations)}

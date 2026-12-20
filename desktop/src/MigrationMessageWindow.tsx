@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { checkedMessageWindow, previewWindowDraft, recheckWindowDraft, type MessagePassage, type MigrationMessageWindow, type WindowDraft } from "./migration-message-window";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import type { MigrationExcerptSource } from "./migration-excerpt";
+import MigrationWindowSearch from "./MigrationWindowSearch";
 
 export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport }: {
   path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
@@ -111,6 +112,8 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   return <details className="candidate">
     <summary>Browse all visible conversation messages</summary>
     <p className="muted">Review four messages at a time, including messages beyond the full-note import limit. Select passages totalling up to 8,000 characters. Changing pages clears selections. Only the reviewed passages enter an unsaved Studio draft.</p>
+    <MigrationWindowSearch path={path} id={source.conversation_id} sha={source.source_sha256}
+      disabled={disabled || busy} onOpen={(offset) => void navigate(offset)} />
     <fieldset disabled={disabled || busy}>
       <legend>Local message review</legend>
       <button type="button" onClick={() => { void (async () => {

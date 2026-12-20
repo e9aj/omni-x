@@ -1113,6 +1113,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("conversation recovery lookup request is invalid")
                 self._json(200, locate_reviewed_conversation(DocumentExtractor(workspace_dir()),
                     body["path"], body["source_sha256"], body["content_sha256"]))
+            elif self.path == "/v1/brain/import/conversations/search-message-pages":
+                from .migration_window_search import search_message_pages
+                from .document_intelligence import DocumentExtractor
+                body = self._body()
+                if not isinstance(body, dict) or set(body) != {"path", "conversation_id", "source_sha256", "query", "offset"}:
+                    raise ValueError("message search request is invalid")
+                self._json(200, search_message_pages(DocumentExtractor(workspace_dir()), body["path"],
+                    body["conversation_id"], body["source_sha256"], body["query"], body["offset"]))
             elif self.path == "/v1/brain/import/conversations/search-visible":
                 from .migration_visible_search import search_visible_conversations
                 from .document_intelligence import DocumentExtractor

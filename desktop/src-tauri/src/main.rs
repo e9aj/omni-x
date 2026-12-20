@@ -1956,8 +1956,9 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_brain_note_search_page(query: String, offset: u32, snapshot: Option<String>) state {
-        if query.trim().is_empty() || query.chars().count() > 200 || offset > 1000
+    backend_brain_note_search_page(query: String, offset: u32, snapshot: Option<String>, extended: Option<bool>) state {
+        let limit = if extended == Some(true) { 10000 } else { 1000 };
+        if query.trim().is_empty() || query.chars().count() > 200 || offset > limit
             || (offset != 0 && snapshot.is_none())
             || snapshot.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
         {

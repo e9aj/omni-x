@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -8,6 +9,7 @@ import pytest
 
 from omnix.brain import MarkdownVault
 from omnix.brain_note_search_page import brain_note_search_request, search_brain_note_page
+from omnix.brain_note_listing import extended_note_listing
 from omnix.desktop_server import Handler
 
 
@@ -109,3 +111,80 @@ def test_authenticated_page_reads_only_synthetic_vault(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_extended_search_reaches_beyond_default_listing_and_binds_scope(tmp_path):
+    root = tmp_path / "vault"
+    root.mkdir()
+    for i in range(1005):
+        (root / f"note-{i:04}.md").write_text("needle" if i == 1004 else "ordinary", encoding="utf-8")
+    (root / ".history").mkdir()
+    (root / ".history" / "hidden.md").write_text("needle", encoding="utf-8")
+    vault = MarkdownVault(root, create=False)
+    normal = search_brain_note_page(vault, "needle")
+    assert normal["listed"] == 1000 and normal["listing_limited"] is True
+    extended = search_brain_note_page(vault, "needle", extended=True)
+    assert extended["listed"] == 1005 and extended["listing_limited"] is False
+    with pytest.raises(ValueError):
+        search_brain_note_page(vault, "needle", 1000, normal["snapshot"], extended=True)
+    last = search_brain_note_page(vault, "needle", 1000, extended["snapshot"], extended=True)
+    assert [item["path"] for item in last["results"]] == ["note-1004.md"]
+    assert last["next_offset"] is None and last["writes_performed"] is False
+    (root / "new.md").write_text("new", encoding="utf-8")
+    with pytest.raises(ValueError):
+        search_brain_note_page(vault, "needle", 1000, extended["snapshot"], extended=True)
+    with pytest.raises(ValueError):
+        brain_note_search_request({"query": "needle", "offset": 0, "extended": 1}, vault)
+
+
+def test_extended_listing_excludes_redirects_and_reports_limits(tmp_path, monkeypatch):
+    import omnix.brain_note_listing as listing
+    root = tmp_path / "vault"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text("needle", encoding="utf-8")
+    (root / "safe.md").write_text("safe", encoding="utf-8")
+    try:
+        os.symlink(outside, root / "redirect", target_is_directory=True)
+        os.symlink(outside / "secret.md", root / "redirect.md")
+    except OSError:
+        pass  # Windows may require a privilege to create symbolic links.
+    try:
+        os.link(outside / "secret.md", root / "linked.md")
+    except OSError:
+        pass
+    notes, _ = extended_note_listing(root)
+    assert [item["path"] for item in notes] == ["safe.md"]
+    (root / "second.md").write_text("safe", encoding="utf-8")
+    monkeypatch.setattr(listing, "MAX_NOTES", 1)
+    notes, limited = extended_note_listing(root)
+    assert len(notes) == 1 and limited
+
+
+def test_extended_listing_never_creates_missing_directories(tmp_path):
+    from omnix.brain_note_listing import _open_search_directory
+    root = tmp_path / "vault"
+    root.mkdir()
+    with pytest.raises((OSError, ValueError)):
+        with _open_search_directory(root, root / "missing"):
+            pass
+    assert not (root / "missing").exists()
+
+
+def test_extended_listing_bounds_depth_entries_and_directories(tmp_path, monkeypatch):
+    import omnix.brain_note_listing as listing
+    root = tmp_path / "vault"
+    nested = root / "a" / "b"
+    nested.mkdir(parents=True)
+    (root / "root.md").write_text("safe", encoding="utf-8")
+    (nested / "deep.md").write_text("needle", encoding="utf-8")
+    monkeypatch.setattr(listing, "MAX_DEPTH", 1)
+    notes, limited = listing.extended_note_listing(root)
+    assert [item["path"] for item in notes] == ["root.md"] and limited
+    monkeypatch.setattr(listing, "MAX_DEPTH", 12)
+    monkeypatch.setattr(listing, "MAX_DIRECTORIES", 1)
+    assert listing.extended_note_listing(root)[1]
+    monkeypatch.setattr(listing, "MAX_DIRECTORIES", 512)
+    monkeypatch.setattr(listing, "MAX_ENTRIES", 1)
+    assert listing.extended_note_listing(root)[1]

@@ -6,6 +6,7 @@ import json
 import math
 
 from .semantic_index import _note_search_terms, _rank_current_note
+from .brain_note_listing import MAX_NOTES, extended_note_listing
 
 MAX_LISTED = 1000
 MAX_SCAN = 100
@@ -13,19 +14,26 @@ MAX_BYTES = 10_000_000
 PAGE_RESULTS = 20
 
 
-def search_brain_note_page(vault, query: str, offset: int = 0, snapshot: str | None = None) -> dict:
+def search_brain_note_page(vault, query: str, offset: int = 0, snapshot: str | None = None, *, extended: bool = False) -> dict:
     """Search successive listing ranges without discarding matches beyond the first page.
 
     The snapshot binds the query and listing metadata. Note contents are read
     afresh for each page, so this is not an atomic snapshot of the vault.
     """
     terms = _note_search_terms(query)
-    if type(offset) is not int or not 0 <= offset <= MAX_LISTED or (offset and snapshot is None):
+    if type(extended) is not bool:
+        raise ValueError("Invalid Brain search scope.")
+    limit = MAX_NOTES if extended else MAX_LISTED
+    if type(offset) is not int or not 0 <= offset <= limit or (offset and snapshot is None):
         raise ValueError("Invalid Brain search page.")
     if snapshot is not None and (not isinstance(snapshot, str) or len(snapshot) != 64
                                  or any(c not in "0123456789abcdef" for c in snapshot)):
         raise ValueError("Invalid Brain search snapshot.")
-    listing = vault.list_notes()[:MAX_LISTED]
+    if extended:
+        listing, limited = extended_note_listing(vault.root)
+    else:
+        listing = vault.list_notes()[:MAX_LISTED]
+        limited = len(listing) == MAX_LISTED
     metadata = []
     for item in listing:
         path, size, updated = item.get("path"), item.get("size"), item.get("updated")
@@ -34,7 +42,7 @@ def search_brain_note_page(vault, query: str, offset: int = 0, snapshot: str | N
                 or not math.isfinite(updated)):
             raise ValueError("Brain note listing is invalid.")
         metadata.append((path, size, updated))
-    fingerprint = hashlib.sha256(json.dumps([query, metadata], ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps([query, extended, limited, metadata], ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
     if snapshot is not None and snapshot != fingerprint:
         raise ValueError("Brain notes changed. Restart the search.")
     if offset > len(listing) or offset == len(listing) and offset != 0:
@@ -62,10 +70,12 @@ def search_brain_note_page(vault, query: str, offset: int = 0, snapshot: str | N
     results.sort(key=lambda item: (-item["score"], item["path"].casefold(), item["path"]))
     return {"results": results, "offset": offset, "next_offset": position if position < len(listing) else None,
             "scanned": position - offset, "listed": len(listing), "skipped": skipped,
-            "listing_limited": len(listing) == MAX_LISTED, "snapshot": fingerprint, "writes_performed": False}
+            "listing_limited": limited, "extended": extended, "snapshot": fingerprint, "writes_performed": False}
 
 
 def brain_note_search_request(body: dict, vault) -> dict:
-    if not isinstance(body, dict) or set(body) not in ({"query", "offset"}, {"query", "offset", "snapshot"}):
+    if (not isinstance(body, dict) or not {"query", "offset"} <= set(body)
+            or not set(body) <= {"query", "offset", "snapshot", "extended"}):
         raise ValueError("Invalid Brain search request.")
-    return search_brain_note_page(vault, body["query"], body["offset"], body.get("snapshot"))
+    return search_brain_note_page(vault, body["query"], body["offset"], body.get("snapshot"),
+                                  extended=body.get("extended", False))

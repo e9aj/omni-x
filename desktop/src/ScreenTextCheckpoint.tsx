@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { createScreenTextCheckpoint, readScreenTextCheckpoint, renderRecoveredScreenText, requirePrivatePatternFreeScreenText, SCREEN_CHECKPOINT_MAX_BYTES, type ScreenTextCheckpoint } from "./screen-text-checkpoint";
-import ScreenCheckpointComparison from "./ScreenCheckpointComparison";
+import { createScreenTextCheckpoint, readScreenTextCheckpoint, SCREEN_CHECKPOINT_MAX_BYTES, type ScreenTextCheckpoint } from "./screen-text-checkpoint";
+import ScreenRecoveredTextReview from "./ScreenRecoveredTextReview";
 
 export default function ScreenTextCheckpointReview({ text, disabled, onStage }: {
   text: string; disabled: boolean; onStage: (content: string, title: string) => boolean;
 }) {
   const [exported, setExported] = useState<ScreenTextCheckpoint | null>(null);
   const [recovered, setRecovered] = useState<ScreenTextCheckpoint | null>(null);
-  const [edited, setEdited] = useState("");
+  const [recoveredRevision, setRecoveredRevision] = useState(0);
   const [exportConsent, setExportConsent] = useState(false);
-  const [restoreConsent, setRestoreConsent] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
@@ -33,7 +33,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
 
   async function selectFile(file: File | undefined) {
     const ticket = ++generation.current;
-    setRecovered(null); setEdited(""); setRestoreConsent(false); setNotice("");
+    setRecovered(null); setNotice("");
     setBusy(false);
     if (!file || disabled) return;
     setBusy(true);
@@ -41,7 +41,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
       if (!file.size || file.size > SCREEN_CHECKPOINT_MAX_BYTES) throw new Error("Checkpoint file exceeds the size limit or is empty.");
       const checkpoint = await readScreenTextCheckpoint(new Uint8Array(await file.arrayBuffer()));
       if (ticket !== generation.current) return;
-      setRecovered(checkpoint); setEdited(checkpoint.text);
+      setRecovered(checkpoint); setRecoveredRevision(ticket);
       setNotice("Checkpoint integrity matched. Its origin and accuracy remain unverified. Review and remove private details before staging.");
     } catch (error) {
       if (ticket === generation.current) setNotice(error instanceof Error ? error.message : "Checkpoint could not be read.");
@@ -56,9 +56,6 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
       setNotice("Local checkpoint download requested. Check your chosen download location.");
     } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); setExportConsent(false); }
   }
-
-  let canStage = false;
-  if (recovered) { try { requirePrivatePatternFreeScreenText(edited); canStage = true; } catch { /* Review or remove private patterns first. */ } }
 
   return <details className="candidate">
     <summary>Export or recover reviewed screenshot text</summary>
@@ -75,18 +72,10 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
       <label>Choose a local text checkpoint<input type="file" accept=".json,application/json" onChange={(event) => {
         const file = event.target.files?.[0]; event.target.value = ""; void selectFile(file);
       }} /></label>
-      {recovered && <>
-        <label>Review or redact recovered text<textarea className="document-preview" maxLength={20_000} value={edited} onChange={(event) => { setEdited(event.target.value); setRestoreConsent(false); }} /></label>
-        {!canStage && <p role="status">Remove possible private patterns and ensure the text is valid before staging.</p>}
-        <label className="checkbox-row"><input type="checkbox" checked={restoreConsent} onChange={(event) => setRestoreConsent(event.target.checked)} /> I reviewed the exact recovered text for accuracy and privacy.</label>
-        <button type="button" disabled={!canStage || !restoreConsent} onClick={() => {
-          if (disabled || !restoreConsent || !canStage) return;
-          try { if (onStage(renderRecoveredScreenText(edited), "Recovered screenshot text")) { setRestoreConsent(false); setNotice("Recovered text staged as an unsaved Studio draft. Nothing was sent or saved."); } }
-          catch (error) { setNotice(error instanceof Error ? error.message : "Recovered text could not be staged."); }
-        }}>Open reviewed recovery in Studio</button>
-        <ScreenCheckpointComparison baseline={edited} current={text} disabled={disabled || busy} onStage={onStage} />
-        <button type="button" onClick={() => { setRecovered(null); setEdited(""); setRestoreConsent(false); setNotice("Recovered text cleared from this view."); }}>Clear recovered text</button>
-      </>}
+      {recovered && <ScreenRecoveredTextReview key={recoveredRevision} checkpoint={recovered} revision={recoveredRevision}
+        currentText={text} disabled={disabled || busy} onStage={onStage} onClear={() => {
+          setRecovered(null); setNotice("Recovered text and temporary revisions cleared from this view.");
+        }} />}
     </fieldset>
     {notice && <p role="status">{notice}</p>}
   </details>;

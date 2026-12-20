@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'markdown_import_failure_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'later_page_import_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_profile_export_journey.ps1')
+. (Join-Path $PSScriptRoot 'windows_profile_export_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_workspace_apply_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_pointer_occlusion.ps1')
 Add-Type -AssemblyName UIAutomationClient
@@ -86,6 +87,39 @@ public static class OmnixUiNativeWindow {
     };
     if (!EnumWindows(visit, IntPtr.Zero) || duplicate) throw new InvalidOperationException("Owned dialog enumeration failed");
     return found;
+  }
+  // Read-only, fixed categories for a failed dialog lookup. Never return titles
+  // or inspect windows outside the exact owner's process and ownership chain.
+  public static string OwnedDialogEvidence(IntPtr owner, string title) {
+    int ownerPid;
+    if (owner == IntPtr.Zero || GetWindowThreadProcessId(owner, out ownerPid) == 0) return "owner-unavailable";
+    IntPtr foreground = GetForegroundWindow();
+    int matches = 0, others = 0;
+    bool foregroundOwned = false, foregroundTitleMatch = false;
+    EnumWindowCallback visit = delegate(IntPtr candidate, IntPtr unused) {
+      int pid;
+      if (!IsWindowVisible(candidate) || GetWindowThreadProcessId(candidate, out pid) == 0 || pid != ownerPid) return true;
+      IntPtr current = GetWindow(candidate, 4);
+      bool owned = false;
+      for (int depth = 0; current != IntPtr.Zero && depth < 16; depth++) {
+        if (current == owner || GetAncestor(current, 2) == owner) { owned = true; break; }
+        current = GetWindow(current, 4);
+      }
+      if (!owned) return true;
+      if (candidate == foreground) foregroundOwned = true;
+      var text = new System.Text.StringBuilder(256);
+      GetWindowTextW(candidate, text, text.Capacity);
+      if (String.Equals(text.ToString(), title, StringComparison.Ordinal)) {
+        matches++;
+        if (candidate == foreground) foregroundTitleMatch = true;
+      } else others++;
+      return true;
+    };
+    if (!EnumWindows(visit, IntPtr.Zero)) return "enumeration-failed";
+    if (matches > 1) return "multiple-title-matches";
+    if (matches == 1) return foregroundTitleMatch ? "title-match-foreground" : "title-match";
+    if (others > 0) return foregroundOwned ? "other-owned-foreground" : "other-owned";
+    return foreground == owner ? "no-owned-owner-foreground" : "no-owned-other-foreground";
   }
   [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(int processId, out int sessionId);
   [StructLayout(LayoutKind.Sequential)] private struct NativeRect {

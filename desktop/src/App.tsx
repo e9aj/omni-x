@@ -3462,6 +3462,7 @@ export function App() {
     if (workspaceProfileExportActiveRef.current) return;
     workspaceProfileExportActiveRef.current = true;
     setWorkspaceProfileExportBusy(true);
+    setWorkspaceProfileNotice("Opening the local profile save dialog…");
     try {
       const profileJson = JSON.stringify(exportableWorkspaceProfile(item));
       const saved = await invoke<boolean>("save_workspace_profile_export", { profileJson });

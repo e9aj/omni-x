@@ -1,9 +1,23 @@
 function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
+  $prefix = 'Export workspace profile: '
+  if (-not $controlName.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'Invalid profile export control' }
+  $profileName = $controlName.Substring($prefix.Length)
+  function Get-ProfileExportNotice {
+    Refresh-DesktopWindow
+    $elements = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    $names = [System.Collections.Generic.List[string]]::new()
+    foreach ($element in $elements) {
+      if ($names.Count -ge 10001) { return 'unavailable' }
+      try { $names.Add([string]$element.Current.Name) } catch { }
+    }
+    return Get-OmnixProfileExportNoticeCategory -Names ($names.ToArray()) -ExpectedName $profileName
+  }
   $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP)
   $fullPath = [System.IO.Path]::GetFullPath($path)
   if (-not $fullPath.StartsWith($runnerTemp + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -or
       (Test-Path -LiteralPath $fullPath)) { throw 'Profile export fixture must be a new file inside RUNNER_TEMP' }
   Refresh-DesktopWindow
+  if ((Get-ProfileExportNotice) -eq 'completed_without_dialog') { throw 'Profile export already has a stale completion notice' }
   # The export opens a native modal. Activate only the exact focused button,
   # once, so a stale WebView pointer rectangle cannot target another action.
   Invoke-ExactFocusedDesktopButton $controlName
@@ -18,15 +32,9 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
     Start-Sleep -Milliseconds 100
   }
   if (-not $dialog) {
-    $noticeClass = 'unavailable'
-    foreach ($case in @(
-      @{ text = 'Profile export could not be confirmed'; kind = 'export_error' },
-      @{ text = 'Profile export cancelled'; kind = 'cancelled' },
-      @{ text = 'Exported'; kind = 'completed_without_dialog' }
-    )) {
-      try { if (Find-DesktopTextContaining $case.text 1) { $noticeClass = $case.kind; break } } catch { }
-    }
-    throw "The owned profile save dialog did not open: notice_class=$noticeClass activation=$script:LastDesktopButtonActivation"
+    $noticeClass = try { Get-ProfileExportNotice } catch { 'unavailable' }
+    $ownership = [OmnixUiNativeWindow]::OwnedDialogEvidence($WindowHandle, 'Save reviewed workspace profile as a new JSON')
+    throw "The owned profile save dialog did not open: notice_class=$noticeClass ownership=$ownership activation=$script:LastDesktopButtonActivation"
   }
   $dialogHandle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
   if ($dialogHandle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {

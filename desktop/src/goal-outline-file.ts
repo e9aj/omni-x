@@ -1,4 +1,10 @@
 export type GoalOutline = { objective: string; criteria: string[] };
+export type GoalOutlineUndo = { before: [string, string]; after: [string, string] };
+
+/** Restore text only while the staged outline is still exactly unchanged. */
+export function previousGoalOutline(undo: GoalOutlineUndo | undefined, objective: string, criteria: string): [string, string] | null {
+  return undo && undo.after[0] === objective && undo.after[1] === criteria ? [...undo.before] : null;
+}
 export const GOAL_OUTLINE_FILE_LIMIT = 64 * 1024;
 const FORMAT = "omnix-goal-outline-v1";
 const CREDENTIAL_MARKER = /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}/iu;

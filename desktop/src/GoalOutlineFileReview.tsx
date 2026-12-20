@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
-import { buildGoalOutlineFile, parseGoalOutlineFile, GOAL_OUTLINE_FILE_LIMIT, type GoalOutline } from "./goal-outline-file";
+import { buildGoalOutlineFile, parseGoalOutlineFile, previousGoalOutline, GOAL_OUTLINE_FILE_LIMIT, type GoalOutline, type GoalOutlineUndo } from "./goal-outline-file";
 
-export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, exportOnly = false }: {
-  objective: string; criteria: string; disabled: boolean; onStage: (outline: GoalOutline) => void; exportOnly?: boolean;
+export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, onRestore, exportOnly = false }: {
+  objective: string; criteria: string; disabled: boolean; onStage: (outline: GoalOutline) => void;
+  onRestore?: (objective: string, criteria: string) => void; exportOnly?: boolean;
 }) {
   const [preview, setPreview] = useState<{ kind: "export" | "import"; json: string; before: string; value: GoalOutline }>();
   const [confirmed, setConfirmed] = useState(false);
+  const [undo, setUndo] = useState<GoalOutlineUndo>();
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
   const snapshot = JSON.stringify([objective, criteria]);
@@ -38,8 +40,14 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
     setTimeout(() => URL.revokeObjectURL(url), 1000); reset(); setNotice("Reviewed outline download requested.");
   }
   function stage() {
-    if (!preview || preview.kind !== "import" || !current || !confirmed) return;
+    if (!preview || preview.kind !== "import" || !current || !confirmed || undo) return;
+    setUndo({ before: [objective, criteria], after: [preview.value.objective, preview.value.criteria.join("\n")] });
     onStage(preview.value); reset(); setNotice("Outline staged for editing. Save and start remain separate actions.");
+  }
+  function restore() {
+    const previous = previousGoalOutline(undo, objective, criteria);
+    if (!previous || !onRestore) return;
+    onRestore(...previous); setUndo(undefined); setNotice("Previous outline text restored. Permission and allowance settings remain unchanged.");
   }
   return <details className="candidate" open={exportOnly || undefined}><summary>{exportOnly ? "Export saved goal outline" : "Transfer a local goal outline"}</summary>
     <p>Files contain the objective and criteria only. They may contain private information. Permissions, budgets, agents and execution history are excluded.</p>
@@ -55,9 +63,12 @@ export function GoalOutlineFileReview({ objective, criteria, disabled, onStage, 
         <label>Exact outline JSON<textarea readOnly rows={8} value={preview.json} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed the full outline and its private information</label>
         {preview.kind === "export" ? <button type="button" disabled={!confirmed} onClick={download}>Download reviewed outline</button> :
-          <button type="button" disabled={!confirmed} onClick={stage}>Stage reviewed outline</button>}
+          <button type="button" disabled={!confirmed || Boolean(undo)} onClick={stage}>Stage reviewed outline</button>}
       </>}
       {preview && <button type="button" onClick={reset}>Discard outline review</button>}
+      {undo && onRestore && <><label>Previous outline text<textarea readOnly rows={4} value={undo.before[0] + "\n\n" + undo.before[1]} /></label>
+        <button type="button" disabled={!previousGoalOutline(undo, objective, criteria)} onClick={restore}>Restore previous outline text</button>
+        <button type="button" onClick={() => setUndo(undefined)}>Forget previous outline text</button></>}
     </fieldset>{notice && <p role="status">{notice}</p>}
   </details>;
 }

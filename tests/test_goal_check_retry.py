@@ -182,6 +182,46 @@ def test_legacy_unbound_corrective_preparation_fails_closed(setup):
     assert len(store.jobs(10)) == 1
 
 
+def test_legacy_failed_correction_can_use_owner_reviewed_recovery(setup):
+    service, store, goal = setup
+    goal = enable(service, goal)
+    first, settled = settle(service, store, goal, "not JSON")
+    second = service._queue_goal_cursor_if_ready(settled)
+    assert store.claim_job(second)
+    assert store.finish_running_job(second, "failed", error="synthetic failure")
+    # Simulate a pre-binding persisted correction. The failed attempt is now
+    # eligible only for the existing explicit owner recovery process.
+    current = store.get_goal(goal["id"])
+    current["steps"][0].pop("automatic_check_retry_source")
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(current["steps"]), goal["id"]))
+    store.pause_terminal_goal_after_job(second)
+    proposal = store.goal_recovery_proposal(goal["id"], 0)
+    store.review_goal_recovery(goal["id"], 0, proposal["step_id"], second,
+                               proposal["proposal_sha256"], "Checked the failed attempt and possible effects.")
+    prepared = store.reset_goal_step(goal["id"], 0)
+    active = store.set_goal_state(goal["id"], "active")
+    third = service._queue_goal_step(active)
+    assert third not in {first, second}
+    assert prepared["steps"][0]["prior_job_ids"] == [first, second]
+    assert store.get_goal(goal["id"])["steps"][0]["attempts"] == 3
+    assert store.claim_job(third)
+    row = store.job(third)
+    validate_retry_job(service, row, service._job_settings(row))
+
+
+def test_rejected_completed_result_replan_removes_old_retry_authority(setup):
+    service, store, goal = setup
+    goal = enable(service, goal)
+    first, settled = settle(service, store, goal, '{"status":"ready"}')
+    step = settled["steps"][0]
+    store.reject_goal_step(goal["id"], 0, step["id"], first, "Owner requires a revised criterion.")
+    revised = store.replan_goal_step(goal["id"], 0, step["id"], first, "Verify the revised local result")
+    assert "automatic_check_retry" not in revised["steps"][0]
+    active = store.set_goal_state(goal["id"], "active")
+    assert service._queue_goal_step(active) != first
+
+
 def test_runtime_is_tool_free_and_rechecks_route_before_dispatch(setup, monkeypatch):
     import omnix.task_service as module
     service, store, goal = setup

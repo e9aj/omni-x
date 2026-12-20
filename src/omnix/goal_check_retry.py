@@ -112,8 +112,22 @@ def require_corrective_source(store, goal, step):
     marker = step.get("automatic_check_retry_source")
     if marker is None:
         # Older prepared corrections have no digest. They must never dispatch
-        # using a source whose original result cannot be established.
+        # using a source whose original result cannot be established. An
+        # explicitly reviewed retry of a later failed legacy job is separate.
         prior = step.get("prior_job_ids", [])
+        if (isinstance(prior, list) and 2 <= len(prior) <= 3
+                and all(isinstance(job_id, str) for job_id in prior)
+                and str(step.get("recovery_instruction", "")).startswith("Bounded recovery plan ")):
+            failed = store.db.execute("SELECT state,parent_job_id,policy_json FROM jobs WHERE id=?", (prior[-1],)).fetchone()
+            try:
+                policy = json.loads(failed["policy_json"] or "{}") if failed else None
+                if (failed and failed["state"] in {"failed", "cancelled"} and failed["parent_job_id"] is None
+                        and isinstance(policy, dict) and policy.get("goal_id") == goal["id"]
+                        and policy.get("goal_step_id") == step["id"] and policy.get("request_budget_id") == goal["id"]
+                        and policy.get("goal_check_retry") == step.get("automatic_check_retry")):
+                    return
+            except (TypeError, ValueError):
+                pass
         if (not isinstance(prior, list) or len(prior) > 3
                 or str(step.get("recovery_instruction", "")).startswith("Corrective attempt for the same milestone")
                 or any(store.db.execute("SELECT 1 FROM jobs WHERE id=? AND state='completed'", (job_id,)).fetchone()

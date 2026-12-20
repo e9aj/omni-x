@@ -68,6 +68,22 @@ def test_workspace_profile_notice_has_an_accessible_name():
     assert 'No agent or workflow was executed.' in ui
 
 
+def test_profile_dialog_requires_exact_native_owner_and_foreground():
+    journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    profile = (ROOT / "scripts/windows_profile_export_journey.ps1").read_text(encoding="utf-8")
+    native = journey[journey.index("public static IntPtr FindOwnedDialog"):journey.index("private struct GuiThreadInfo")]
+    assert "pid != ownerPid" in native
+    assert "GetWindow(candidate, 4)" in native
+    assert "current == owner || GetAncestor(current, 2) == owner" in native
+    assert "StringComparison.Ordinal" in native
+    assert "duplicate" in native
+    assert "FindOwnedDialog($WindowHandle" in profile
+    assert "GetForegroundWindow() -ne $dialogHandle" in profile
+    assert "Invoke-ExactFocusedDesktopButton $controlName" in profile
+    assert "Set-VerifiedDesktopText 'Objective' $goalObjective" in journey
+    assert "Set-VerifiedDesktopText 'Acceptance criteria · one per line' $goalCriteria" in journey
+
+
 def test_responsive_region_diagnostics_preserve_geometry_requirements():
     workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
     start = workflow.index("$regions = @()")

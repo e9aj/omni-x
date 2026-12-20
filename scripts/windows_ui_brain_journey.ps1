@@ -55,6 +55,38 @@ public static class OmnixUiNativeWindow {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassNameW(IntPtr handle, System.Text.StringBuilder name, int length);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr handle, System.Text.StringBuilder text, int length);
+  [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr handle, uint command);
+  private delegate bool EnumWindowCallback(IntPtr handle, IntPtr data);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr data);
+  // UI Automation can omit an owned common dialog from the desktop's direct
+  // children. Resolve it through Windows first, without inspecting other
+  // processes' titles. Require the exact owner chain and title.
+  public static IntPtr FindOwnedDialog(IntPtr owner, string title) {
+    int ownerPid;
+    if (owner == IntPtr.Zero || GetWindowThreadProcessId(owner, out ownerPid) == 0) return IntPtr.Zero;
+    IntPtr found = IntPtr.Zero;
+    bool duplicate = false;
+    EnumWindowCallback visit = delegate(IntPtr candidate, IntPtr unused) {
+      int pid;
+      if (!IsWindowVisible(candidate) || GetWindowThreadProcessId(candidate, out pid) == 0 || pid != ownerPid) return true;
+      IntPtr current = GetWindow(candidate, 4); // GW_OWNER
+      bool owned = false;
+      for (int depth = 0; current != IntPtr.Zero && depth < 16; depth++) {
+        if (current == owner || GetAncestor(current, 2) == owner) { owned = true; break; }
+        current = GetWindow(current, 4);
+      }
+      if (!owned) return true;
+      var text = new System.Text.StringBuilder(256);
+      GetWindowTextW(candidate, text, text.Capacity);
+      if (!String.Equals(text.ToString(), title, StringComparison.Ordinal)) return true;
+      if (found != IntPtr.Zero) duplicate = true;
+      found = candidate;
+      return true;
+    };
+    if (!EnumWindows(visit, IntPtr.Zero) || duplicate) throw new InvalidOperationException("Owned dialog enumeration failed");
+    return found;
+  }
   [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(int processId, out int sessionId);
   [StructLayout(LayoutKind.Sequential)] private struct NativeRect {
     public int left, top, right, bottom;
@@ -3604,8 +3636,8 @@ $goalCriteria = "$goalCriterion`n$goalSecondCriterion"
 $goalTeam = @((Invoke-RestMethod -Uri $workforceUrl -Headers $Headers -TimeoutSec 3).workforce | Where-Object { $_.id -ceq $savedTeam.id } | Select-Object -First 1)[0]
 if (-not $goalTeam) { throw 'Saved Workforce for Goal Mode was unavailable' }
 Invoke-DesktopButton 'Task Queue'
-Set-DesktopValueWithKeyboard 'Objective' $goalObjective
-Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriteria
+Set-VerifiedDesktopText 'Objective' $goalObjective
+Set-VerifiedDesktopText 'Acceptance criteria · one per line' $goalCriteria
 Set-DesktopComboSelection 'Goal Mode Workforce' "$($goalTeam.name) · current saved revision"
 Invoke-DesktopButton 'Create goal plan' -ForcePointer
 $goalFixture = $null
@@ -3625,8 +3657,8 @@ if (-not (Find-DesktopTextContaining 'Draft created' 10)) { throw 'Packaged Goal
 if (-not (Find-DesktopTextContaining "pinned revision $($goalTeam.revision.Substring(0, 12))" 10)) { throw 'Packaged Goal Mode did not expose the exact pinned Workforce revision' }
 if (@(Invoke-RestMethod -Uri "$Base/v1/tasks" -Headers $Headers -TimeoutSec 3 | Select-Object -ExpandProperty tasks).Count -ne $goalBeforeTasks) { throw 'Creating a Goal Mode draft queued a task before explicit activation' }
 Invoke-DesktopButton 'Edit plan' -ForcePointer
-Set-DesktopValueWithKeyboard 'Objective' $goalObjective
-Set-DesktopValueWithKeyboard 'Acceptance criteria · one per line' $goalCriteria
+Set-VerifiedDesktopText 'Objective' $goalObjective
+Set-VerifiedDesktopText 'Acceptance criteria · one per line' $goalCriteria
 Invoke-DesktopButton 'Save goal plan' -ForcePointer
 $editedGoal = @((Invoke-RestMethod -Uri "$Base/v1/goals" -Headers $Headers -TimeoutSec 3).goals | Where-Object { $_.id -ceq $goalFixture.id } | Select-Object -First 1)[0]
 if (-not $editedGoal -or $editedGoal.objective -cne $goalObjective -or $editedGoal.paid_authorized -ne $false -or $editedGoal.workforce_id -cne $goalTeam.id -or $editedGoal.workforce_revision -cne $goalTeam.revision) { throw 'Packaged Goal Mode edit did not preserve the objective, Workforce revision and default-off spending choice' }

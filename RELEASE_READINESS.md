@@ -865,3 +865,7 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — network boundary evidence
 
 **High, open.** The additional Windows capability diagnosis is supplemental and cannot establish network denial. The actual packaged worker still requires successful isolated boot and all boundary checks. Restricted execution remains disabled. No release or deployment is authorised.
+
+### 20 December 2026 — exact-head acceptance follow-up
+
+**Not release-ready.** Windows run 50609625746 failed at 1a797fcd. The owner-chain dialog lookup and semantic Goal edits need packaged verification. The no-manifest candidate failed full worker and boundary checks. The cold input target remains unmet at 8,618 ms in this run. No release or deployment is authorised.

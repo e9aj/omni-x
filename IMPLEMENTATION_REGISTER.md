@@ -1188,3 +1188,9 @@ Same-host production builds at fc3d2c6 and the deferred revision measured 686,51
 ### 20 December 2026 — Windows network capability diagnosis
 
 The hosted-only instrumented worker now asks the Windows [network isolation diagnostic API](https://learn.microsoft.com/en-us/windows/win32/api/networkisolation/nf-networkisolation-networkisolationdiagnoseconnectfailureandgetinfo) about the fixed loopback address after a failed connection. Only fixed capability categories are reported. A diagnostic result never changes the existing connection-denial requirement. A local closed-loopback control returned no missing capability, illustrating why a connection failure alone is insufficient. Focused tests passed. The actual packaged worker and network boundary still require hosted evidence.
+
+### 20 December 2026 — exact-head Windows acceptance follow-up
+
+[CI](https://github.com/e9aj/omni-x/actions/runs/50609625737) and [Security](https://github.com/e9aj/omni-x/actions/runs/50609625736) passed at 1a797fcd. [Windows](https://github.com/e9aj/omni-x/actions/runs/50609625746) failed. Brain save, several workflow and adaptive journeys passed. Profile dialog discovery failed and a Goal objective lost one character. Native owner-chain discovery and exact semantic Goal edits now await packaged validation.
+
+The Windows run measured 8,618 ms accessible input, 7,297 ms hidden build and 1,221 ms warm input with uncontrolled OS caches. The native phase control measured 6 ms environment and 288–292 ms controller medians. These observations do not explain the slow product renderer. The source-built no-manifest worker protocols rejected malformed inputs, but the full worker matrix and instrumented boundaries failed. Restricted execution remains disabled.

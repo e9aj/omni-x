@@ -4,22 +4,17 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
   if (-not $fullPath.StartsWith($runnerTemp + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -or
       (Test-Path -LiteralPath $fullPath)) { throw 'Profile export fixture must be a new file inside RUNNER_TEMP' }
   Refresh-DesktopWindow
-  $ownerProcess = $window.Current.ProcessId
   # The export opens a native modal. Activate only the exact focused button,
   # once, so a stale WebView pointer rectangle cannot target another action.
   Invoke-ExactFocusedDesktopButton $controlName
-  $root = [System.Windows.Automation.AutomationElement]::RootElement
   $dialog = $null
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
-    $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children,
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window))
-    foreach ($candidate in $windows) {
-      if ($candidate.Current.ProcessId -eq $ownerProcess -and $candidate.Current.Name -ceq 'Save reviewed workspace profile as a new JSON') {
-        if ($dialog) { throw 'Multiple owned profile save dialogs appeared' }
-        $dialog = $candidate
-      }
+    $handle = [OmnixUiNativeWindow]::FindOwnedDialog($WindowHandle, 'Save reviewed workspace profile as a new JSON')
+    if ($handle -ne [IntPtr]::Zero) {
+      $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+      if (-not $dialog -or [IntPtr]::new([int]$dialog.Current.NativeWindowHandle) -ne $handle) { throw 'Owned profile save dialog is unavailable' }
+      break
     }
-    if ($dialog) { break }
     Start-Sleep -Milliseconds 100
   }
   if (-not $dialog) {

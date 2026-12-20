@@ -41,12 +41,21 @@ def inspect_goal_specialists(store, body):
             if (not goal or goal["state"] not in {"active", "paused"}
                     or not _valid_goal_checkpoint_shape(goal["steps"], goal["acceptance_criteria"], goal["current_step"])):
                 raise ValueError("The milestone checkpoint is unavailable.")
-            step = goal["steps"][goal["current_step"]]
-            if step["id"] != body["step_id"] or step.get("job_id") != body["job_id"] or step["state"] != "completed":
+            index = next((i for i, item in enumerate(goal["steps"]) if item["id"] == body["step_id"]), None)
+            if index is None:
+                raise ValueError("The milestone checkpoint changed.")
+            step = goal["steps"][index]
+            current = index == goal["current_step"] and step["state"] == "completed" and goal["state"] in {"active", "paused"}
+            historical = (index <= goal["current_step"] and step["state"] == "accepted"
+                          and goal["state"] in {"paused", "completed"}
+                          and isinstance(step.get("result_binding"), dict))
+            if step.get("job_id") != body["job_id"] or not (current or historical):
                 raise ValueError("The milestone checkpoint changed.")
             tree = goal_tree_review(store, body["goal_id"], body["step_id"], body["job_id"])
             if tree["status"] != "failed" or tree["review_sha256"] != body["proposal_sha256"]:
                 raise ValueError("The specialist tree changed. Reload the milestone result.")
+            if historical and step["result_binding"].get("specialist_tree_sha256") == tree["review_sha256"]:
+                raise ValueError("The historical specialist tree has not changed.")
             failed = [task for task in tree["tasks"] if task["state"] in {"failed", "cancelled"}]
             ids = json.dumps([task["id"] for task in failed])
             rows = db.execute("""SELECT id,

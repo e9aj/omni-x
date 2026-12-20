@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import GoalSpecialistInspection from "./GoalSpecialistInspection";
 
 type Page = { goal_id: string; step_id: string; job_id: string; result_sha256: string; offset: number;
   total_characters: number; text: string; next_offset: number | null;
@@ -78,6 +79,9 @@ export default function GoalEvidenceRepair({ goalId, stepId, jobId, index, disab
         <p className="muted">Result pages presented through character {reviewedThrough} of {page.total_characters}. Review every page before previewing.</p>
         <textarea aria-label="Current saved result" readOnly rows={8} value={page.text} />
         {page.tree.status === "failed" && <p role="alert">The specialist tree contains failed or cancelled tasks. Review their effects before accepting the revised evidence.</p>}
+        {page.tree.status === "failed" && typeof page.tree.review_sha256 === "string" && /^[a-f0-9]{64}$/.test(page.tree.review_sha256) &&
+          <GoalSpecialistInspection key={page.tree.review_sha256} goalId={goalId} stepId={stepId} jobId={jobId}
+            treeSha256={page.tree.review_sha256} disabled={disabled || busy} />}
         <button type="button" disabled={!page.offset} onClick={() => void load(Math.max(0, page.offset - 4000), page.result_sha256)}>Previous result page</button>
         <button type="button" disabled={page.next_offset === null} onClick={() => { if (page.next_offset !== null) void load(page.next_offset, page.result_sha256); }}>Next result page</button>
         {shortResult && <button type="button" onClick={() => { setExcerpt(page.text); clearReview(); }}>Use complete short result as excerpt</button>}

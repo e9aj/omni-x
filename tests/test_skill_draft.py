@@ -375,7 +375,13 @@ def test_authenticated_workflow_skill_draft_requires_exact_source_and_stays_disa
         assert provenance["workflow_id"] == workflow_id
         assert provenance["definition_sha256"] == fresh["source_workflow_sha256"]
         with urllib.request.urlopen(urllib.request.Request(url.replace("/skills/draft", f"/skills/{created['name']}/inspect"), headers=headers), timeout=5) as response:
-            assert json.load(response)["workflow_provenance"] == provenance
+            inspected = json.load(response)
+            assert inspected["workflow_provenance"] == provenance
+            assert inspected["workflow_source_status"] == "current"
+        run_id = _start_bound_workflow_run(store, workflow_id)
+        assert store.finish_workflow_run(run_id, "completed", {})
+        with urllib.request.urlopen(urllib.request.Request(url.replace("/skills/draft", f"/skills/{created['name']}/inspect"), headers=headers), timeout=5) as response:
+            assert json.load(response)["workflow_source_status"] == "changed"
         assert created["name"] == fresh["name"] and created["installed"] is True and created["enabled"] is False
         assert workflow_id in approvals[-1] and fresh["source_workflow_sha256"] in approvals[-1]
         assert "private new result" not in json.dumps(created)

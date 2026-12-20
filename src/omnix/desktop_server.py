@@ -773,9 +773,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not name or len(name) > 120 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ ." for char in name):
                     raise ValueError("invalid skill name")
                 snapshot = self.server.skills.inspect(name)
-                from .skill_candidate_provenance import workflow_candidate_history
+                from .skill_candidate_provenance import workflow_candidate_history, workflow_source_status
                 if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) and len(name) <= 64:
                     snapshot["workflow_provenance"] = workflow_candidate_history(self.server.tasks.store, name)
+                    snapshot["workflow_source_status"] = workflow_source_status(self.server.tasks.store, snapshot["workflow_provenance"])
                 self._json(200, snapshot)
             except KeyError:
                 self._json(404, {"error": "unknown skill"})

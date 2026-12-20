@@ -31,3 +31,16 @@ def workflow_candidate_history(store, name):
     except (ValueError, TypeError, KeyError):
         raise ValueError("Workflow skill provenance is invalid.") from None
     return data
+
+
+def workflow_source_status(store, provenance):
+    """Check recorded evidence without replaying the workflow or exposing its content."""
+    if provenance is None:
+        return "unrecorded"
+    try:
+        source = store.workflow_skill_candidate(provenance["workflow_id"])
+    except (ValueError, KeyError, TypeError):
+        return "unavailable"
+    if source["sha256"] != provenance["definition_sha256"] or source["outcome_sha256"] != provenance["outcome_sha256"]:
+        return "changed"
+    return "current"

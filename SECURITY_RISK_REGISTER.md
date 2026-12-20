@@ -774,3 +774,9 @@ Medium - [run 50624749750](https://github.com/e9aj/omni-x/actions/runs/506247497
 ### Cross-platform restricted execution
 
 High - unrestricted shell and browser execution lacked complete OS isolation outside Windows. Both capabilities are now withheld by a fixed product admission gate, with direct calls denied even after approval. No environment or settings override is available. The Windows worker gate and signing pin remain disabled. Verified isolation is required before any future activation.
+
+### 20 December 2026 - packaged worker and executable boundary
+
+**High, open.** The [Windows run at da4b399](https://github.com/e9aj/omni-x/actions/runs/50402769758) failed both packaged worker boot checks while the standalone LPAC fixture passed. Its File I/O trace reached the event cap without a classified failure. Disposable source-built comparisons narrowed Python manifest activation; the full workers still failed Winsock initialisation (10107). Signed production provenance and all actual worker boundaries remain unproven. No restricted execution is enabled.
+
+**High, mitigated in source.** MCP executable launch now shares the deny-by-default isolation gate on all platforms. Protocol tests simulate verified isolation explicitly; an unmocked shipping gate remains false. Focused tests passed. No credentials, external targets or permissions were added.

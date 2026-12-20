@@ -881,3 +881,9 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 The [signed candidate test](scripts/check_lpac_signed_candidate.py) exercises the production launcher with an ephemeral hosted test key. It does not provision a production signing key or enable restricted execution. The [startup bundle check](desktop/scripts/check-startup-bundle.mjs) confirms clipboard loading is deferred; the measured saving was 38 gzip bytes and does not establish a cold-start improvement. OS-cold input and strict packaged journeys remain open.
 
 Local f3e8e95 passed 2,445 Python tests with 59 skipped, 475 frontend tests, type checking and the production build. The earlier 15c9bc6 Rust suite passed 36 with one ignored and Clippy passed. No deployment, migration, spending or release is authorised. Roll back source changes with a new revert if required and preserve user databases and backups.
+
+### 20 December 2026 - grouped validation checkpoint
+
+**Not release-ready.** [CI](https://github.com/e9aj/omni-x/actions/runs/50402769863) and [Security](https://github.com/e9aj/omni-x/actions/runs/50402769836) passed at da4b399. [Windows](https://github.com/e9aj/omni-x/actions/runs/50402769758) failed strict packaged acceptance and both worker boots; accessible input took 29,316 ms in that run. The trace was capped and inconclusive on its own. Later disposable comparisons and backend-only timing improvements do not establish full production isolation or OS-cold input readiness.
+
+The local e940280 suite passed 2,480 Python tests with 50 skipped, 37 Rust tests with one ignored, Clippy, frontend type checking, production build and 492 frontend tests. A pinned Bandit 1.9.4 scan reported no medium or high findings. Exact-head validation of the newer grouped checkpoint remains required. No release, deployment or data migration is authorised. Roll back source changes with new revert commits and retain user data and backups.

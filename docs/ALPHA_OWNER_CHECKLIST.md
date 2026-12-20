@@ -190,3 +190,10 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Repeat Brain Save, selective import, profile import/export, Markdown import and shutdown/restart with synthetic data. Keep exact foreground checks and record failures.
 - [ ] Compare uninstrumented cold and warm input with the separate hosted WebView trace. Record outliers and uncontrolled OS caches.
 - [ ] Review migration media omissions, Voice transcript corrections and Workforce corroboration corrections using synthetic data. Confirm nothing is sent or executed without separate approval.
+
+### 20 December 2026 - current owner acceptance
+
+- [ ] Review CI, Security and Windows Desktop at the exact grouped head. Retain failed and skipped checks in the record.
+- [ ] Require successful packaged provider and Guardian boot plus filesystem, network, process and synthetic credential denial. Keep restricted execution disabled until production signing and every boundary are independently verified.
+- [ ] Record comparable process-cold and warm accessible-input timings, including outliers and uncontrolled OS caches. The 29,316 ms hosted sample remains above target.
+- [ ] Repeat Brain Save, selective import, profile and Markdown import/export, and shutdown/restart with synthetic data. Require exact foreground ownership throughout.

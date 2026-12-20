@@ -1270,3 +1270,9 @@ Command and Hermes browser execution now fail closed on every platform until pro
 ### Paired backend startup comparison
 
 The [paired benchmark](scripts/compare_backend_startup.py) compares two trusted source trees with alternating fresh-data processes and bytecode disabled. Nine pairs of e940280 and 17c2de0 measured median health-ready time of 426.505 ms and 362.146 ms respectively on this host during concurrent validation. Host load and OS caches were uncontrolled. The measurement excludes the packaged executable and WebView2.
+
+### 20 December 2026 - grouped reliability and efficiency checkpoint
+
+The [signed candidate](scripts/check_lpac_signed_candidate.py) now exercises accepted and rejected requests for both packaged worker types with synthetic credential-denial checks. Production verification remains false. [MCP launch](src/omnix/mcp_client.py) now requires verified isolation on every platform. The [context governor](src/omnix/governor.py) compacts exact repeated pseudo-tool results only when their positions were recorded by the execution loop. [Historical Goal review](desktop/src/GoalEvidenceRepair.tsx) exposes changed specialist evidence under the existing read-only controls.
+
+The paired [backend benchmark](scripts/compare_backend_startup.py) measured a median 426.505 ms before and 362.146 ms after deferred executor initialisation across nine fresh-process pairs under concurrent load. This measures backend health readiness only. The three-second Windows accessible-input target remains unverified. The full local suite at e940280 passed 2,480 Python tests with 50 skipped, 37 Rust tests with one ignored, Clippy, frontend type checking, production build and 492 frontend tests.

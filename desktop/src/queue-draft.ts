@@ -22,3 +22,13 @@ export function prepareStoppedTaskFollowUp(draft: string, loadedQueuedId?: strin
   }
   return content;
 }
+
+/** Preserve explicitly selected attachments when stopping and queuing a revision. */
+export function stoppedTaskAttachments(notePaths: string[], fileCount: number): string[] | undefined {
+  const paths = notePaths.filter(Boolean);
+  if (!Number.isSafeInteger(fileCount) || fileCount < 0 || fileCount > 3 || paths.length > 3 ||
+      new Set(paths).size !== paths.length || (paths.length > 0 && fileCount > 0)) {
+    throw new Error("Choose up to three Brain notes or encrypted text files, using one attachment type. The active task was not stopped.");
+  }
+  return paths.length ? paths : undefined;
+}

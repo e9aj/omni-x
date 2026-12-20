@@ -872,3 +872,7 @@ The deferred pin read remains read-only and pin edits stay disabled until a vali
 P0-05 remains high and blocked. The native activation trace contained no records for the filtered probe, so the underlying Windows denial remains unidentified. The actual packaged workers failed their gates. P0-06 remains open. The [interleaved Windows run](https://github.com/e9aj/omni-x/actions/runs/50690215780) measured fresh product/control input medians of 991/846 ms and reused medians of 925/613 ms without control of OS caches or runner load.
 
 The file-dialog diagnostic adds only fixed class categories and bounded control counts on failure. It retains exact ownership and foreground verification.
+
+### 20 December 2026 - Isolation and startup evidence
+
+P0-05 remains high and blocked. The hosted native activation probe returned access denied and the filtered activation trace yielded no records. The actual packaged workers failed to load. The new per-worker trace is diagnostic only. Restricted execution remains disabled. P0-06 remains open for OS-cold startup. Hosted fresh-profile measurements do not control OS caches. The daff71b Security workflow passed.

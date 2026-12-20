@@ -44,7 +44,7 @@ import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from
 import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { SECURITY_NEXT_ACTIONS, type SecurityFinding, type SecurityAssessment, type SecurityNextAction, type SecurityRemediationWorklist } from "./security-types";
-import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
+import { prepareStoppedTaskFollowUp, requireExactQueuedDraft, stoppedTaskAttachments } from "./queue-draft";
 import { planPlainQueueBatch, samePlainQueuePlan } from "./queue-dispatch-plan";
 import { matchesReviewedQueueHead, type ReviewedQueueEntry } from "./queue-reviewed-batch";
 import { isQueuedTextFile, matchesQueuedTextFiles, readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment, type SelectedQueueTextFile } from "./queued-note-attachment";
@@ -3408,8 +3408,10 @@ export function App() {
     if (queueRevisionSavingRef.current || !runningRef.current || !sessionId || temporarySession || !status.connected || sessionLoading) return;
     const visibleDraft = document.querySelector<HTMLTextAreaElement>('form.composer textarea[aria-label="Message OMNI-X"]')?.value ?? prompt;
     let content: string;
+    let attachmentPaths: string[] | undefined;
     try {
       content = prepareStoppedTaskFollowUp(visibleDraft, queuedDraftId);
+      attachmentPaths = stoppedTaskAttachments([queuedNotePath, ...queuedAdditionalNotePaths], queuedTextFiles.length);
     } catch (error) {
       setQueueDraftError(error instanceof Error ? error.message : "The revised request could not be queued.");
       return;
@@ -3424,7 +3426,7 @@ export function App() {
     // saved. The row remains inert until the owner starts it explicitly.
     try {
       stopQueueContinuation();
-      const saved = await changeQueuedMessage("add", undefined, content);
+      const saved = await changeQueuedMessage("add", undefined, content, undefined, attachmentPaths, queuedTextFiles);
       if (!saved) {
         setQueueDraftError("The revised request was not confirmed in the saved queue. Review the queue before stopping or trying again.");
         return;

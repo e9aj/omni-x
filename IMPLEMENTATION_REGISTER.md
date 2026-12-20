@@ -1440,3 +1440,9 @@ Migration also exports a reviewed worklist of skipped and truncated source posit
 The [9b23bbc Windows run](https://github.com/e9aj/omni-x/actions/runs/50690215780) completed the interleaved startup comparison. Fresh product/control input medians were 991/846 ms and reused-profile medians were 925/613 ms. Builder median differences were -31/+12 ms. OS caches and runner load were uncontrolled. These samples do not establish OS-cold latency or an improvement from the subsequent pin deferral.
 
 The native activation probe still returned access denied in LPAC, while the host succeeded. Its separately filtered side-by-side trace contained zero lines. Packaged acceptance failed at the native filename edit lookup and actual LPAC worker gates. The next run records fixed dialog class and control counts on lookup failure without logging names or paths. [Security](https://github.com/e9aj/omni-x/actions/runs/50690215771) passed.
+
+### 20 December 2026 - Reviewed migration, skills and queue recovery
+
+Migration differences can be copied into a separate reviewed draft. Workflow skill inspection checks source freshness. Stopping and queuing a revised request preserves explicitly selected attachments and rejects mixed selections before stopping. Screen comparison can populate editable changed-pixel bounds. Focused tests and TypeScript passed. The bb6e3f1 frontend suite passed 333 tests and its production build succeeded.
+
+The per-worker hosted loader trace now attributes bounded diagnostic categories separately to Guardian and the broker. Production isolation remains unproven.

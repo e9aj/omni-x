@@ -646,3 +646,7 @@ Medium, open. Legacy verification lacks reliable provenance and is no longer suf
 ### 20 December 2026 - gateway probe scope
 
 Medium, open. Tool-probe evidence is bound to the configured endpoint digest and invalidated on mismatch or a failed probe. A gateway can change its upstream model or account behaviour without changing its URL. Fresh catalogue checks and tool approvals remain necessary. Existing unscoped records require a new probe. The pre-migration database backup supports rollback to a separate path.
+
+### 20 December 2026 - Goal outline request boundary
+
+Medium, open. An owner-confirmed objective is sent to the selected gateway after a fresh free-catalogue check. The request supplies no tools and has a bounded output limit. Audit records omit the objective; usage is recorded only when reported. A gateway may change upstream behaviour without changing its address. No goal is started by drafting.

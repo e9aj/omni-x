@@ -1939,6 +1939,16 @@ class Handler(BaseHTTPRequestHandler):
                 if set(body) != {"objective"}:
                     raise ValueError("goal milestone draft fields are invalid")
                 self._json(200, {"draft": self.server.tasks.suggest_goal_milestones(body["objective"])})
+            elif self.path == "/v1/goals/model-outline":
+                from .goal_model_outline import generate_outline, preview_outline
+                body = self._body()
+                if body.get("action") == "preview" and set(body) == {"action", "objective"}:
+                    self._json(200, {"review": preview_outline(load_settings(), body["objective"])})
+                elif body.get("action") == "generate" and set(body) == {"action", "objective", "review_token", "confirmed"}:
+                    self._json(200, {"draft": generate_outline(load_settings(), self._store(), body["objective"],
+                                                              body["review_token"], body["confirmed"])})
+                else:
+                    raise ValueError("Invalid outline fields")
             elif self.path == "/v1/goals":
                 body = self._body()
                 if set(body) != {"objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:

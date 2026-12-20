@@ -1118,3 +1118,7 @@ General chat uses a text-only request when no gateway route has an explicit succ
 ### 20 December 2026 - gateway-scoped tool evidence
 
 The owner-confirmed Strict Free tool probe is bounded to one completion without automatic replay. Tool evidence now records a digest of the configured gateway endpoint; changing the endpoint requires a fresh probe. Legacy unscoped evidence is retained for history and cannot authorise tool dispatch. The additive SQLite migration creates an integrity-checked backup first. Focused routing, runtime, probe and migration tests passed (88 tests). Packaged acceptance remains pending.
+
+### 20 December 2026 - reviewed Goal outline drafting
+
+The optional Goal form action previews the exact objective, selected Strict Free gateway and model before one confirmed, tool-free request. The response is validated as distinct editable criteria and never creates or starts a goal. Reviews expire and cannot be replayed. Focused tests cover binding, invalid output, replay, missing usage and changed response identity.

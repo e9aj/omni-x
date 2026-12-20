@@ -108,6 +108,7 @@ const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const ProfileSettings = lazy(() => import("./ProfileSettings"));
 const ModelsView = lazy(() => import("./ModelsView"));
+const GoalModelOutline = lazy(() => import("./GoalModelOutline"));
 const ConnectionCompatibilityReview = lazy(() => import("./ConnectionCompatibilityReview").then((module) => ({ default: module.ConnectionCompatibilityReview })));
 const ConnectionCatalogueReview = lazy(() => import("./ConnectionCatalogueReview"));
 const QueueAttachmentReview = lazy(() => import("./QueueAttachmentReview"));
@@ -8049,6 +8050,7 @@ export function App() {
               <form className="council-form" onSubmit={createGoal}>
                 <label>Objective<textarea rows={2} maxLength={3000} value={goalObjective} onChange={(event) => setGoalObjective(event.target.value)} placeholder="What outcome do you want?" /></label>
                 <button type="button" disabled={!status.connected || goalDraftBusy || goalBusy || !goalObjective.trim()} onClick={() => void suggestGoalMilestones()}>{goalDraftBusy ? "Drafting locally…" : "Draft milestones from objective"}</button>
+                {provider === "omniroute" && routingMode === "FREE" && <Suspense fallback={<p role="status">Loading model outline review…</p>}><GoalModelOutline objective={goalObjective} criteria={goalCriteriaText} connected={status.connected && !goalBusy && !goalDraftBusy} onDraft={(criteria, usage) => { setGoalCriteriaText(criteria.join("\n")); setGoalDraftNotice(`Model suggested ${criteria.length} editable milestones. ${usage === null ? "Token usage was not reported." : `Provider reported ${usage.input_tokens} input and ${usage.output_tokens} output tokens.`} Review before saving or starting.`); }} /></Suspense>}
                 {goalDraftNotice && <p className="muted" role="status" aria-live="polite">{goalDraftNotice}</p>}
                 <label>Acceptance criteria · one per line<textarea rows={4} maxLength={5000} value={goalCriteriaText} onChange={(event) => setGoalCriteriaText(event.target.value)} placeholder="Each line becomes a reviewable milestone and acceptance criterion" /></label>
                 <label>Priority<select value={goalPriority} onChange={(event) => setGoalPriority(event.target.value as GoalItem["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>

@@ -1512,20 +1512,24 @@ class TaskService:
             # Keep priority decisions in SQLite until a worker slot is free.
             # Submitting the entire durable queue to ThreadPoolExecutor would
             # hide later high-priority goals behind its unbounded FIFO backlog.
-            for row in self.store.queued_jobs(min(1000, self._max_workers * 2)):
+            with self._inflight_lock:
+                submitted = set(self._inflight)
+                available = min(1000, self._max_workers - len(submitted))
+            candidates = self.store.queued_job_ids(available, submitted) if available > 0 else []
+            for job_id in candidates:
                 if self._stop.is_set():
                     break
                 with self._inflight_lock:
                     if len(self._inflight) >= self._max_workers:
                         break
-                    if row["id"] in self._inflight:
+                    if job_id in self._inflight:
                         continue
-                    self._inflight.add(row["id"])
+                    self._inflight.add(job_id)
                 try:
-                    self._pool.submit(self._run, row["id"])
+                    self._pool.submit(self._run, job_id)
                 except RuntimeError:
                     with self._inflight_lock:
-                        self._inflight.discard(row["id"])
+                        self._inflight.discard(job_id)
                     if self._stop.is_set():
                         return
                     raise

@@ -3896,6 +3896,27 @@ class Store:
         return [dict(row) for row in self.db.execute(f"SELECT * FROM jobs WHERE state='queued' ORDER BY priority DESC,created ASC LIMIT {safe_limit}").fetchall()]  # nosec B608
 
     @_locked
+    def queued_job_ids(self, limit: int, excluded: set[str]) -> list[str]:
+        """Read only dispatch IDs, skipping jobs already submitted to this host.
+
+        The claim transaction remains the authority. Fetch at most one extra
+        row per excluded ID so in-flight work cannot hide the next candidate.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000 or not isinstance(excluded, set):
+            raise ValueError("invalid queue selection")
+        scan_limit = limit + len(excluded)
+        rows = self.db.execute(
+            f"SELECT id FROM jobs WHERE state='queued' ORDER BY priority DESC,created ASC,id ASC LIMIT {scan_limit}"
+        )  # nosec B608 - limit is derived solely from validated integer and set length
+        selected = []
+        for row in rows:
+            if row["id"] not in excluded:
+                selected.append(row["id"])
+                if len(selected) == limit:
+                    break
+        return selected
+
+    @_locked
     def learning_overview(self, limit: int = 100) -> dict:
         """Return bounded settled tasks and evaluations without storing task text in evidence."""
         safe_limit = max(1, min(int(limit), 100))

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const source = await readFile(fileURLToPath(new URL('../src/workforce-proposal-history.ts', import.meta.url)), 'utf8');
-const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { parseWorkforceProposalHistory } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const options = { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } };
+const compile = source => ts.transpileModule(source, options).outputText;
+const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+// Data URLs have no relative filesystem base. Resolve the local dependency
+// explicitly so this exercises the same parser on all supported Node versions.
+const tokenEvidence = moduleUrl(compile(await readFile(new URL('../src/workforce-token-regression.ts', import.meta.url), 'utf8')));
+const source = (await readFile(new URL('../src/workforce-proposal-history.ts', import.meta.url), 'utf8'))
+  .replace(/"\.\/workforce-token-regression(?:\.ts)?"/g, JSON.stringify(tokenEvidence));
+const { parseWorkforceProposalHistory } = await import(moduleUrl(compile(source)));
 const id = '11111111-1111-4111-8111-111111111111';
 const digest = 'a'.repeat(64);
 const evidence = { signal: 'repeated_failures', source_revision: digest, settled_tasks: 3, failed_tasks: 2,

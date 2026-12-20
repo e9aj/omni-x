@@ -32,7 +32,7 @@ async function loadApp(baseline) {
       if (!id.replaceAll("\\", "/").endsWith("/src/App.tsx")) return;
       const anchor = "useState<WorkspaceProfile[]>([])";
       assert.ok(code.includes(anchor), "Eager profile baseline anchor missing");
-      return code.replace(anchor, "useState<WorkspaceProfile[]>(loadWorkspaceProfiles)");
+      return code.replace(anchor, "useState<WorkspaceProfile[]>(() => loadWorkspaceProfiles(localStorage.getItem(WORKSPACE_PROFILES_KEY)))");
     } }] : [] });
   servers.push(server);
   return (await server.ssrLoadModule("/src/App.tsx")).App;

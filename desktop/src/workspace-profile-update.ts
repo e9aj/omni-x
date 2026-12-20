@@ -26,7 +26,7 @@ export function confirmWorkspaceRename(storage: StorageAccess, review: Workspace
   const fresh = reviewWorkspaceRename(storage, review.id, proposed);
   if (fresh.source !== review.source || fresh.before !== review.before || fresh.after !== review.after) throw new Error("The name or saved profiles changed after review. Review the rename again.");
   const profiles = storedProfiles(fresh.source).map((item) => item.id === fresh.id ? { ...item, name: fresh.after } : item);
-  persistWorkspaceProfiles(storage, profiles);
+  persistWorkspaceProfiles(storage, profiles, fresh.source);
 }
 
 function storedProfiles(source: string | null): Array<Record<string, unknown>> {
@@ -79,5 +79,5 @@ export function confirmWorkspaceUpdate(storage: StorageAccess, review: Workspace
     ...item, appearance: fresh.after.appearance, sidebarCollapsed: fresh.after.sidebarCollapsed,
     communication: fresh.after.communication, reasoning: fresh.after.reasoning,
   } : item);
-  persistWorkspaceProfiles(storage, profiles);
+  persistWorkspaceProfiles(storage, profiles, fresh.source);
 }

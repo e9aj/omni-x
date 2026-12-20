@@ -49,7 +49,7 @@ import { requireMissingMigrationDestinations } from "./migration-destination-pre
 import { migrationPreflightTargets } from "./migration-import-preflight";
 import type { WorkspaceProfileImportReview } from "./workspace-profile-import";
 import { exportableWorkspaceProfile } from "./workspace-profile-export";
-import { persistWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
+import { persistWorkspaceProfiles, prepareWorkspaceProfileList, requireCompleteWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
 import { confirmWorkspacePreferenceUndo, prepareWorkspaceNote, prepareWorkspacePreferenceUndo, type WorkspacePreferenceUndo } from "./workspace-activation";
 import type { WorkspacePreferences } from "./workspace-profile-update";
 import type { LocalSkillFileReview } from "./skill-file-review";
@@ -374,10 +374,11 @@ type WorkspaceProfile = {
 };
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
 const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
-function loadWorkspaceProfiles(): WorkspaceProfile[] {
+function loadWorkspaceProfiles(source: string | null): WorkspaceProfile[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(WORKSPACE_PROFILES_KEY) ?? "[]");
-    if (!Array.isArray(value)) throw new Error("Invalid workspace profiles");
+    if (source !== null && source.length > 128000) throw new Error("Saved profiles exceed the review limit");
+    const value: unknown = JSON.parse(source ?? "[]");
+    if (!Array.isArray(value) || value.length > 12) throw new Error("Invalid workspace profiles");
     const profiles = value.flatMap((entry): WorkspaceProfile[] => {
       if (!entry || typeof entry !== "object") return [];
       const candidate = entry as Partial<WorkspaceProfile>;
@@ -413,13 +414,8 @@ function loadWorkspaceProfiles(): WorkspaceProfile[] {
         contextWidth: Math.min(440, Math.max(280, Math.round(a.contextWidth / 4) * 4)),
         contextVisible: a.contextVisible, reducedMotion: a.reducedMotion,
       }, sidebarCollapsed: candidate.sidebarCollapsed, communication, reasoning, provider, model, mode: mode || undefined, contentPreference, workforceId, workflowId, brainNotePath }];
-    }).slice(0, 12);
-    const ids = new Set<string>();
-    return profiles.filter((item) => {
-      if (!item.id || ids.has(item.id)) return false;
-      ids.add(item.id);
-      return true;
     });
+    return requireCompleteWorkspaceProfiles(value.length, profiles);
   } catch { throw new Error("Saved workspace profiles could not be read. Existing data was left unchanged."); }
 }
 function localPreferences<T>(key: string, fallback: T): T {
@@ -519,15 +515,29 @@ export function App() {
   // the initial Chat render and load them before exposing any profile actions.
   const [workspaceProfiles, setWorkspaceProfiles] = useState<WorkspaceProfile[]>([]);
   const [workspaceProfilesState, setWorkspaceProfilesState] = useState<"unloaded" | "ready" | "error">("unloaded");
+  const workspaceProfilesSnapshot = useRef<string | null | undefined>(undefined);
   function refreshWorkspaceProfiles(): boolean {
     try {
-      setWorkspaceProfiles(loadWorkspaceProfiles());
+      const source = localStorage.getItem(WORKSPACE_PROFILES_KEY);
+      const loaded = loadWorkspaceProfiles(source);
+      workspaceProfilesSnapshot.current = source;
+      setWorkspaceProfiles(loaded);
       setWorkspaceProfilesState("ready");
       return true;
     } catch {
+      workspaceProfilesSnapshot.current = undefined;
       setWorkspaceProfilesState("error");
       return false;
     }
+  }
+  function persistWorkspaceProfileList(next: WorkspaceProfile[]) {
+    const source = workspaceProfilesSnapshot.current;
+    if (source === undefined) throw new Error("Reload saved profiles before editing.");
+    // Preserve the exact stored fields of unchanged records, including fields
+    // introduced by a newer version of the application.
+    const stored = prepareWorkspaceProfileList(source, next);
+    persistWorkspaceProfiles(localStorage, stored, source);
+    workspaceProfilesSnapshot.current = JSON.stringify(stored);
   }
   const newlyImportedProfileIdRef = useRef<string | null>(null);
   const [workspaceProfileName, setWorkspaceProfileName] = useState("");
@@ -3431,7 +3441,7 @@ export function App() {
     };
     try {
       const next = [...workspaceProfiles, item];
-      persistWorkspaceProfiles(localStorage, next);
+      persistWorkspaceProfileList(next);
       ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfiles(next);
       setWorkspaceProfileName("");
@@ -3476,7 +3486,7 @@ export function App() {
       // Keep the new profile and its actions immediately after the import
       // result, even when the owner has several older saved profiles.
       const next = [{ id, name: portable.name, appearance: portable.appearance, sidebarCollapsed: portable.sidebarCollapsed, communication: portable.communication, reasoning: portable.reasoning, provider: "", model: "", contentPreference: "creative" as const, workforceId: "", workflowId: "", brainNotePath: "" }, ...workspaceProfiles];
-      persistWorkspaceProfiles(localStorage, next);
+      persistWorkspaceProfileList(next);
       newlyImportedProfileIdRef.current = id;
       setWorkspaceProfiles(next);
       ++workspaceProfileImportRevisionRef.current;
@@ -3489,7 +3499,7 @@ export function App() {
   function deleteWorkspaceProfile(item: WorkspaceProfile) {
     try {
       const next = workspaceProfiles.filter((saved) => saved.id !== item.id);
-      persistWorkspaceProfiles(localStorage, next);
+      persistWorkspaceProfileList(next);
       ++workspaceProfileImportRevisionRef.current;
       setWorkspaceProfiles(next);
       setWorkspaceProfileNotice(`Deleted “${item.name}” from this device.`);
@@ -8832,7 +8842,9 @@ export function App() {
                 <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}>{sidebarCollapsed ? "Expand" : "Collapse"} navigation sidebar</button>
                 {workspaceProfilesState !== "ready" ? <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3>
                   {workspaceProfilesState === "error" ? <><p role="alert">Saved workspace profiles could not be read. Existing data was left unchanged.</p><button type="button" onClick={refreshWorkspaceProfiles}>Retry loading profiles</button></> : <p role="status">Loading workspace profiles…</p>}
-                </section> : <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3><p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
+                </section> : <section className="workspace-profile-manager" aria-label="Saved workspace profiles"><h3>Workspace profiles</h3>
+                  <button type="button" onClick={() => { ++workspaceProfileImportRevisionRef.current; setWorkspaceProfileImportReview(undefined); if (refreshWorkspaceProfiles()) setWorkspaceProfileNotice("Saved profiles reloaded from this device."); }}>Reload saved profiles</button>
+                  <p className="muted">Save up to 12 local presets for appearance and runtime preferences. Exported profile files contain appearance, communication and reasoning preferences only; they exclude provider and account details, credentials, paths, team references, budgets and approvals. Applying a profile never runs a task.</p>
                   <label>Workspace profile name<input aria-label="Workspace profile name" maxLength={50} value={workspaceProfileName} onChange={(event) => setWorkspaceProfileName(event.target.value)} /></label>
                   <button type="button" disabled={!workspaceProfileName.trim() || workspaceProfiles.length >= 12} onClick={saveWorkspaceProfile}>Save workspace profile</button>
                   <section className="workspace-profile-import" aria-label="Import workspace profile">

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
 import { requireBanditComparison, requireBanditPreview, type BanditComparison, type BanditPreview } from "./security-bandit-preview";
+import GuardianLocalReportReview from "./GuardianLocalReportReview";
 
 async function encodeReport(file: File | undefined): Promise<string> {
   if (!file || file.size < 1 || file.size > 600_000) throw new Error("Choose a Bandit JSON report no larger than 600 KB.");
@@ -78,6 +79,8 @@ export function GuardianBanditImport({ assessment, connected, onImported }: {
     <button type="button" disabled={!authorised || busy || !target} onClick={() => void review()}>Preview Bandit report</button>
     {preview && <section aria-label="Bandit report preview"><p>{preview.target} · {preview.results_seen} result(s) · {preview.findings_imported} new finding(s)</p>
       <p>SHA-256 <code>{preview.sha256}</code></p><p>Reported claims remain unverified. Import creates open findings only.</p>
+      <GuardianLocalReportReview format="bandit" digest={preview.sha256} count={preview.findings_imported}
+        getFile={() => file.current?.files?.[0]} disabled={!authorised || busy} />
       {preview.import_status === "already_imported" && <p role="status">This exact report was already imported into this assessment. Import is unavailable.</p>}
       <button type="button" disabled={!authorised || busy} onClick={() => void compare()}>Compare with last saved Bandit import</button>
       <button type="button" disabled={!authorised || busy || preview.import_status !== "available"} onClick={() => void save()}>Import this reviewed Bandit report</button>

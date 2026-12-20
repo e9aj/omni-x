@@ -8,6 +8,7 @@ import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianSelectedReport } from "./GuardianSelectedReport";
 import { GuardianBrainReportRecovery } from "./GuardianBrainReportRecovery";
 import { GuardianBanditImport } from "./GuardianBanditImport";
+import GuardianLocalReportReview from "./GuardianLocalReportReview";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { SecurityPlanReview } from "./SecurityPlanReview";
 import { SecurityRiskReview } from "./SecurityRiskReview";
@@ -339,6 +340,9 @@ export default function SecurityView({
                       <h5>Review unverified report metadata</h5>
                       <p>Target: {securitySarifPreview.target} · {securitySarifPreview.data.results_seen} result(s) · {securitySarifPreview.data.findings_imported} finding(s).</p>
                       <p>Report SHA-256: <code>{securitySarifPreview.data.sha256}</code></p>
+                      <GuardianLocalReportReview format="sarif" digest={securitySarifPreview.data.sha256}
+                        count={securitySarifPreview.data.findings_imported} getFile={() => securitySarifFileRef.current?.files?.[0]}
+                        disabled={!status.connected || securityBusy} />
                       <small>These are unverified external claims. The selected file is checked again against this digest before import; preview saved no findings.</small>
                       {securitySarifPreview.data.import_status === "already_imported" && <p role="status">This exact report was already imported into this assessment. Import is unavailable.</p>}
                       <button type="button" disabled={!status.connected || securityBusy || securitySarifPreview.data.import_status !== "available" || !["authorised", "active"].includes(selectedSecurityAssessment.state) || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000} onClick={() => void importSecuritySarif(selectedSecurityAssessment)}>Import this reviewed report</button>

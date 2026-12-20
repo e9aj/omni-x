@@ -132,9 +132,14 @@ def corroboration_binding(store, proposal, primary):
             or any(s["state"] != "completed" or not s["result_sha256"] or s["reported_tokens"] is None
                    for s in summary["sides"].values())):
         raise ValueError("Rate or explicitly retire the corroboration before approving.")
-    return {"state": "rated", "snapshot_sha256": snapshot, "ratings": ratings["ratings"],
+    from .workforce_corroboration_rating import corroboration_rating_history
+    history = corroboration_rating_history(store, proposal["id"], ratings)
+    result = {"state": "rated", "snapshot_sha256": snapshot, "ratings": history["ratings"],
             "measurements": {side: {k: s[k] for k in ("duration_seconds", "reported_tokens")}
                              for side, s in summary["sides"].items()}, "event_sha256": digest(records)}
+    if history["corrections"]:
+        result["rating_history_sha256"] = history["sha256"]
+    return result
 
 
 def validate_corroboration_job(service, row, effective):
@@ -175,13 +180,16 @@ def workforce_corroboration(service, ident, body):
     if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident) or not isinstance(body, dict):
         raise ValueError("Invalid corroboration request.")
     action = body.get("action")
+    if action in ("rating_correction_preview", "rating_correction_save"):
+        from .workforce_corroboration_rating import correct_corroboration_rating
+        return correct_corroboration_rating(service, ident, body)
     fields = {
         "status": {"action"}, "preview": {"action", "test_case"},
         "start": {"action", "test_case", "review_sha256", "confirmed"},
         "review": {"action"}, "rate": {"action", "snapshot_sha256", "ratings", "confirmed"},
         "retire_preview": {"action"}, "retire": {"action", "snapshot_sha256", "confirmed"},
     }
-    if (action not in fields or set(body) != fields[action]
+    if (not isinstance(action, str) or action not in fields or set(body) != fields[action]
             or "confirmed" in body and body["confirmed"] is not True
             or any(not isinstance(body[k], str) or not re.fullmatch(r"[0-9a-f]{64}", body[k])
                    for k in ("review_sha256", "snapshot_sha256") if k in body)):
@@ -255,6 +263,10 @@ def workforce_corroboration(service, ident, body):
                                   or state == "rated" and records["rated"].get("snapshot_sha256") != snapshot)
                 result = {"state": state, "summary": summary, "snapshot_sha256": snapshot,
                           "ratings": records.get("rated", {}).get("ratings"), "can_retire": can_retire}
+                if "rated" in records:
+                    from .workforce_corroboration_rating import corroboration_rating_history
+                    history = corroboration_rating_history(store, ident, records["rated"])
+                    result.update(ratings=history["ratings"], rating_corrections=history["corrections"])
                 if action in {"review", "rate"}:
                     if state not in ({"settled", "rated"} if action == "review" else {"settled"}) or not complete:
                         raise ValueError("Both completed results and reported usage are required.")

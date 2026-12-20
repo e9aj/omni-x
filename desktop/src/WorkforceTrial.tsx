@@ -192,7 +192,9 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <button type="button" disabled={busy || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))} onClick={() => void run(approve)}>Approve proposal</button>
       <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]); }}>Cancel approval</button>
     </section>}
-    {status?.state === "rated" && <WorkforceCorroboration proposalId={proposalId} />}
+    {status?.state === "rated" && <WorkforceCorroboration proposalId={proposalId} onChanged={() => {
+      setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]);
+    }} />}
     {retirement && <section aria-label="Confirm trial retirement">
       <p>Retire this incomplete or superseded trial? Its results and usage remain recorded. No new requests will start.</p>
       {sides.map(side => <p key={side}>{side} · {retirement.summary.sides?.[side].state} · {retirement.summary.sides?.[side].reported_tokens ?? "unknown"} reported tokens</p>)}

@@ -153,3 +153,38 @@ def test_rated_corroboration_can_be_explicitly_retired_after_primary_correction(
     retirement = workforce_corroboration(service, ident, {"action": "retire_preview"})
     workforce_corroboration(service, ident, {"action": "retire", "snapshot_sha256": retirement["snapshot_sha256"], "confirmed": True})
     assert trial_approval_review(store, store.workforce_improvement_proposal(ident))["corroboration"]["state"] == "retired"
+
+def test_second_case_rating_correction_is_reviewed_append_only_and_invalidates_approval(trial_fixture, monkeypatch):
+    service, store, _, ident = rated_primary(trial_fixture, monkeypatch)
+    _, started = begin(service, ident)
+    status = workforce_corroboration(service, ident, {"action": "status"})
+    for side in status["summary"]["sides"].values():
+        service._run(side["job_id"])
+    review = workforce_corroboration(service, ident, {"action": "review"})
+    workforce_corroboration(service, ident, {"action": "rate", "snapshot_sha256": review["snapshot_sha256"],
+                                  "ratings": {"baseline": 3, "candidate": 4}, "confirmed": True})
+    old_approval = workforce_trial(service, ident, {"action": "approval_preview"})["review"]
+    fields = {"ratings": {"baseline": 4, "candidate": 2}, "reason": "Corrected the synthetic second-case quality assessment."}
+    with pytest.raises(ValueError):
+        workforce_corroboration(service, ident, {"action": "rating_correction_preview", **fields, "reason": "password=secret"})
+    preview = workforce_corroboration(service, ident, {"action": "rating_correction_preview", **fields})["review"]
+    body = {"action": "rating_correction_save", **fields, "review_sha256": preview["review_sha256"], "confirmed": True}
+    def save():
+        try:
+            return workforce_corroboration(service, ident, body)["recorded"]
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        assert sum(pool.map(lambda _: save(), range(3))) == 1
+    current = workforce_corroboration(service, ident, {"action": "status"})
+    assert current["ratings"] == fields["ratings"] and current["rating_corrections"] == 1
+    with pytest.raises(ValueError):
+        workforce_trial(service, ident, {"action": "approve", "review_sha256": old_approval["review_sha256"],
+                                        "confirmed": True, "acknowledged_tradeoffs": old_approval["observed_tradeoffs"]})
+    new_approval = workforce_trial(service, ident, {"action": "approval_preview"})["review"]
+    assert new_approval["review_sha256"] != old_approval["review_sha256"]
+    assert "quality" in new_approval["observed_tradeoffs"]
+    assert store.request_budget(started["trial_id"])["used"] == 2
+    events = store.db.execute("SELECT kind FROM events WHERE task_id=? AND kind LIKE 'workforce_corroboration_%' ORDER BY id", (ident,)).fetchall()
+    assert [e["kind"] for e in events] == ["workforce_corroboration_created", "workforce_corroboration_rated",
+                                          "workforce_corroboration_rating_corrected"]

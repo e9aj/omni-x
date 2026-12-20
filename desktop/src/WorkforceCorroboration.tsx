@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { CorroborationRatingCorrection } from "./CorroborationRatingCorrection";
 
 type Side = "baseline" | "candidate";
 type Pair = Record<Side, number>;
@@ -10,7 +11,7 @@ type Plan = { proposal_id: string; provider: string; model: string; test_case: s
 const sides: Side[] = ["baseline", "candidate"];
 const digest = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 
-export function WorkforceCorroboration({ proposalId }: { proposalId: string }) {
+export function WorkforceCorroboration({ proposalId, onChanged }: { proposalId: string; onChanged: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [plan, setPlan] = useState<Plan>();
   const [testCase, setTestCase] = useState("");
@@ -104,6 +105,10 @@ export function WorkforceCorroboration({ proposalId }: { proposalId: string }) {
         <label><input type="checkbox" checked={reviewed} disabled={busy} onChange={e => setReviewed(e.target.checked)} /> I reviewed both exact results.</label>
         <button type="button" disabled={busy || !reviewed || sides.some(s => !ratings[s])} onClick={() => void run(rate)}>Record second-case ratings</button>
       </>}
+      {status?.state === "rated" && status.ratings && <CorroborationRatingCorrection
+        key={JSON.stringify(status.ratings)} proposalId={proposalId} current={status.ratings} onRecorded={async () => {
+          onChanged(); await refresh(); setNotice("Rating correction recorded. Review proposal approval again.");
+        }} />}
     </div>}
     {retiring && <div><p>Retire this case without using its ratings. Results and usage remain recorded. No further case can be started.</p>
       <button type="button" disabled={busy} onClick={() => void run(retire)}>Confirm retirement</button>

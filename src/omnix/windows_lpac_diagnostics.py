@@ -6,6 +6,50 @@ import re
 
 _MAX_CAPTURE = 4096
 
+# PyInstaller 6.22.3 loader/pyimod02_importers.py. Only these source
+# locations and fixed error categories may leave the hosted diagnostic.
+_IMPORTER_LINES = {20, 21, 22, 24, 25, 27, 78, 169, 175, 382, 448, 631, 646, 651}
+_IMPORT_TARGETS = {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_archive",
+                   "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing",
+                   "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes"}
+
+
+def _bootstrap_import_diagnosis(sample: str) -> tuple[str, str, str]:
+    """Classify fixed PyInstaller reasons without returning exception text or names."""
+    frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line (\d{1,6})', sample)
+    importer = [int(line) for path, line in frames
+                if path.replace("\\", "/").rsplit("/", 1)[-1] == "pyimod02_importers.py"]
+    if not importer:
+        return "unavailable", "unavailable", "unavailable"
+    line = str(importer[-1]) if importer[-1] in _IMPORTER_LINES else "unavailable"
+    errors = re.findall(r"(?m)^\s*(importerror|modulenotfounderror|runtimeerror|keyerror):\s*([^\r\n]{0,512})", sample)
+    if not errors:
+        return "unavailable", "unavailable", line
+    kind, message = errors[-1]
+    fixed = (
+        ("failed to determine relative path w.r.t. top-level application directory", "relative_path"),
+        ("only directories are supported", "directory_only"),
+        ("failed to unmarshal pyz entry", "pyz_unmarshal"),
+        ("pyz magic pattern mismatch", "pyz_magic"),
+        ("python magic pattern mismatch", "python_magic"),
+        ("bootloader did not set sys._pyinstaller_pyz", "missing_pyz"),
+        ("failed to setup pyz archive reader", "pyz_reader_setup"),
+        ("failed to retrieve bytecode for", "missing_bytecode"),
+        ("attempted relative import with no known parent package", "relative_import"),
+        ("dll load failed while importing", "dll_load"),
+    )
+    reason = next((label for prefix, label in fixed if message.startswith(prefix)), "unclassified")
+    if "partially initialized module" in message:
+        reason = "circular_import"
+    elif message.startswith("cannot import name "):
+        reason = "missing_symbol"
+    elif message.startswith("no module named ") or kind == "modulenotfounderror":
+        reason = "missing_module"
+    elif message.startswith("loader for ") and " cannot handle " in message:
+        reason = "loader_name_mismatch"
+    target = re.search(r"(?:from |no module named )['\"]([a-z_][a-z0-9_.]{0,80})['\"]", message)
+    return reason, target.group(1) if target and target.group(1) in _IMPORT_TARGETS else "unavailable", line
+
 
 def _bootstrap_details(sample: str) -> tuple[str, str, str, str]:
     """Classify only known bootstrap frames and errors without returning text."""
@@ -153,6 +197,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
         stage = "pre_protocol"
     bootstrap_module, bootstrap_error, bootstrap_winerror, bootstrap_extension = _bootstrap_details(sample)
     bootstrap_site, bootstrap_missing = _bootstrap_context(sample)
+    bootstrap_reason, bootstrap_target, bootstrap_importer_line = _bootstrap_import_diagnosis(sample)
     return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
             "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
@@ -161,6 +206,8 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "bootstrap_extension_cause": _extension_load_cause(sample),
             "bootstrap_site": bootstrap_site, "bootstrap_missing": bootstrap_missing,
             "bootstrap_operation": _bootstrap_operation(sample),
+            "bootstrap_reason": bootstrap_reason, "bootstrap_target": bootstrap_target,
+            "bootstrap_importer_line": bootstrap_importer_line,
             "bootstrap_capture": "at_limit" if len(stderr) >= _MAX_CAPTURE else "below_limit",
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,

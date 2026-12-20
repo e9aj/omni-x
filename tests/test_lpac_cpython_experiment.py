@@ -94,7 +94,9 @@ def test_diagnostics_never_return_raw_output():
                        "bootstrap_winerror": "126", "bootstrap_extension": "_ctypes",
                        "bootstrap_site": "unavailable", "bootstrap_missing": "unavailable",
                        "bootstrap_extension_cause": "unavailable",
-                       "bootstrap_operation": "unavailable", "bootstrap_capture": "unavailable"}
+                       "bootstrap_operation": "unavailable", "bootstrap_capture": "unavailable",
+                       "bootstrap_reason": "unavailable", "bootstrap_target": "unavailable",
+                       "bootstrap_importer_line": "unavailable"}
     assert set(diagnostic_bootstrap_details(b'"bootstrap_module": "private"').values()) == {"unavailable"}
 
 

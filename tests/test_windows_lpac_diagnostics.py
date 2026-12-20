@@ -116,3 +116,30 @@ def test_unknown_bootstrap_frames_and_capture_limit_do_not_expose_content():
     assert result["bootstrap_operation"] == result["bootstrap_error"] == "unavailable"
     assert result["bootstrap_capture"] == "at_limit"
     assert "private" not in str(result) and "secret" not in str(result)
+
+
+@pytest.mark.parametrize(("message", "reason", "target"), [
+    ("cannot import name 'private_symbol' from 'collections' (private_path)", "missing_symbol", "collections"),
+    ("cannot import name 'private' from partially initialized module 'private_pkg'", "circular_import", "unavailable"),
+    ("Failed to determine relative path w.r.t. top-level application directory.", "relative_path", "unavailable"),
+    ("only directories are supported", "directory_only", "unavailable"),
+    ("Failed to unmarshal PYZ entry 'private'!", "pyz_unmarshal", "unavailable"),
+    ("DLL load failed while importing _socket: private", "dll_load", "unavailable"),
+    ("private arbitrary text from 'secret_pkg'", "unclassified", "unavailable"),
+])
+def test_importer_failure_reason_is_fixed_and_never_returns_private_content(message, reason, target):
+    trace = (b'  File "C:\\private\\pyimod02_importers.py", line 27, in <module>\n'
+             + f"ImportError: {message}\n".encode())
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_reason"] == reason
+    assert result["bootstrap_target"] == target
+    assert result["bootstrap_importer_line"] == "27"
+    assert "private" not in str(result) and "secret_pkg" not in str(result)
+
+
+def test_importer_diagnosis_rejects_unknown_lines_and_non_importer_frames():
+    trace = b'File "pyimod02_importers.py", line 999999\nImportError: cannot import name x from \'private\''
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_importer_line"] == result["bootstrap_target"] == "unavailable"
+    result = classify_lpac_boot(b'File "private.py", line 27\nImportError: cannot import name x', b"", 1, "exit")
+    assert result["bootstrap_reason"] == result["bootstrap_importer_line"] == "unavailable"

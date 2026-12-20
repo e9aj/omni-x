@@ -161,6 +161,9 @@ def diagnostic_bootstrap_details(output: bytes) -> dict[str, str]:
         "bootstrap_site": rb"archive|importer|ctypes_hook|win32_hook|boot_script|backend_entry|provider_worker|guardian_worker|importlib_bootstrap|importlib_external|zipimport|other",
         "bootstrap_operation": rb"module|init|install|find_spec|find_and_load|find_and_load_unlocked|load_unlocked|exec_module|create_module|get_code|get_data|get_spec|path_isfile|path_stat|compile_bytecode|call_with_frames_removed|setup",
         "bootstrap_capture": rb"at_limit|below_limit",
+        "bootstrap_reason": rb"relative_path|directory_only|pyz_unmarshal|pyz_magic|python_magic|missing_pyz|pyz_reader_setup|missing_bytecode|relative_import|dll_load|circular_import|missing_symbol|missing_module|loader_name_mismatch|unclassified",
+        "bootstrap_target": rb"sys|os|io|_thread|_frozen_importlib|pyimod01_archive|importlib|collections|encodings|types|enum|pathlib|typing|marshal|zlib|struct|ctypes|hashlib|json|re|_socket|_ctypes",
+        "bootstrap_importer_line": rb"20|21|22|24|25|27|78|169|175|382|448|631|646|651",
         "bootstrap_missing": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust",
     }
     result = {}
@@ -212,6 +215,9 @@ def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
                                 "load_unlocked", "exec_module", "create_module", "get_code", "get_data", "get_spec",
                                 "path_isfile", "path_stat", "compile_bytecode", "call_with_frames_removed", "setup", "unavailable"},
         "bootstrap_capture": {"at_limit", "below_limit"},
+        "bootstrap_reason": {"relative_path", "directory_only", "pyz_unmarshal", "pyz_magic", "python_magic", "missing_pyz", "pyz_reader_setup", "missing_bytecode", "relative_import", "dll_load", "circular_import", "missing_symbol", "missing_module", "loader_name_mismatch", "unclassified", "unavailable"},
+        "bootstrap_target": {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_archive", "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing", "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes", "unavailable"},
+        "bootstrap_importer_line": {"20", "21", "22", "24", "25", "27", "78", "169", "175", "382", "448", "631", "646", "651", "unavailable"},
         "bootstrap_missing": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "_cffi_backend", "_sqlite3", "cryptography", "cryptography.hazmat.bindings._rust", "unavailable"},
     }
     prefixes = {b"Immutable provider boot categories: ": "provider", b"Immutable Guardian boot categories: ": "guardian"}

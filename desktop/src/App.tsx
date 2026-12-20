@@ -35,6 +35,7 @@ import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";
 import { SECURITY_NEXT_ACTIONS, type SecurityFinding, type SecurityAssessment, type SecurityNextAction, type SecurityRemediationWorklist } from "./security-types";
 import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-draft";
+import { matchesPlainQueueHead, planPlainQueueBatch, samePlainQueuePlan } from "./queue-dispatch-plan";
 import { isQueuedTextFile, readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment, type SelectedQueueTextFile } from "./queued-note-attachment";
 import { readQueueAttachmentSource } from "./queue-attachment-source";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, noteDigest, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
@@ -784,7 +785,7 @@ export function App() {
   const [autoContinueQueue, setAutoContinueQueue] = useState(false);
   const autoContinueQueueRef = useRef(false);
   const autoQueueRemainingRef = useRef(0);
-  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; items: Array<{ id: string; content: string }> } | null>(null);
+  const autoQueueBatchRef = useRef<{ sessionId: string; provider: string; model: string; items: Array<{ id: string; content: string }>; stopBeforeAttachment: boolean } | null>(null);
   const queueStartLockRef = useRef(false);
   const queueSubmitSequenceRef = useRef(0);
   const queueSubmitRef = useRef<{ revision: number; sessionId: string; id: string; content: string; automatic: boolean } | null>(null);
@@ -2855,15 +2856,17 @@ export function App() {
         await loadQueuedMessage(head);
         return;
       }
-      const useStrictFreeBatch = autoContinueQueueRef.current && !current.queue.some((entry) => entry.attachment) && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
+      const useStrictFreeBatch = autoContinueQueueRef.current && policy.mode === "FREE" && policy.provider !== "chatgpt" && head.dispatch_state === "pending";
       if (useStrictFreeBatch) {
-        const authorised: Array<{ id: string; content: string }> = [];
-        for (const queued of current.queue) {
-          if (authorised.length >= 5 || queued.dispatch_state !== "pending" || queued.attachment) break;
-          authorised.push({ id: queued.id, content: queued.content });
+        const plan = planPlainQueueBatch(current.queue);
+        if (!samePlainQueuePlan(planPlainQueueBatch(queuedMessages), plan)) {
+          stopQueueContinuation();
+          setQueueDraftError("The displayed queue changed before batch authorisation. Nothing was sent; review the updated queue and start again.");
+          return;
         }
+        const authorised = plan.items;
         if (!authorised.length || authorised[0].id !== head.id || authorised[0].content !== head.content) throw new Error("The queued batch could not be authorised against the current FIFO order.");
-        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, items: authorised };
+        autoQueueBatchRef.current = { sessionId, provider: policy.provider, model: policy.model, items: authorised, stopBeforeAttachment: plan.boundary === "attachment" };
         autoQueueRemainingRef.current = authorised.length;
       } else {
         autoQueueBatchRef.current = null;
@@ -3172,6 +3175,10 @@ export function App() {
         } else if (batch.items.length === 0) {
           autoQueueRemainingRef.current = 0;
           autoQueueBatchRef.current = null;
+          if (batch.stopBeforeAttachment) {
+            stopQueueContinuation();
+            setQueueDraftError("Automatic continuation stopped before an attachment. Review the current FIFO head before sending it explicitly.");
+          }
         } else {
           autoQueueRemainingRef.current = batch.items.length;
           window.setTimeout(() => {
@@ -3196,7 +3203,7 @@ export function App() {
                 const next = current.queue?.[0];
                 const authorised = batch.items[0];
                 publishQueuedMessages(current.queue ?? []);
-                if (!next || !authorised || next.id !== authorised.id || next.content !== authorised.content || next.dispatch_state !== "pending" || next.attachment) {
+                if (!matchesPlainQueueHead(next, authorised)) {
                   autoQueueRemainingRef.current = 0;
                   autoQueueBatchRef.current = null;
                   setQueueDraftError("The queue changed after batch authorisation. Nothing further was sent; review the new FIFO head and authorise it separately.");
@@ -7114,13 +7121,13 @@ export function App() {
               <h3>Queued follow-ups <span>{queuedMessages.length}</span></h3>
               <p className="muted">Saved locally in FIFO order. Items remain unsent until you start them. In Strict Free mode only, enabling continuation and starting the FIFO head authorises a foreground batch of up to five unchanged items shown below; every send rechecks current runtime policy and permissions. Edits, reordering, errors, cancellation, provider changes or restart stop the batch. Other modes keep per-message review.</p>
               {(running || sessionLoading || !status.connected) && <p role="status">Queued sending is unavailable while {running ? "a response is active" : sessionLoading ? "the conversation is loading" : "the local backend is disconnected"}. Saved messages remain in the queue.</p>}
-              <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue && !queuedMessages.some((item) => item.attachment)} disabled={queuedMessages.some((item) => item.attachment)} onChange={(event) => {
+              <label><input type="checkbox" aria-label="Continue through this queue after each successful response" checked={autoContinueQueue} disabled={!autoContinueQueue && (Boolean(queuedMessages[0]?.attachment) || queuedMessages[0]?.dispatch_state !== "pending")} onChange={(event) => {
                 const enabled = event.currentTarget.checked;
                 autoContinueQueueRef.current = enabled;
                 setAutoContinueQueue(enabled);
                 if (!enabled) stopQueueContinuation();
-              }} /> After I start the FIFO head, continue through the exact queued messages shown below (up to five, Strict Free only)</label>
-              {queuedMessages.some((item) => item.attachment) && <p className="muted">Automatic continuation is unavailable while this queue contains a Brain note attachment. Open and review each attached note before sending.</p>}
+              }} /> After I start the FIFO head, continue through up to five unchanged plain messages before the first attachment or review boundary (Strict Free only)</label>
+              {queuedMessages.some((item) => item.attachment) && <p className="muted">Automatic continuation stops before an attachment. Open and review each attached item before sending it explicitly.</p>}
               {autoContinueQueue && <button type="button" onClick={stopQueueContinuation}>Stop automatic continuation</button>}
               <ol>{queuedMessages.map((item, index) => <li key={item.id}>
                 <p><strong>{item.dispatch_state === "pending" ? "Ready" : item.dispatch_state === "review" ? "Send outcome needs review" : "Send was in progress; outcome unknown"}</strong> · {item.content}</p>

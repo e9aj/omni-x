@@ -1,0 +1,33 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const source = readFileSync(new URL("./queue-dispatch-plan.ts", import.meta.url), "utf8");
+const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", output)(module, module.exports);
+const { planPlainQueueBatch: plan, matchesPlainQueueHead: matches, samePlainQueuePlan: same } = module.exports;
+const item = (id, extra = {}) => ({ id: String(id), content: `message ${id} `, dispatch_state: "pending", attachment: null, ...extra });
+const first = item(1), second = item(2), attached = item(3, { attachment: { version: 3 } });
+assert.deepEqual(plan([first, second, attached, item(4)]), { items: [
+  { id: first.id, content: first.content }, { id: second.id, content: second.content }], boundary: "attachment" });
+assert.deepEqual(plan([attached, first]), { items: [], boundary: "attachment" });
+assert.equal(plan([first, item(2, { dispatch_state: "review" }), attached]).boundary, "review");
+assert.equal(plan([first, item(2, { dispatch_state: "dispatching" })]).items.length, 1);
+assert.equal(plan(Array.from({ length: 6 }, (_, index) => item(index))).boundary, "limit");
+assert.equal(plan(Array.from({ length: 6 }, (_, index) => item(index))).items.length, 5);
+assert.equal(plan([first, second]).boundary, "end");
+assert.equal(matches(first, plan([first]).items[0]), true);
+assert.equal(matches({ ...first, content: first.content.trim() }, first), false);
+assert.equal(matches({ ...first, attachment: {} }, first), false);
+assert.equal(matches({ ...first, dispatch_state: "review" }, first), false);
+assert.equal(matches(second, first), false);
+assert.equal(matches(undefined, first), false);
+assert.equal(same(plan([first, second, attached]), plan([first, second, attached])), true);
+assert.equal(same(plan([first, second]), plan([first, { ...second, content: "unseen edit" }])), false);
+assert.equal(same(plan([first, second]), plan([second, first])), false);
+assert.equal(same(plan([first, attached]), plan([first, second, attached])), false);
+assert.throws(() => plan([first, first]));
+assert.throws(() => plan([item(1, { content: " " })]));
+assert.throws(() => plan(Array.from({ length: 51 }, (_, index) => item(index))));
+console.log("FIFO queue dispatch plan checks passed");

@@ -341,11 +341,22 @@ def test_external_activation_uses_exact_validated_bytes_and_host_controls(tmp_pa
     original = manifest_image(DIFFERENTIAL_MANIFEST)
     (internal / "python313.dll").write_bytes(original)
     seen = []
+    file_controls = []
     def host(args, **_kwargs):
+        if args[1:] == ["runtime-actctx-file-control", "minimal"]:
+            file_controls.append("host")
+            assert (internal / "omnix-lpac-minimal.manifest").read_bytes() == diagnostic.MINIMAL_CONTROL_MANIFEST
+            return SimpleNamespace(returncode=1000)
         seen.append((args[1:], (internal / args[2]).read_bytes()))
         return SimpleNamespace(returncode=0 if not args[2].endswith("original.manifest") else 73)
     class Worker:
         def __init__(self, _probe, args, **_kwargs):
+            if args == ("runtime-actctx-file-control", "minimal"):
+                file_controls.append("lpac")
+                assert (internal / "omnix-lpac-minimal.manifest").read_bytes() == diagnostic.MINIMAL_CONTROL_MANIFEST
+                self.file_control = True
+                return
+            self.file_control = False
             assert args[0] == "runtime-actctx-external"
             assert args[1] in {"omnix-lpac-no-controls.manifest", "omnix-lpac-minimal.manifest"}
             self.minimal = args[1] == "omnix-lpac-minimal.manifest"
@@ -354,6 +365,8 @@ def test_external_activation_uses_exact_validated_bytes_and_host_controls(tmp_pa
         def __exit__(self, *_args):
             pass
         def wait(self, _timeout):
+            if self.file_control:
+                return 1011
             return 0 if self.minimal else 71
     monkeypatch.setattr(diagnostic.subprocess, "run", host)
     monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
@@ -368,5 +381,7 @@ def test_external_activation_uses_exact_validated_bytes_and_host_controls(tmp_pa
     assert "host side-by-side configuration failed" in result
     assert "host created, LPAC access denied" in result
     assert "omnix-lpac-minimal.manifest host created, LPAC created" in result
+    assert file_controls == ["host", "lpac"]
+    assert "minimal manifest file/context: host=created lpac=read_allowed default=access_denied explicit_directory=access_denied" in result
     assert list(internal.iterdir()) == [internal / "python313.dll"]
     assert (internal / "python313.dll").read_bytes() == original

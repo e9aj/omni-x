@@ -12,6 +12,7 @@ pub enum ReviewKind {
     MigrationPlan,
     MigrationBatchReceipt,
     MigrationPassagePlan,
+    MigrationCoverage,
     ScreenPngReceipt,
     ScreenRegionReceipt,
 }
@@ -60,6 +61,15 @@ enum Document {
         plan: MigrationPassagePlan,
         sha256: String,
     },
+    #[serde(rename = "omnix-migration-coverage-v1")]
+    MigrationCoverage {
+        source_sha256: String,
+        source_rows: u32,
+        supported: u32,
+        skipped: u32,
+        reason_filter: String,
+        rows: Vec<CoverageRow>,
+    },
     #[serde(rename = "omnix-screen-png-receipt")]
     ScreenPng {
         version: u8,
@@ -74,6 +84,26 @@ enum Document {
         png: ScreenPng,
         regions: Vec<ScreenRegion>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoverageRow {
+    source_row: u32,
+    reason: String,
+}
+
+fn coverage_reason(s: &str) -> bool {
+    matches!(s, "invalid_row" | "unsupported_structure" | "ambiguous_branch" | "no_visible_text")
+}
+
+fn valid_coverage(hash: &str, total: u32, supported: u32, skipped: u32, filter: &str, rows: &[CoverageRow]) -> bool {
+    digest(hash) && total <= 10_000 && supported.checked_add(skipped) == Some(total)
+        && (filter == "all" || coverage_reason(filter)) && rows.len() <= skipped as usize
+        && (filter != "all" || rows.len() == skipped as usize)
+        && rows.iter().all(|row| row.source_row > 0 && row.source_row <= total
+            && coverage_reason(&row.reason) && (filter == "all" || row.reason == filter))
+        && rows.windows(2).all(|pair| pair[0].source_row < pair[1].source_row)
 }
 
 #[derive(Deserialize)]
@@ -379,6 +409,7 @@ fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str),
         ReviewKind::ScreenCheckpoint => 100_000,
         ReviewKind::BackupPlan => 16_384,
         ReviewKind::MigrationBatchReceipt => 32_768,
+        ReviewKind::MigrationCoverage => 2_000_000,
         ReviewKind::ScreenPngReceipt => 2_048,
         ReviewKind::ScreenRegionReceipt => 8_192,
         ReviewKind::Diagnostics | ReviewKind::MigrationPlan | ReviewKind::MigrationPassagePlan => {
@@ -513,6 +544,13 @@ fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str),
             )
         }
         (
+            ReviewKind::MigrationCoverage,
+            Document::MigrationCoverage { source_sha256, source_rows, supported, skipped, reason_filter, rows },
+        ) if valid_coverage(&source_sha256, source_rows, supported, skipped, &reason_filter, &rows) => (
+            "Save reviewed migration coverage as a new JSON",
+            "omnix-migration-coverage.json",
+        ),
+        (
             ReviewKind::MigrationBatchReceipt,
             Document::MigrationBatch {
                 version: 1,
@@ -597,6 +635,31 @@ pub async fn save_reviewed_json(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn migration_coverage_export_checks_fixed_metadata_and_order() {
+        let report = json!({"format":"omnix-migration-coverage-v1", "source_sha256":"a".repeat(64),
+            "source_rows":3,"supported":1,"skipped":2,"reason_filter":"all",
+            "rows":[{"source_row":1,"reason":"invalid_row"},{"source_row":3,"reason":"no_visible_text"}]});
+        assert!(validate(ReviewKind::MigrationCoverage, &report.to_string()).is_ok());
+        for (pointer, value) in [
+            ("/source_sha256", json!("invalid")), ("/supported", json!(2)),
+            ("/reason_filter", json!("invalid_row")), ("/rows/0/source_row", json!(0)),
+            ("/rows/1/source_row", json!(1)), ("/rows/0/reason", json!("source text")),
+        ] {
+            let mut invalid = report.clone();
+            *invalid.pointer_mut(pointer).unwrap() = value;
+            assert!(validate(ReviewKind::MigrationCoverage, &invalid.to_string()).is_err(), "{pointer}");
+        }
+        let mut extra = report.clone();
+        extra["content"] = json!("unexpected");
+        assert!(validate(ReviewKind::MigrationCoverage, &extra.to_string()).is_err());
+        assert!(validate(ReviewKind::MigrationPlan, &report.to_string()).is_err());
+        let mut filtered = report;
+        filtered["reason_filter"] = json!("invalid_row");
+        filtered["rows"] = json!([{"source_row":1,"reason":"invalid_row"}]);
+        assert!(validate(ReviewKind::MigrationCoverage, &filtered.to_string()).is_ok());
+    }
 
     #[test]
     fn accepts_recognised_documents_and_rejects_wrong_kinds_and_extra_fields() {

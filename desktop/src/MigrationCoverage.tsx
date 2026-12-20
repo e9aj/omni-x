@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { saveReviewedJson } from "./save-reviewed-json";
 import { MIGRATION_EXCLUSION_LABELS, migrationCoverageReport, parseMigrationCoverage, truncatedMigrationConversation, type MigrationCoverage as Coverage, type MigrationExclusion } from "./migration-coverage";
 
 const reasonKeys = Object.keys(MIGRATION_EXCLUSION_LABELS) as MigrationExclusion[];
@@ -14,12 +15,17 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
   const [truncatedOffset, setTruncatedOffset] = useState(0);
   const [reason, setReason] = useState<MigrationExclusion | "all">("all");
   const [report, setReport] = useState<{ context: string; reason: MigrationExclusion | "all"; text: string }>();
+  const [consent, setConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const mounted = useRef(false);
   const context = JSON.stringify([path, source]);
   const latest = useRef({ context, disabled });
   latest.current = { context, disabled };
   const generation = useRef(0);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    ++generation.current; setResult(undefined); setReport(undefined); setBusy(false); setNotice(""); setPageOffset(0); setTruncatedOffset(0); setReason("all");
+    ++generation.current; setResult(undefined); setReport(undefined); setConsent(false); setBusy(false); setNotice(""); setPageOffset(0); setTruncatedOffset(0); setReason("all");
     return () => { ++generation.current; };
   }, [context]);
   const current = result?.source_sha256 === source ? result : undefined;
@@ -43,14 +49,15 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
       if (isCurrent()) setNotice("Coverage could not be verified. Reinspect the exact export before retrying. Nothing was imported.");
     } finally { if (ticket === generation.current) setBusy(false); }
   }
-  function download() {
-    if (disabled || !preview || latest.current.context !== context) return;
-    const url = URL.createObjectURL(new Blob([preview.text], { type: "application/json;charset=utf-8" }));
+  async function saveReport() {
+    if (disabled || busy || saveLock.current || !consent || !preview || latest.current.context !== context || latest.current.disabled) return;
+    saveLock.current = true; setSaving(true); setConsent(false);
     try {
-      const link = document.createElement("a");
-      link.href = url; link.download = "omnix-migration-coverage.json"; link.click();
-    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-    setNotice("Coverage report download requested. No source content was included.");
+      const saved = await saveReviewedJson("migration-coverage", preview.text);
+      if (mounted.current && latest.current.context === context) setNotice(saved ? "Reviewed report saved as a new local file." : "Report save cancelled.");
+    } catch {
+      if (mounted.current && latest.current.context === context) setNotice("Report save could not be confirmed. Check the selected location before retrying.");
+    } finally { saveLock.current = false; if (mounted.current) setSaving(false); }
   }
   async function openTruncated(offset: number, index: number) {
     if (disabled || busy || !current || !truncatedPage?.truncated_rows.includes(index) || truncatedPage.offset !== offset) return;
@@ -91,17 +98,18 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
         <label>Export page<select value={page?.offset ?? 0} onChange={(event) => setPageOffset(Number(event.target.value))}>
           {skippedPages.map((item) => <option key={item.offset} value={item.offset}>Page {item.offset / 200 + 1}</option>)}
         </select></label>
-        <label>Skip reason<select value={reason} onChange={(event) => { setReason(event.target.value as MigrationExclusion | "all"); setReport(undefined); }}>
+        <label>Skip reason<select value={reason} onChange={(event) => { setReason(event.target.value as MigrationExclusion | "all"); setReport(undefined); setConsent(false); }}>
           <option value="all">All reasons</option>{reasonKeys.map((key) => <option key={key} value={key}>{MIGRATION_EXCLUSION_LABELS[key]}</option>)}
         </select></label>
         <ul>{page?.skipped_rows.filter((row) => reason === "all" || row.reason === reason).map((row) => <li key={row.index}>
           Source row {row.index + 1} · {MIGRATION_EXCLUSION_LABELS[row.reason]}</li>)}</ul>
         {page && !page.skipped_rows.some((row) => reason === "all" || row.reason === reason) && <p>No rows on this page match the selected reason.</p>}
-        <button type="button" disabled={disabled} onClick={() => { setReport({ context, reason, text: migrationCoverageReport(current, reason) }); }}>
+        <button type="button" disabled={disabled || saving} onClick={() => { setConsent(false); setReport({ context, reason, text: migrationCoverageReport(current, reason) }); }}>
           Preview skipped-row report for this reason filter</button>
         {preview && <><label>Exact report for all pages<textarea className="document-preview" readOnly value={preview.text} /></label>
-          <button type="button" disabled={disabled} onClick={download}>Download reviewed coverage report</button>
-          <button type="button" onClick={() => setReport(undefined)}>Discard report preview</button></>}
+          <label className="checkbox-row"><input type="checkbox" checked={consent} disabled={disabled || saving} onChange={event => setConsent(event.target.checked)} /> I reviewed the source fingerprint and row metadata.</label>
+          <button type="button" disabled={disabled || saving || !consent} onClick={() => void saveReport()}>Save reviewed coverage report as a new file</button>
+          <button type="button" disabled={saving} onClick={() => { setReport(undefined); setConsent(false); }}>Discard report preview</button></>}
       </>}
       {current.pages.some((page) => page.rows > page.supported) && <details>
         <summary>Pages with skipped rows</summary>

@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -72,7 +73,10 @@ def test_detached_cli_handoff_runs_without_foreground_cancellation(tmp_path):
     (data / "config.json").write_text(json.dumps(asdict(settings)), encoding="utf-8")
     allowed = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
-    env.update({"OMNIX_DATA_DIR": str(data), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "APPDATA": str(tmp_path)})
+    # Child processes must exercise this checkout even when an editable install
+    # points to a different checkout. Do not inherit the caller's Python path.
+    env.update({"OMNIX_DATA_DIR": str(data), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+                "APPDATA": str(tmp_path), "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
     result = subprocess.run([sys.executable, "-m", "omnix.cli", "background", "run", "fixture"],
                             env=env, capture_output=True, text=True, timeout=30, check=True)
     job = result.stdout.strip().split("Job: ")[-1].strip()

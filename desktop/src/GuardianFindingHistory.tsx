@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import GuardianRetestInspection from "./GuardianRetestInspection";
 import GuardianRiskInspection from "./GuardianRiskInspection";
 import GuardianPlanInspection from "./GuardianPlanInspection";
+import GuardianRetestComparison from "./GuardianRetestComparison";
 import { FINDING_HISTORY_LABELS, parseFindingHistory, type FindingHistoryPage } from "./guardian-finding-history";
 
 export default function GuardianFindingHistory({ assessmentId, findingId, updated, disabled }: {
@@ -29,6 +30,8 @@ export default function GuardianFindingHistory({ assessmentId, findingId, update
     <p className="muted">Saved decisions only. Owner notes and evidence text are omitted. These events do not independently verify a fix.</p>
     {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load finding history</button>}
     {page && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
+      <GuardianRetestComparison assessmentId={assessmentId} findingId={findingId} updated={updated}
+        events={events} disabled={disabled || busy} />
       {events.length ? <ol>{events.map((event) => <li key={event.id}>
         {new Date(event.created * 1000).toLocaleString()} · {FINDING_HISTORY_LABELS[event.kind]}
         {event.state && ` · ${event.state.replaceAll("_", " ")}`}

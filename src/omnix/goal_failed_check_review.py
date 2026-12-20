@@ -107,3 +107,38 @@ def goal_failed_check_review(store, ident, body):
         goal = store.reject_goal_step(ident, snapshot["step_index"], body["step_id"], body["job_id"], reason,
                                       _check_review_sha256=snapshot["review_sha256"])
         return {"goal": goal, "task_id": None, "continued": False}
+
+
+def pause_sensitive_check(store, ident, step_id, job_id, result_sha256):
+    """Pause a matched check whose evidence cannot safely be retained."""
+    import time
+    from .store import _valid_goal_checkpoint_shape, _LEARNING_SECRET_MARKERS
+
+    with store._lock, store.db:
+        store.db.execute("BEGIN IMMEDIATE")
+        row = store.db.execute("SELECT state,current_step,steps_json,acceptance_json FROM goals WHERE id=?", (ident,)).fetchone()
+        if not row or row["state"] != "active":
+            return None
+        steps, criteria, index = json.loads(row["steps_json"]), json.loads(row["acceptance_json"]), row["current_step"]
+        if not _valid_goal_checkpoint_shape(steps, criteria, index):
+            return None
+        step = steps[index]
+        config = step.get("automatic_json_check")
+        if (step.get("id") != step_id or step.get("job_id") != job_id or step.get("state") != "completed"
+                or not isinstance(config, dict) or config.get("criterion_id") != step["criterion_ids"][0]):
+            return None
+        job = store.db.execute("SELECT state,parent_job_id,policy_json,result FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not job or job["state"] != "completed" or job["parent_job_id"] is not None or not isinstance(job["result"], str):
+            return None
+        policy = json.loads(job["policy_json"] or "{}")
+        result = job["result"]
+        if (not isinstance(policy, dict) or policy.get("goal_id") != ident or policy.get("goal_step_id") != step_id
+                or hashlib.sha256(result.encode()).hexdigest() != result_sha256
+                or not _LEARNING_SECRET_MARKERS.search(result[:500])
+                or configured_goal_json_check(result, config) != "matched"):
+            return None
+        now = time.time()
+        store.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, ident))
+        store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_sensitive_evidence_paused',?,?)",
+                         (ident, f"Milestone {index + 1} evidence cannot be retained safely; owner review required", now))
+    return store.get_goal(ident)

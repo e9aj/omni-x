@@ -183,3 +183,24 @@ def test_configure_endpoint_requires_auth_and_rejects_extra_fields(monkeypatch, 
         assert server.tasks.store.jobs(10) == []
     finally:
         server.shutdown(); thread.join(timeout=5); server.server_close()
+
+
+def test_matched_sensitive_result_pauses_without_retaining_evidence(tmp_path, monkeypatch):
+    store = Store(tmp_path / "sensitive.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal = configure(store, store.create_goal("Review local outputs", [CRITERION, "Review status"]))
+        _, settled = completed_first(store, service, goal, '{"status":"ready","note":"api_key=synthetic-secret"}')
+        assert service._queue_goal_cursor_if_ready(settled) is None
+        current = store.get_goal(goal["id"])
+        assert current["state"] == "paused" and current["current_step"] == 0
+        assert current["steps"][0]["state"] == "completed"
+        assert "result_binding" not in current["steps"][0]
+        events = store.goal_history(goal["id"])
+        assert sum(e["kind"] == "goal_sensitive_evidence_paused" for e in events) == 1
+        assert all("synthetic-secret" not in e["detail"] for e in events)
+        assert service._queue_goal_cursor_if_ready(current) is None
+        assert len(store.jobs()) == 1
+    finally:
+        service.close(); store.db.close()

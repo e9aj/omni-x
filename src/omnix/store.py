@@ -2488,7 +2488,8 @@ class Store:
                 return pause_failed_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode()).hexdigest())
             excerpt = result[:500]
             if _LEARNING_SECRET_MARKERS.search(excerpt):
-                return None
+                from .goal_failed_check_review import pause_sensitive_check
+                return pause_sensitive_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode("utf-8")).hexdigest())
             digest = hashlib.sha256(result.encode("utf-8")).hexdigest()
             return self.accept_goal_step(ident, index, "Owner-configured content check matched the saved result. This verifies result content only.",
                 step["criterion_ids"], expected_step_id=step["id"], expected_job_id=step["job_id"],

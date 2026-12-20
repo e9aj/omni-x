@@ -241,6 +241,8 @@ class ModelClient:
             raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
         if self.provider.name == "nemotron-local" and self.settings.allow_paid is not True:
             raise ProviderError("Local Nemotron inference requires explicit paid-use authorisation because the service may forward requests")
+        if self.settings.mode == "FREE" and not verified_zero_price_route(self.provider.name, self.settings.model, self.settings):
+            raise ProviderError("Strict Free mode blocks this provider because zero-cost eligibility is not verified")
 
     def _require_local_nemotron_transport(self, url: str, headers: dict[str, str], body=None) -> None:
         if self.provider.name != "nemotron-local":
@@ -269,6 +271,8 @@ class ModelClient:
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
                  parameters: dict[str, Any] | None = None) -> dict[str, Any]:
+        if self.settings.mode == "FREE":
+            self._require_inference_admission()
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
             raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":
@@ -301,6 +305,8 @@ class ModelClient:
         No retry is attempted here: replaying a partially displayed response can
         duplicate output or actions. The runtime still owns all tool dispatch.
         """
+        if self.settings.mode == "FREE":
+            self._require_inference_admission()
         if tools and not supports_tool_calling(self.provider.name, self.settings.model):
             raise ProviderError("tool calling is not documented for this NVIDIA NIM model; request was not sent")
         if self.provider.kind == "chatgpt":

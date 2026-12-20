@@ -1,4 +1,4 @@
-"""Hosted-only synthetic access checks for the actual suspended worker token.
+"""Synthetic access checks for the actual suspended worker token.
 
 No real file, process or credential security descriptor is read or modified.
 These checks supplement the native fixture and do not prove network isolation.
@@ -11,6 +11,7 @@ import re
 
 _RIGHTS = (("file_read", 0x0001), ("file_write", 0x0002),
            ("process_create_thread", 0x0002), ("process_vm_write", 0x0020))
+REQUIRED_TOKEN_BOUNDARIES = tuple(name for name, _right in _RIGHTS)
 
 
 def _verify_fixed_rights(allows, host_token, worker_token) -> tuple[str, ...]:
@@ -18,7 +19,7 @@ def _verify_fixed_rights(allows, host_token, worker_token) -> tuple[str, ...]:
     for _name, right in _RIGHTS:
         if not allows(host_token, right) or allows(worker_token, right):
             raise RuntimeError("synthetic worker token boundary unverified")
-    return tuple(name for name, _right in _RIGHTS)
+    return REQUIRED_TOKEN_BOUNDARIES
 
 
 def probe_worker_token(process, kernel, advapi, mapping_type) -> tuple[str, ...]:

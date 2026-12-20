@@ -37,6 +37,7 @@ def test_verified_product_launch_uses_protected_staging(monkeypatch, tmp_path):
     monkeypatch.setattr(worker.LpacWorker, "_stage_onedir", lambda self, source: calls.append(("bundle", source)))
     monkeypatch.setattr(worker.LpacWorker, "_launch", lambda self, path, *_args: calls.append(("launch", path)))
     instance = worker.LpacWorker(executable, stage_bundle=True, product_runtime=True)
+    assert instance._capture_token_boundaries is True
     assert instance._runtime_stage_root == protected and instance._stage_root == protected
     assert calls == [("verify", bundle), ("protect", profile.parents[2]), ("file", protected / executable.name),
                      ("bundle", bundle / "_internal"), ("launch", str(protected / executable.name))]

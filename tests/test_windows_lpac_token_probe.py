@@ -35,6 +35,57 @@ def test_capture_cannot_run_without_hosted_immutable_gate(tmp_path, monkeypatch)
         LpacWorker("unused.exe", capture_token_boundaries=1)
 
 
+@pytest.mark.parametrize("result", [(), ("file_read",), None, "invalid", RuntimeError("private error")])
+def test_suspended_worker_never_resumes_without_complete_token_evidence(monkeypatch, tmp_path, result):
+    from omnix import windows_lpac_token_probe as token
+    from omnix import windows_lpac_worker as worker
+
+    events = []
+
+    class Kernel:
+        def InitializeProcThreadAttributeList(self, storage, _count, _flags, size):
+            size._obj.value = 128
+            return True
+
+        def UpdateProcThreadAttribute(self, *_args):
+            return True
+
+        def CreateProcessW(self, *_args):
+            events.append("suspended")
+            return True
+
+        def DeleteProcThreadAttributeList(self, *_args):
+            events.append("attributes_closed")
+
+        def ResumeThread(self, *_args):
+            pytest.fail("Unverified worker was resumed")
+
+        def CreateJobObjectW(self, *_args):
+            pytest.fail("Unverified worker reached job setup")
+
+    def probe(*_args):
+        events.append("token_checked")
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(worker, "_verified_lpac_token", lambda *_args: None)
+    monkeypatch.setattr(worker, "_system_directories", lambda *_args: (tmp_path, tmp_path / "System32"))
+    monkeypatch.setattr(token, "probe_worker_token", probe)
+    instance = LpacWorker.__new__(LpacWorker)
+    instance._kernel = Kernel()
+    instance._advapi = object()
+    instance._sid = c_void_p(1)
+    instance._process = worker._ProcessInformation()
+    instance._capture_token_boundaries = True
+    instance._runtime_stage_root = None
+    instance._folder = tmp_path
+    with pytest.raises(worker.ImmutableRuntimeError) as error:
+        instance._launch("synthetic.exe", (), None)
+    assert error.value.category == "token_boundary"
+    assert events == ["suspended", "token_checked", "attributes_closed"]
+
+
 @pytest.mark.parametrize("failure", [None, "host_denied", "worker_allowed", "access_error"])
 def test_native_token_probe_controls_and_handle_cleanup_without_windows_calls(monkeypatch, failure):
     from omnix import windows_lpac_runtime_stage

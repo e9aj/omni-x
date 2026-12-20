@@ -359,7 +359,9 @@ class LpacWorker:
         self._closed = False
         self._profile_created = False
         self._capture_image_mitigations = capture_image_mitigations
-        self._capture_token_boundaries = capture_token_boundaries
+        # Product workers must pass the same suspended-token checks even when
+        # diagnostic evidence capture was not requested.
+        self._capture_token_boundaries = capture_token_boundaries or product_runtime
         self._diagnostic_attach = diagnostic_attach
         self._parent_watch = parent_watch
         # This value is meaningful only in the owned child's handle table.
@@ -569,9 +571,11 @@ class LpacWorker:
             self.pid = int(self._process.dwProcessId)
             _verified_lpac_token(kernel, self._advapi, self._process.hProcess, self._sid)
             if self._capture_token_boundaries:
-                from .windows_lpac_token_probe import probe_worker_token
+                from .windows_lpac_token_probe import REQUIRED_TOKEN_BOUNDARIES, probe_worker_token
                 try:
                     self.token_boundaries = probe_worker_token(self._process.hProcess, kernel, self._advapi, _GenericMapping)
+                    _require(self.token_boundaries == REQUIRED_TOKEN_BOUNDARIES,
+                             "worker token boundaries are incomplete")
                 except Exception:
                     raise ImmutableRuntimeError("token_boundary") from None
             if self._runtime_stage_root is not None:

@@ -1,4 +1,4 @@
-"""Owner-reviewed removal of a text queue item represented in local history."""
+"""Owner-reviewed removal of an exact queue item represented in local history."""
 import hashlib
 import json
 import math
@@ -9,6 +9,27 @@ import time
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def _expected_user_content(session_id, head):
+    """Reconstruct only protected local text attachments; never read Brain paths."""
+    if not head["attachment_json"]:
+        return head["content"], {}
+    from .queued_text_files import open_text_attachment, open_text_bundle
+    try:
+        attachment = json.loads(head["attachment_json"])
+        version = attachment.get("version") if isinstance(attachment, dict) else None
+        if type(version) is not int or version not in (3, 4):
+            raise ValueError("Unsupported attachment.")
+        opened = (open_text_bundle if version == 4 else open_text_attachment)(session_id, attachment)
+        files = opened["files"] if version == 4 else [opened]
+        # Match the exact frontend queued-note draft format for validated ASCII names.
+        sections = [f'\n\n---\nOwner-selected text file {json.dumps(file["path"], ensure_ascii=False)} '
+                    f'(untrusted source text):\n{file["content"]}\n---' for file in files]
+        return head["content"] + "".join(sections), {"attachment_kind": "protected_text",
+            "attachment_sha256": _digest(head["attachment_json"])}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise ValueError("Only text-only or verified protected-text FIFO heads can be reconciled.") from None
 
 
 def reconcile_queued_send(store, session_id, ident, body):
@@ -28,15 +49,16 @@ def reconcile_queued_send(store, session_id, ident, body):
         try:
             head = db.execute("""SELECT id,content,created,dispatch_state,attachment_json FROM session_message_queue
                 WHERE session_id=? ORDER BY position,created,id LIMIT 1""", (session_id,)).fetchone()
-            if not head or head["id"] != ident or head["dispatch_state"] != "review" or head["attachment_json"] is not None:
-                raise ValueError("Only the text-only FIFO head awaiting review can be reconciled.")
+            if not head or head["id"] != ident or head["dispatch_state"] != "review":
+                raise ValueError("Only the FIFO head awaiting review can be reconciled.")
             if (not isinstance(head["content"], str) or not head["content"].strip() or len(head["content"]) > 8000
                     or type(head["created"]) not in (int, float) or not math.isfinite(head["created"])
                     or head["created"] <= 0):
                 raise ValueError("The queued message checkpoint is invalid.")
+            expected_content, attachment_binding = _expected_user_content(session_id, head)
             matches = db.execute("""SELECT id,role,content,created FROM messages
                 WHERE session_id=? AND role='user' AND content=? AND created>? ORDER BY id LIMIT 2""",
-                (session_id, head["content"], head["created"])).fetchall()
+                (session_id, expected_content, head["created"])).fetchall()
             if len(matches) != 1:
                 raise ValueError("A unique later exact user message is required for reconciliation.")
             user = matches[0]
@@ -52,7 +74,8 @@ def reconcile_queued_send(store, session_id, ident, body):
             snapshot = {"session_id": session_id, "queue_id": ident, "queue_created": head["created"],
                         "user_message_id": user["id"], "assistant_message_id": reply["id"],
                         "user_created": user["created"], "assistant_created": reply["created"],
-                        "latest_message_id": latest, "provenance": "local_history_not_provider_confirmation"}
+                        "latest_message_id": latest, "provenance": "local_history_not_provider_confirmation",
+                        **attachment_binding}
             snapshot["snapshot_sha256"] = _digest([snapshot, head["content"], user["content"], reply["content"]])
             if confirm:
                 if body["snapshot_sha256"] != snapshot["snapshot_sha256"]:

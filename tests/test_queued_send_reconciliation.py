@@ -1,11 +1,13 @@
 """Interrupted queue reconciliation never sends or duplicates a message."""
 import json
+import hashlib
 import threading
 
 import pytest
 
 from omnix.queued_send_reconciliation import reconcile_queued_send
 from omnix.store import Store
+from omnix.queued_text_files import seal_text_attachment, seal_text_bundle
 
 
 def queued_review(store):
@@ -110,5 +112,47 @@ def test_reply_must_immediately_follow_exact_user(tmp_path):
                              (item["created"] + 1, session))
         with pytest.raises(ValueError, match="immediately"):
             reconcile_queued_send(store, session, item["id"], {"action": "preview"})
+    finally:
+        store.db.close()
+
+
+@pytest.mark.parametrize("bundle", [False, True])
+def test_protected_attachment_reconciliation_binds_full_draft_and_ciphertext(tmp_path, monkeypatch, bundle):
+    monkeypatch.setenv("OMNIX_MASTER_KEY", "synthetic-reconciliation-key")
+    monkeypatch.setattr("omnix.queued_text_files.secrets._dpapi_protect", lambda _data: None)
+    monkeypatch.setattr("omnix.queued_text_files.secrets._is_windows", lambda: False)
+    store = Store(tmp_path / "attached.sqlite")
+    try:
+        session = store.new_session("Fixture")
+        def file(name, text):
+            return {"name": name, "content": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+        files = [file("first.md", "Synthetic α\r\ntext"), file("second.txt", "Second fixture")]
+        seal = lambda: seal_text_bundle(session, files) if bundle else seal_text_attachment(session, files[0])
+        item = store.add_queued_message(session, "Review", seal())
+        store.claim_queued_message(session, item["id"], "Review", expected_attachment=item["attachment"])
+        store.mark_queued_message_for_review(session, item["id"])
+        draft = "Review" + "".join(f'\n\n---\nOwner-selected text file {json.dumps(f["name"])} '
+            f'(untrusted source text):\n{f["content"]}\n---' for f in (files if bundle else files[:1]))
+        store.add_message(session, "user", "Review")
+        store.add_message(session, "assistant", "Unrelated")
+        with pytest.raises(ValueError, match="unique"):
+            reconcile_queued_send(store, session, item["id"], {"action": "preview"})
+        store.add_message(session, "user", draft)
+        store.add_message(session, "assistant", "Synthetic response")
+        with store.db:
+            store.db.execute("UPDATE messages SET created=? WHERE session_id=?", (item["created"] + 1, session))
+        preview = reconcile_queued_send(store, session, item["id"], {"action": "preview"})["snapshot"]
+        assert preview["attachment_kind"] == "protected_text" and len(preview["attachment_sha256"]) == 64
+        assert "Synthetic" not in json.dumps(preview)
+        body = {"action": "confirm", "confirmed": True, "snapshot_sha256": preview["snapshot_sha256"]}
+        # Re-sealing identical content changes the protected checkpoint.
+        with store.db:
+            store.db.execute("UPDATE session_message_queue SET attachment_json=? WHERE id=?",
+                             (json.dumps(seal(), sort_keys=True), item["id"]))
+        with pytest.raises(ValueError, match="changed"):
+            reconcile_queued_send(store, session, item["id"], body)
+        preview = reconcile_queued_send(store, session, item["id"], {"action": "preview"})["snapshot"]
+        assert reconcile_queued_send(store, session, item["id"], body | {"snapshot_sha256": preview["snapshot_sha256"]})["removed"]
+        assert not store.queued_messages(session) and len(store.messages(session)) == 4
     finally:
         store.db.close()

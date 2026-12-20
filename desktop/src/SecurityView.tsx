@@ -21,6 +21,7 @@ import { GuardianTaskDraft } from "./GuardianTaskDraft";
 import GuardianWorklistTaskDraft from "./GuardianWorklistTaskDraft";
 import { GuardianRetestNote } from "./GuardianRetestNote";
 import GuardianRiskQueue from "./GuardianRiskQueue";
+import GuardianRemediationQueue from "./GuardianRemediationQueue";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -266,6 +267,13 @@ export default function SecurityView({
               <GuardianRiskQueue assessments={securityAssessments} selectedId={securityAssessmentId}
                 disabled={!status.connected || securityBusy} onRefresh={() => refreshSecurityAssessments()}
                 onFocus={focusSecurityFinding} onSelect={(id) => {
+                  setSecurityAssessmentId(id); setSecurityReportPreview(null); setSecurityWorklist(null);
+                  setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null);
+                  setSecurityClosureAcknowledged(false); setSecurityRenewalNote("");
+                  setSecurityRenewalExpiry(""); setSecurityRenewalAcknowledged(false);
+                }} />
+              <GuardianRemediationQueue assessments={securityAssessments} selectedId={securityAssessmentId}
+                disabled={!status.connected || securityBusy} onFocus={focusSecurityFinding} onSelect={(id) => {
                   setSecurityAssessmentId(id); setSecurityReportPreview(null); setSecurityWorklist(null);
                   setSecurityComparison(null); setSecuritySarifPreview(null); setSecurityClosureReview(null);
                   setSecurityClosureAcknowledged(false); setSecurityRenewalNote("");

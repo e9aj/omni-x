@@ -4,3 +4,5 @@ export {
   exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest,
   meetingRecordMatchesReview, renderMeetingRecord,
 } from "./meeting-record";
+
+export { extractExplicitMeetingActions } from "./meeting-explicit-actions";

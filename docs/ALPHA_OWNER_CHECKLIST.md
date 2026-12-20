@@ -144,3 +144,9 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - [ ] Review and restart a queue with two or three protected local text files. Confirm order and exact content before sending. Check a reviewed cross-page migration draft remains unsaved in Studio.
 - [ ] Save a Screen PNG and its optional receipt. Reopen both after restart, then alter a synthetic copy and confirm the comparison rejects it.
 - [ ] Record fresh and reused profile timings and OS-cold conditions separately. Require actual packaged worker filesystem, network, process and credential denial evidence before enabling restricted execution.
+
+### 20 December 2026 - additional acceptance checks
+
+On the exact candidate, verify a failed Goal content check pauses without dispatch and a settled specialist tree advances only under its configured evidence check. Review long visible migration fragments and confirm hidden branches remain excluded. Check a selected PNG region containing both opaque-black and non-black pixels. Confirm Guardian rejects fix closure after a failed or stale structured retest, even after a new note.
+
+Require actual packaged provider and Guardian boundary tests and comparable cold/warm input measurements before enabling restricted execution or claiming the three-second target. No release is approved.

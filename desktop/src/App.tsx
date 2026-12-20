@@ -14,7 +14,7 @@ import type { WorkforceOutcomeReview } from "./workforce-outcome-review";
 import { listen } from "@tauri-apps/api/event";
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import logo from "./assets/website-logo-256.png";
-import { analyseWritingSample, normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
+import { normaliseWritingStyleProfile, toBackendWritingStyleProfile, WritingStyleObservation, WritingStyleProfile } from "./writing-style";
 import type { StudioMatrixCriterion } from "./studio-matrix";
 import { exactStudioNoteReadback, studioDestinationAvailable, studioNoteDigest, UnconfirmedStudioNote } from "./studio-save-recovery";
 import { matrixDestinationAvailable, readMatrixRecovery, replaceMatrixRecovery } from "./studio-matrix-recovery";
@@ -314,28 +314,6 @@ const voiceCapabilityLabels: Record<keyof VoiceCapabilities, string> = {
   audio_devices: "Audio support", local_stt: "Dictation engine", local_tts: "Speech engine",
   remote_upload: "Remote upload", wake_word: "Wake word",
 };
-function extractExplicitMeetingActions(transcript: string): string[] {
-  if (typeof transcript !== "string" || transcript.length > 20_000) return [];
-  const actions: string[] = [];
-  const seen = new Set<string>();
-  let inActionsSection = false;
-  for (const rawLine of transcript.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (/^#{0,3}\s*(?:action items|actions)\s*:?\s*$/i.test(line)) { inActionsSection = true; continue; }
-    if (inActionsSection && /^#{1,3}\s+/.test(line)) { inActionsSection = false; }
-    const labelled = /^action\s*:\s*(.+)$/i.exec(line);
-    const listed = inActionsSection ? /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/.exec(rawLine) : null;
-    if (inActionsSection && line && !listed && !labelled) inActionsSection = false;
-    const candidate = (labelled?.[1] ?? listed?.[1] ?? "").trim();
-    if (!candidate || candidate.length > 500) continue;
-    const key = candidate.toLocaleLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    actions.push(candidate);
-    if (actions.length >= 12) break;
-  }
-  return actions;
-}
 const WORKFLOW_RUN_RECEIPT_TTL_SECONDS = 60;
 type WorkflowNode = {
   id: string;
@@ -542,6 +520,8 @@ export function App() {
   const [workspaceProfileImportOpen, setWorkspaceProfileImportOpen] = useState(false);
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
   const [writingSample, setWritingSample] = useState("");
+  const writingSampleRef = useRef(writingSample);
+  writingSampleRef.current = writingSample;
   const [writingStyleObservation, setWritingStyleObservation] = useState<WritingStyleObservation>();
   const [writingStyleChoice, setWritingStyleChoice] = useState<ProfilePreferences["communication"]>("balanced");
   const [writingStyleDraft, setWritingStyleDraft] = useState<WritingStyleProfile>();
@@ -3348,15 +3328,19 @@ export function App() {
     setProfile((current) => ({ ...current, [key]: value }));
   }
 
-  function learnCommunicationPreference() {
+  async function learnCommunicationPreference() {
+    const sample = writingSample;
     try {
-      const observation = analyseWritingSample(writingSample);
+      const { analyseWritingSample } = await import("./writing-style-analysis");
+      if (writingSampleRef.current !== sample) return;
+      const observation = analyseWritingSample(sample);
       setWritingStyleObservation(observation);
       setWritingStyleChoice(observation.recommendation);
       setWritingStyleDraft(observation.profile);
       setWritingStyleError("");
       setWritingSample("");
     } catch (error) {
+      if (writingSampleRef.current !== sample) return;
       setWritingStyleError(String(error));
       setWritingStyleObservation(undefined);
     }
@@ -4908,7 +4892,8 @@ export function App() {
     navigateTo("Chat", "Chat");
   }
   function reviewMeetingActions() {
-    const actions = extractExplicitMeetingActions(voiceText.trim());
+    if (!voiceMeetingTools) return;
+    const actions = voiceMeetingTools.extractExplicitMeetingActions(voiceText.trim());
     setVoiceActions(actions);
     setVoiceActionStatus(actions.length
       ? `Found ${actions.length} explicitly labelled action${actions.length === 1 ? "" : "s"}. Review the text before preparing a task.`
@@ -7402,7 +7387,7 @@ export function App() {
             <section className="candidate voice-action-tasks" aria-label="Prepare meeting actions as task drafts">
               <h3>Prepare reviewed actions as tasks</h3>
               <p className="muted">This local scan recognises only lines labelled “Action:” or bullets under an “Actions:” heading; it does not ask AI to infer commitments. Review or edit the untrusted action text, then prepare it in Task Queue. It remains an unsent draft until you choose Queue task.</p>
-              <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingActions}>Find explicitly labelled actions</button>
+              <button type="button" disabled={!voiceMeetingTools || !voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingActions}>Find explicitly labelled actions</button>
               {voiceActions.length > 0 && <>
                 <label>Review extracted actions, one per line<textarea aria-label="Review extracted meeting actions" rows={Math.min(6, voiceActions.length)} maxLength={6000} value={voiceActions.join("\n")} onChange={(event) => { setVoiceActions(event.target.value.split(/\r?\n/).slice(0, 12).map((line) => line.slice(0, 500))); setVoiceActionStatus("Edited actions remain untrusted source text. Review them again before preparing any task."); }} /></label>
                 <div className="voice-action-list">{voiceActions.map((action, index) => action.trim() && <article className="candidate" key={`meeting-action-${index}`}><strong>Action {index + 1}</strong><span>{action.trim()}</span><button type="button" aria-label={`Prepare meeting action ${index + 1} as task draft`} disabled={action.trim().length > 500} onClick={() => prepareMeetingActionTask(action, index)}>Prepare task draft</button></article>)}</div>

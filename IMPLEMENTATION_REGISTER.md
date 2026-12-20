@@ -1076,3 +1076,9 @@ Small route sets now use scoped evidence for initial and tool ranking as well as
 Route ranking now queries only selected model records in a single indexed SQLite query for larger bounded sets. Small sets retain individual indexed reads and each tool attempt still rechecks its own current evidence. Focused routing, task binding and batch tests passed.
 
 The [synthetic benchmark](scripts/benchmark_routing_health_lookup.py) measured 37.913 ms for a full catalogue, 2.520 ms for individual reads and 1.622 ms for one batch selecting 500 of 20,000 models. Results matched across all methods. These local medians cover ten alternating samples and do not measure provider latency.
+
+### 20 December 2026 - governed recovery and startup deferral
+
+The 4b9bd1f and 64f852d Goal changes pause failed configured checks and reconcile exact settled specialist trees. Failed, cancelled or unverifiable trees require review. Guardian closure now requires a passing structured retest after the current plan approval when a structured retest exists. The migration reader supports bounded visible-message fragments with fresh source verification, and Screen can check opaque-black pixels in user-selected PNG regions. These checks do not establish that all private information was removed.
+
+Voice action parsing and writing-sample analysis now load on demand. Paired local production builds measured initial JavaScript at 732,970 versus 731,356 bytes, or 206,635 versus 205,858 bytes with Python gzip. This measures assets only and does not establish a WebView2 startup improvement. Focused tests, typecheck and build passed.

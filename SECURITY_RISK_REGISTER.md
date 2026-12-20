@@ -608,3 +608,9 @@ P0-05 remains high and open. [Windows run 50581018955](https://github.com/e9aj/o
 P0-06 remains open. Hosted fresh-profile input medians and a separate slow builder observation cannot establish OS-cold startup or antivirus causation. No benchmark conditions were relaxed.
 
 Workforce Brain sharing requires local review and route/source rechecks; external specialist connections are blocked for these runs. Queue bundles retain per-file protection, session binding, ordered metadata review and fresh dispatch checks. These changes do not authorise new external access or spending.
+
+### 20 December 2026 - latest boundary evidence
+
+High risk remains for production LPAC worker isolation. The 37e204b trace showed a caught or potentially fatal ctypes load error; the af52f29 hosted-only diagnostic distinguishes bounded final tracebacks from earlier caught failures. No production runtime, ACL, network or process restrictions were relaxed. Restricted execution remains disabled. Controlled worker boundary proof and exact-head Windows acceptance remain open.
+
+Guardian fix closure now rejects failed, inconclusive or pre-approval structured retests even if a new free-text verification note was recorded. Focused local regressions passed. Owner-attested retests and pixel checks remain unverified evidence.

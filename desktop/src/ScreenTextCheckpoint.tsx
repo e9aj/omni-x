@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createScreenTextCheckpoint, readScreenTextCheckpoint, SCREEN_CHECKPOINT_MAX_BYTES, type ScreenTextCheckpoint } from "./screen-text-checkpoint";
 import ScreenRecoveredTextReview from "./ScreenRecoveredTextReview";
 import type { RecoveredScreenChatReview } from "./screen-recovered-chat";
+import { saveReviewedJson } from "./save-reviewed-json";
 
 export default function ScreenTextCheckpointReview({ text, disabled, saveDisabled, chatDisabled, onStage, onSave, onChat }: {
   text: string; disabled: boolean; saveDisabled: boolean; onStage: (content: string, title: string) => boolean;
@@ -16,8 +17,11 @@ export default function ScreenTextCheckpointReview({ text, disabled, saveDisable
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
+  const exportInFlight = useRef(false);
   const currentText = useRef(text);
+  const currentDisabled = useRef(disabled);
   currentText.current = text;
+  currentDisabled.current = disabled;
   useEffect(() => () => { generation.current++; }, []);
   useEffect(() => { setExported(null); setExportConsent(false); }, [text]);
 
@@ -28,7 +32,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, saveDisable
     try {
       const checkpoint = await createScreenTextCheckpoint(text);
       if (ticket !== generation.current || currentText.current !== text) return;
-      setExported(checkpoint); setNotice("Review the exact text before downloading the checkpoint.");
+      setExported(checkpoint); setNotice("Review the exact text before saving the checkpoint.");
     } catch (error) {
       if (ticket === generation.current) setNotice(error instanceof Error ? error.message : "Checkpoint could not be prepared.");
     } finally { if (ticket === generation.current) setBusy(false); }
@@ -51,13 +55,23 @@ export default function ScreenTextCheckpointReview({ text, disabled, saveDisable
     } finally { if (ticket === generation.current) setBusy(false); }
   }
 
-  function download() {
-    if (disabled || !exported || !exportConsent || exported.text !== currentText.current) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: "application/json;charset=utf-8" }));
+  async function saveCheckpoint() {
+    if (currentDisabled.current || exportInFlight.current || !exported || !exportConsent || exported.text !== currentText.current) return;
+    const ticket = ++generation.current;
+    const selected = exported;
+    exportInFlight.current = true;
+    setBusy(true); setNotice("");
     try {
-      const link = document.createElement("a"); link.href = url; link.download = "omnix-screen-text-checkpoint.json"; link.click();
-      setNotice("Local checkpoint download requested. Check your chosen download location.");
-    } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); setExportConsent(false); }
+      const saved = await saveReviewedJson("screen-checkpoint", JSON.stringify(selected, null, 2));
+      if (ticket !== generation.current) return;
+      if (saved) setExported(null);
+      setNotice(saved ? "The reviewed checkpoint was saved to a new local file." : "Checkpoint save cancelled. Nothing was written.");
+    } catch (error) {
+      if (ticket === generation.current) setNotice(error instanceof Error ? error.message : "Checkpoint save could not be confirmed.");
+    } finally {
+      exportInFlight.current = false;
+      if (ticket === generation.current) { setBusy(false); setExportConsent(false); }
+    }
   }
 
   return <details className="candidate">
@@ -69,7 +83,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, saveDisable
       {exported && exported.text === text && <>
         <label>Exact checkpoint text<textarea className="document-preview" readOnly value={exported.text} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={exportConsent} onChange={(event) => setExportConsent(event.target.checked)} /> I reviewed the entire text and intend to save it unencrypted.</label>
-        <button type="button" disabled={!exportConsent} onClick={download}>Download reviewed text checkpoint</button>
+        <button type="button" disabled={!exportConsent} onClick={() => void saveCheckpoint()}>Save reviewed text checkpoint</button>
         <button type="button" onClick={() => { setExported(null); setExportConsent(false); }}>Discard export preview</button>
       </>}
       <label>Choose a local text checkpoint<input type="file" accept=".json,application/json" onChange={(event) => {

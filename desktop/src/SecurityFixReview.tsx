@@ -10,6 +10,7 @@ export function SecurityFixReview({ assessment, finding, disabled, onConfirm }: 
   const available = securityFixReviewSnapshot(assessment, finding);
   const current = securityFixReviewMatches(snapshot, assessment, finding);
   const remediation = finding.remediation;
+  if (finding.latest_retest && (finding.latest_retest.outcome !== "pass" || finding.latest_retest.after_plan_approval === false)) return <p className="muted">A passing structured retest for the current approved plan and a fresh verification note are required before reviewing a fix.</p>;
   if (!available || !remediation) return <p className="muted">A current saved verification note and approved plan are required before reviewing a fix.</p>;
   return <section className="candidate" aria-label="Review saved fix evidence">
     {!current ? <button type="button" disabled={disabled} onClick={() => { setSnapshot(available); setAcknowledged(false); }}>Review saved fix evidence</button> : <>

@@ -7,7 +7,8 @@ export function securityFixReviewSnapshot(assessment: SecurityAssessment, findin
       finding.assessment_id !== assessment.id || finding.state !== "remediation_approved" ||
       !Number.isFinite(finding.updated) || finding.updated <= 0 || !remediation ||
       !remediation.owner.trim() || !remediation.plan.trim() || !remediation.verification_note.trim() ||
-      !remediation.verification_current) return null;
+      !remediation.verification_current || (finding.latest_retest &&
+        (finding.latest_retest.outcome !== "pass" || finding.latest_retest.after_plan_approval === false))) return null;
   return JSON.stringify([assessment.id, assessment.state, finding.id, finding.updated, finding.state,
     finding.title, finding.severity, finding.target, finding.summary, finding.recommendation,
     remediation.owner, remediation.due_date, remediation.plan, remediation.verification_note, remediation.updated]);

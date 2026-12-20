@@ -20,4 +20,9 @@ assert.equal(securityFixReviewMatches(snapshot, { ...assessment, state: "closed"
 assert.equal(securityFixReviewSnapshot(assessment, { ...finding, assessment_id: "other" }), null);
 assert.equal(securityFixReviewSnapshot(assessment, { ...finding, remediation: { ...finding.remediation, verification_current: false } }), null);
 assert.equal(securityFixReviewSnapshot(assessment, { ...finding, state: "triaged" }), null);
+for (const outcome of ["fail", "inconclusive"]) {
+  assert.equal(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome } }), null);
+}
+assert.ok(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass" } }));
+assert.equal(securityFixReviewSnapshot(assessment, { ...finding, latest_retest: { outcome: "pass", after_plan_approval: false } }), null);
 console.log("Guardian fix review checks passed");

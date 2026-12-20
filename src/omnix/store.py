@@ -970,6 +970,9 @@ class Store:
         latest_retest = {}
         for event in self.db.execute("SELECT id,finding_id,detail,created FROM security_assessment_events WHERE assessment_id=? AND kind='finding_retest_recorded' ORDER BY id", (ident,)):
             latest_retest[event["finding_id"]] = event
+        latest_approval = {}
+        for event in self.db.execute("SELECT id,finding_id FROM security_assessment_events WHERE assessment_id=? AND kind='finding_state_changed' AND detail='Finding state changed to remediation_approved' ORDER BY id", (ident,)):
+            latest_approval[event["finding_id"]] = event["id"]
         latest_remediation = {}
         remediation_history = {}
         previous_remediation = {}
@@ -1005,7 +1008,8 @@ class Store:
         for finding in item["findings"]:
             finding["remediation"] = latest_remediation.get(finding["id"])
             retest = latest_retest.get(finding["id"])
-            finding["latest_retest"] = dict(json.loads(retest["detail"]), recorded_at=retest["created"]) if retest else None
+            finding["latest_retest"] = dict(json.loads(retest["detail"]), recorded_at=retest["created"],
+                                            after_plan_approval=retest["id"] > latest_approval.get(finding["id"], math.inf)) if retest else None
             finding["remediation_history"] = remediation_history.get(finding["id"], [])
             finding["risk_acceptance"] = latest_acceptance.get(finding["id"]) if finding["state"] == "accepted" else None
         item["events"] = [dict(value) for value in self.db.execute(
@@ -1639,11 +1643,16 @@ class Store:
                         raise ValueError("approved remediation plan changed; withdraw and reapprove before recording a fix")
                 remediation = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 triage = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_state_changed' AND detail='Finding state changed to triaged' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
-                retest = self.db.execute("SELECT id FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_retest_recorded' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
+                retest = self.db.execute("SELECT id,detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? AND kind='finding_retest_recorded' ORDER BY id DESC LIMIT 1", (assessment_id, finding_id)).fetchone()
                 if (not remediation or not json.loads(remediation["detail"]).get("verification_note")
                         or (triage is not None and remediation["id"] <= triage["id"])
                         or (retest is not None and remediation["id"] <= retest["id"])):
                     raise ValueError("a current user-attested verification note is required before recording a fix")
+                if retest is not None:
+                    from .guardian_retest import retest_metadata
+                    if (retest_metadata(retest["detail"])["outcome"] != "pass"
+                            or not approval or retest["id"] <= approval["id"]):
+                        raise ValueError("a passing structured retest for the approved plan is required before recording a fix")
             if reopening:
                 count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_events WHERE assessment_id=? AND kind='finding_reopened'", (assessment_id,)).fetchone()["count"]
                 if count >= 20:

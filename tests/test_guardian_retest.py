@@ -60,6 +60,11 @@ def test_retest_invalidates_previous_fix_and_requires_fresh_note(tmp_path):
         assert "Synthetic issue remains" not in report and "Fixture ticket" not in report
         fresh = store.record_security_remediation(aid, finding["id"], remediation | {"verification_note": "New owner verification"})
         assert fresh["remediation"]["verification_current"]
+        with pytest.raises(ValueError, match="passing structured retest"):
+            store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])
+        passed = record_retest(store, aid, finding["id"], body(fresh) | {"outcome": "pass", "observation": "Synthetic regression passed"})
+        remediation["expected_updated"] = passed["updated"]
+        fresh = store.record_security_remediation(aid, finding["id"], remediation | {"verification_note": "Verified after passing retest"})
         fixed = store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])
         assert fixed["state"] == "fixed"
     finally:
@@ -114,5 +119,37 @@ def test_passing_retest_is_inspectable_but_does_not_verify_or_close(tmp_path):
         fresh = store.record_security_remediation(aid, finding["id"], remediation)
         assert fresh["remediation"]["verification_current"]
         assert store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])["state"] == "fixed"
+    finally:
+        store.db.close()
+
+
+@pytest.mark.parametrize("outcome", ["fail", "inconclusive"])
+def test_nonpassing_retest_cannot_be_overridden_by_a_note(tmp_path, outcome):
+    store, aid, finding = approved_finding(tmp_path)
+    try:
+        retested = record_retest(store, aid, finding["id"], body(finding) | {"outcome": outcome})
+        fresh = store.record_security_remediation(aid, finding["id"], {
+            "owner": "Fixture team", "due_date": None, "plan": "Synthetic plan",
+            "verification_note": "New owner verification", "expected_updated": retested["updated"],
+        })
+        with pytest.raises(ValueError, match="passing structured retest"):
+            store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])
+    finally:
+        store.db.close()
+
+
+def test_passing_retest_must_follow_current_plan_approval(tmp_path):
+    store, aid, finding = approved_finding(tmp_path)
+    try:
+        passed = record_retest(store, aid, finding["id"], body(finding) | {"outcome": "pass"})
+        triaged = store.transition_security_finding(aid, finding["id"], "triaged", "remediation_approved", passed["updated"])
+        approved = store.transition_security_finding(aid, finding["id"], "remediation_approved", "triaged", triaged["updated"])
+        assert approved["latest_retest"]["after_plan_approval"] is False
+        fresh = store.record_security_remediation(aid, finding["id"], {
+            "owner": "Fixture team", "due_date": None, "plan": "Synthetic plan",
+            "verification_note": "New owner verification", "expected_updated": approved["updated"],
+        })
+        with pytest.raises(ValueError, match="passing structured retest"):
+            store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])
     finally:
         store.db.close()

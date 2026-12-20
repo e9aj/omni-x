@@ -1,0 +1,32 @@
+export type GoalOutline = { objective: string; criteria: string[] };
+export const GOAL_OUTLINE_FILE_LIMIT = 64 * 1024;
+const FORMAT = "omnix-goal-outline-v1";
+
+function validateOutline(value: GoalOutline): void {
+  const forbidden = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2060-\u206f]/u;
+  if (!value || typeof value.objective !== "string" || !value.objective.trim() || value.objective.length > 3000 || forbidden.test(value.objective) ||
+      !Array.isArray(value.criteria) || value.criteria.length < 1 || value.criteria.length > 10 ||
+      value.criteria.some(item => typeof item !== "string" || !item.trim() || item.length > 500 || /[\r\n]/u.test(item) || forbidden.test(item)) ||
+      new Set(value.criteria.map(item => item.trim().toLocaleLowerCase())).size !== value.criteria.length) {
+    throw new Error("Use an objective up to 3,000 characters and 1–10 distinct single-line criteria of up to 500 characters each.");
+  }
+}
+
+export function buildGoalOutlineFile(value: GoalOutline): string {
+  validateOutline(value);
+  const json = JSON.stringify({ format: FORMAT, objective: value.objective, criteria: value.criteria }, null, 2);
+  if (new TextEncoder().encode(json).byteLength > GOAL_OUTLINE_FILE_LIMIT) throw new Error("The outline exceeds the local file limit.");
+  return json;
+}
+
+export function parseGoalOutlineFile(json: string): GoalOutline {
+  if (typeof json !== "string" || new TextEncoder().encode(json).byteLength > GOAL_OUTLINE_FILE_LIMIT) throw new Error("The outline exceeds the local file limit.");
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { throw new Error("The outline is not valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || JSON.stringify(parsed, null, 2) !== json.replace(/\r\n/g, "\n").trimEnd()) throw new Error("Choose an unchanged OMNI-X outline export.");
+  const root = parsed as Record<string, unknown>;
+  if (Object.keys(root).sort().join(",") !== "criteria,format,objective" || root.format !== FORMAT) throw new Error("This is not a supported OMNI-X outline export.");
+  const value = { objective: root.objective, criteria: root.criteria } as GoalOutline;
+  validateOutline(value);
+  return value;
+}

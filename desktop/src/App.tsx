@@ -169,6 +169,7 @@ const GoalDispatchWindow = lazy(() => import("./GoalDispatchWindow"));
 const GoalAllowanceReview = lazy(() => import("./GoalAllowanceReview"));
 const GoalEvidenceRepair = lazy(() => import("./GoalEvidenceRepair"));
 const GoalRecoveryInspection = lazy(() => import("./GoalRecoveryInspection"));
+const GoalOutlineFileReview = lazy(() => import("./GoalOutlineFileReview").then(module => ({ default: module.GoalOutlineFileReview })));
 const GoalEvidenceImpactReview = lazy(() => import("./GoalEvidenceImpactReview"));
 const ProactiveAssistance = lazy(() => import("./ProactiveAssistance"));
 const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((module) => ({ default: module.GoalFutureMilestones })));
@@ -8120,6 +8121,7 @@ export function App() {
                 {provider === "omniroute" && routingMode === "FREE" && <Suspense fallback={<p role="status">Loading model outline review…</p>}><GoalModelOutline objective={goalObjective} criteria={goalCriteriaText} connected={status.connected && !goalBusy && !goalDraftBusy} onDraft={(criteria, usage) => { setGoalCriteriaText(criteria.join("\n")); setGoalDraftNotice(`Model suggested ${criteria.length} editable milestones. ${usage === null ? "Token usage was not reported." : `Provider reported ${usage.input_tokens} input and ${usage.output_tokens} output tokens.`} Review before saving or starting.`); }} /></Suspense>}
                 {goalDraftNotice && <p className="muted" role="status" aria-live="polite">{goalDraftNotice}</p>}
                 <label>Acceptance criteria · one per line<textarea rows={4} maxLength={5000} value={goalCriteriaText} onChange={(event) => setGoalCriteriaText(event.target.value)} placeholder="Each line becomes a reviewable milestone and acceptance criterion" /></label>
+                {!goalEditingId && <FeatureLoadBoundary feature="Goal outline transfer"><Suspense fallback={<p role="status">Loading outline transfer…</p>}><GoalOutlineFileReview objective={goalObjective} criteria={goalCriteriaText} disabled={goalBusy || goalDraftBusy} onStage={(outline) => { setGoalObjective(outline.objective); setGoalCriteriaText(outline.criteria.join("\n")); setGoalPaidAuthorized(false); setGoalWorkforceBinding(""); setGoalPriority("normal"); setGoalRequestLimit(20); setGoalTokenLimit(100000); setGoalDraftNotice("Imported outline staged. Review the objective, criteria and allowances before creating a goal."); }} /></Suspense></FeatureLoadBoundary>}
                 <label>Priority<select value={goalPriority} onChange={(event) => setGoalPriority(event.target.value as GoalItem["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
                 <label>Provider attempts across the goal<input type="number" min={1} max={100} value={goalRequestLimit} onChange={(event) => setGoalRequestLimit(Number(event.target.value))} /></label>
                 <label>Estimated shared token allowance<input type="number" min={100} max={10000000} value={goalTokenLimit} onChange={(event) => setGoalTokenLimit(Number(event.target.value))} /></label>

@@ -5,12 +5,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_packaged_migration_uses_the_current_accessible_input_name():
-    ui = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    app = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    ui = (ROOT / "desktop/src/MigrationConversationView.tsx").read_text(encoding="utf-8")
     journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
     label = "AI conversation export path"
+    assert 'lazy(() => import("./MigrationConversationView"))' in app
+    assert "<MigrationConversationView" in app
     assert f'aria-label="{label}"' in ui
     assert f"'{label}'" in journey
     assert "'ChatGPT export path'" not in journey
+
+
+def test_packaged_markdown_destination_requires_exact_scoped_readback():
+    journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    semantic = journey[journey.index("function Set-VerifiedDesktopText"):journey.index("function Set-DesktopValueWithKeyboard")]
+    assert "Assert-DesktopForeground" in semantic
+    assert "Set-DesktopSemanticValue $name $value" in semantic
+    assert "Set-DesktopValueWithKeyboard $name $value" in semantic
+    assert "Set-VerifiedDesktopText 'Markdown Brain destination' $markdownDestination" in journey
+    assert "$markdownConfirmation -notmatch [regex]::Escape($markdownDestination)" in journey
 
 
 def test_packaged_voice_save_reviews_exact_note_before_creation():

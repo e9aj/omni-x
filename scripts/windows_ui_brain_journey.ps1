@@ -1818,6 +1818,18 @@ function Set-DesktopSemanticValue([string]$name, [string]$value) {
   return $false
 }
 
+function Set-VerifiedDesktopText([string]$name, [string]$value) {
+  # Prefer the exact UIA edit for a long fixture path. Unicode keyboard
+  # injection can lose a character during WebView focus transitions.
+  $edit = Find-DesktopControl $name ([System.Windows.Automation.ControlType]::Edit)
+  try { $edit.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+  Start-Sleep -Milliseconds 100
+  Refresh-DesktopWindow
+  Assert-DesktopForeground "semantic edit: $name"
+  if (Set-DesktopSemanticValue $name $value) { return }
+  Set-DesktopValueWithKeyboard $name $value
+}
+
 function Set-DesktopValueWithKeyboard([string]$name, [string]$value) {
   # Return can submit single-line inputs. Only these known packaged multiline
   # controls may receive it, and the exact HWND is still checked per batch.
@@ -2723,7 +2735,7 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not $secondMarkdownPageVisible) { throw 'Markdown review did not show the exact second page through the packaged UI' }
-Set-DesktopValueWithKeyboard 'Markdown Brain destination' $markdownDestination
+Set-VerifiedDesktopText 'Markdown Brain destination' $markdownDestination
 Write-FocusCheckpoint 'after-markdown-destination-edit'
 # Review the complete-file boundary separately from the bounded page preview.
 # The exact destination must still be absent before the single create action.

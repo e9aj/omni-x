@@ -692,3 +692,7 @@ High, open. Packaged shutdown previously accepted the exact window close and com
 ### 20 December 2026 — export and startup follow-up
 
 High, open. The native save-dialog change avoids blocking the WebView callback and checks window ownership; packaged Windows verification is still required. The original packaged LPAC runtime remains blocked and the experimental candidate cannot establish network denial from Winsock initialisation failure. Restricted execution stays disabled. The three-second OS-cold target remains unproven. No host security settings, dependencies or user data were changed.
+
+### 20 December 2026 — hosted activation context evidence
+
+High, open. The hosted trace at 85745e7 showed Python image mapping followed by unloading, no denied DLL file operation in the captured correlated events, and access denied when creating even a readable minimal activation context. The exact policy or missing resource remains unknown. A source-built no-manifest experiment does not establish production isolation. Network denial and the three-second cold target remain unproven.

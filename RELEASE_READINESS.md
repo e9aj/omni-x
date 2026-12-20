@@ -849,3 +849,7 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — migration and export checkpoint
 
 **Not release-ready.** Migration deferral reduced the measured initial JavaScript by 10,952 bytes and Node gzip by 2,778 bytes in a same-host production build comparison. These measurements exclude WebView2 and do not establish the three-second target. Local TypeScript, production build, startup recovery tests, Rust tests and Clippy passed. The native save-dialog change requires packaged Windows acceptance. Production LPAC and network boundary proof remain open. No release or deployment is authorised. Revert the source commit for rollback without changing stored user data.
+
+### 20 December 2026 — hosted trace follow-up
+
+**Not release-ready.** The 85745e7 hosted run passed several packaged journeys but failed profile export, Markdown input and production LPAC worker boot. The loader trace narrowed the failure to activation-context creation with a readable manifest, with the underlying policy still unproven. The initial input measurement was 8,279 ms and warm 1,310 ms. The export and scoped edit corrections require hosted acceptance. At 7c8226e, 420 frontend tests, the production build and npm audit passed locally. The Python run exposed a stale source-location assertion now corrected to verify the lazy-loaded migration view. Revert the relevant source commits for rollback. No release or deployment is authorised.

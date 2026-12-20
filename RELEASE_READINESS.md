@@ -745,3 +745,9 @@ The workflow engine now loads on explicit workflow use. In 10 alternating fresh-
 The 524bf70 hosted samples recorded fresh-profile input at 999, 943 and 998 ms and reused-profile input at 1,039, 923 and 800 ms. OS caches were uncontrolled. The earlier cold outlier remains unexplained. A later startup change defers hidden workspace controls. OS-cold three-second acceptance remains open.
 
 Exact 8778abb passed the local isolated Python suite, 305 frontend tests, type checking and production build. Rust passed 33 tests with one ignored and Clippy at 1ecce94 using compile-only bundle configuration. These results do not establish current packaged acceptance. Require exact-head CI, Security and Windows Desktop gates before reconsidering readiness.
+
+### 20 December 2026 — current gate
+
+**Not release-ready.** Hosted [run 50575701493](https://github.com/e9aj/omni-x/actions/runs/50575701493) failed actual protected worker startup and identified `_ctypes` loader execution in the instrumented disposable build. A hosted-only fixed-image probe is prepared. Production isolation is unproved and restricted execution remains disabled. No modified diagnostic image is distributed.
+
+The clean 659586e checkout passed the isolated Python suite, frontend type checking, production build and 310 frontend tests, plus 33 Rust tests, one ignored benchmark and Clippy with compile-only bundle configuration. Newer changes have focused tests. OS-cold startup and complete packaged acceptance still require exact-head evidence. Roll back individual changes by reverting their commits. No data migration or deployment is required.

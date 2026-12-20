@@ -69,24 +69,32 @@ def disposable_bundle(environment: dict[str, str]) -> Path:
     return supplied
 
 
-def probe_socket_extension(bundle: Path, rustc: str, system_root: str, *, preload_core: bool = False) -> tuple[str, bool]:
+def probe_socket_extension(bundle: Path, rustc: str, system_root: str, *, preload_core: bool = False,
+                           ctypes: bool = False) -> tuple[str, bool]:
     """Compile the fixed fixture into the disposable bundle and run both controls."""
+    def result(host, lpac):
+        label = marker(host, lpac, preload_core=preload_core)
+        return label.replace("LPAC socket after core load", "LPAC ctypes after core load") if ctypes else label
+
+    if ctypes and not preload_core:
+        return result(None, None), False
     if LpacWorker is None:
-        return marker(None, None, preload_core=preload_core), False
+        return result(None, None), False
     source = Path(__file__).with_name("windows_isolation_fixture.rs")
     executable = bundle / ("omnix-lpac-socket-" + uuid.uuid4().hex + ".exe")
     symbols = executable.with_suffix(".pdb")
     if executable.exists() or symbols.exists():
-        return marker(None, None, preload_core=preload_core), False
+        return result(None, None), False
     host_code = lpac_code = None
     cleanup_ok = True
     try:
         compiled = subprocess.run([rustc, "-O", "--edition=2021", str(source), "-o", str(executable)],
                                   capture_output=True, timeout=60, check=False)
         if compiled.returncode != 0:
-            return marker(None, None, preload_core=preload_core), False
+            return result(None, None), False
         codes = PRELOAD_CODES if preload_core else LOAD_CODES
-        arguments = ("runtime-load-socket-after-core" if preload_core else "runtime-load-socket-extension", "_socket.pyd")
+        arguments = (("runtime-load-ctypes-after-core", "_ctypes.pyd") if ctypes else
+                     ("runtime-load-socket-after-core" if preload_core else "runtime-load-socket-extension", "_socket.pyd"))
         host_environment = {"LOCALAPPDATA": str(bundle), "SystemRoot": system_root, "WINDIR": system_root,
                             "PATH": str(Path(system_root) / "System32")}
         host = subprocess.run([str(executable), *arguments], env=host_environment,
@@ -106,8 +114,8 @@ def probe_socket_extension(bundle: Path, rustc: str, system_root: str, *, preloa
             except OSError:
                 cleanup_ok = False
     if not cleanup_ok:
-        return marker(None, None, preload_core=preload_core), False
-    return marker(host_code, lpac_code, preload_core=preload_core), host_code == 0 and lpac_code in codes
+        return result(None, None), False
+    return result(host_code, lpac_code), host_code == 0 and lpac_code in codes
 
 
 def main() -> int:

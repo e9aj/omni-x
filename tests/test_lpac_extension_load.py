@@ -97,3 +97,23 @@ def test_preloaded_core_failures_are_distinct_from_extension_failures(tmp_path, 
     output, completed = diagnostic.probe_socket_extension(tmp_path, "rustc", "C:/Windows", preload_core=True)
     assert completed and "core_access_denied" in output
     assert calls[1][1:] == ["runtime-load-socket-after-core", "_socket.pyd"]
+
+
+def test_ctypes_probe_uses_only_fixed_extension_after_core(tmp_path, monkeypatch):
+    calls = []
+    def run(arguments, **_kwargs):
+        calls.append(arguments)
+        return SimpleNamespace(returncode=0)
+    class Worker:
+        def __init__(self, _executable, arguments, **options):
+            assert arguments == ("runtime-load-ctypes-after-core", "_ctypes.pyd")
+            assert options == {"stage_bundle": True, "immutable_runtime": True}
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def wait(self, _timeout): return 80
+    monkeypatch.setattr(diagnostic.subprocess, "run", run)
+    monkeypatch.setattr(diagnostic, "LpacWorker", Worker)
+    output, completed = diagnostic.probe_socket_extension(tmp_path, "rustc", "C:/Windows", preload_core=True, ctypes=True)
+    assert completed and output == "LPAC ctypes after core load: host=loaded host_code=0 lpac=access_denied lpac_code=80"
+    assert calls[1][1:] == ["runtime-load-ctypes-after-core", "_ctypes.pyd"]
+    assert diagnostic.probe_socket_extension(tmp_path, "rustc", "C:/Windows", ctypes=True)[1] is False

@@ -361,12 +361,14 @@ fn run() -> i32 {
                 if error == 127 { 88 } else { diagnostic_load_error(error) }
             }
         }
-        "runtime-load-socket-after-core" if args[2] == "_socket.pyd" => {
+        "runtime-load-socket-after-core" | "runtime-load-ctypes-after-core"
+            if (args[1] == "runtime-load-socket-after-core" && args[2] == "_socket.pyd") ||
+               (args[1] == "runtime-load-ctypes-after-core" && args[2] == "_ctypes.pyd") => {
             // Hosted-only comparison. Keep the exact staged Python DLL loaded
             // while resolving the fixed extension, without calling PyInit.
             let Some(internal) = staged_internal() else { return 93; };
             let core: Vec<u16> = internal.join("python313.dll").as_os_str().encode_wide().chain(Some(0)).collect();
-            let extension: Vec<u16> = internal.join("_socket.pyd").as_os_str().encode_wide().chain(Some(0)).collect();
+            let extension: Vec<u16> = internal.join(&args[2]).as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let loaded_core = LoadLibraryExW(core.as_ptr(), ptr::null_mut(), 0x1100);
                 if loaded_core.is_null() {

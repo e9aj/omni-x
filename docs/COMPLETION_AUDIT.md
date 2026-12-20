@@ -98,3 +98,9 @@ P0-04 remains Partially implemented. [Windows run 50573864632](https://github.co
 P0-05 and P0-06 remain Blocked. The native LPAC fixture passed, while actual protected workers failed. Fresh-profile timing is not OS-cold evidence. The [startup shell](../desktop/src/startup-frame.ts) avoids rendering hidden controls before the first frame, and its synthetic render test does not measure WebView latency.
 
 P1-07, P1-09, P1-10, PRODUCT-01, PRODUCT-08 and PRODUCT-09 remain Partially implemented. Recent local journeys cover [Goal dispatch](../src/omnix/goal_dispatch_window.py), [Workforce review](../src/omnix/workforce_restored_monitor.py), [Guardian retests](../src/omnix/guardian_retest.py), [Screen recovery](../desktop/src/screen-recovered-merge.ts), [Studio thresholds](../desktop/src/StudioView.tsx) and [meeting actions](../desktop/src/MeetingActionRegister.tsx). Packaged acceptance remains outstanding.
+
+### 20 December 2026 — isolation and product follow-up
+
+[Windows run 50575141851](https://github.com/e9aj/omni-x/actions/runs/50575141851) failed actual protected workers despite passing the native fixture. The source-built Python/socket comparison did not establish isolation. [Run 50575701493](https://github.com/e9aj/omni-x/actions/runs/50575701493) identified `_ctypes` loader execution as the next failure after the disposable bootstrap changes. A fixed-image hosted comparison now distinguishes core loading from `_ctypes` loading. It remains diagnostic only.
+
+Local changes extend paged visible-message migration, metadata-only backup-plan recovery, saved Screen PNG inspection and Council routing evidence. Smart fallback no longer guesses model IDs at other providers. The protected worker resolves Windows system directories through native APIs. Exact packaged acceptance and OS-cold startup remain unverified. Restricted execution stays disabled.

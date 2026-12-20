@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import uuid
@@ -12,11 +13,13 @@ try:
     from .prepare_lpac_importer_probe import prepare_package
     from .run_lpac_socket_dependencies import check_host_and_protected_workers, copy_bundle
     from .check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
+    from .check_lpac_extension_load import _plain_file_or_directory, probe_socket_extension
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from prepare_lpac_importer_probe import prepare_package
     from run_lpac_socket_dependencies import check_host_and_protected_workers, copy_bundle
     from check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
+    from check_lpac_extension_load import _plain_file_or_directory, probe_socket_extension
 
 
 def prepare_worker_variant(root: Path, source: Path, environment: dict[str, str]) -> Path:
@@ -65,6 +68,17 @@ def main() -> int:
         else:
             source = root / "dist" / "omnix-backend"
             bundle = prepare_worker_variant(root, source, dict(os.environ))
+            # The instrumented importer identified _ctypes as the next native
+            # load failure. Observe its exact packaged image after core load.
+            extension = bundle / "_internal" / "_ctypes.pyd"
+            rustc = shutil.which("rustc")
+            system_root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT")
+            if (rustc and system_root and _plain_file_or_directory(extension, False)
+                    and 0 < extension.stat().st_size <= 64 * 1024 * 1024):
+                observation, _ = probe_socket_extension(bundle, rustc, system_root, preload_core=True, ctypes=True)
+                print(observation)
+            else:
+                print("LPAC ctypes after core load: observation unavailable")
             check_env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(bundle), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
             success = check_host_and_protected_workers(bundle, check_env, "instrumented-importer")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):

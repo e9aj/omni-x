@@ -51,3 +51,22 @@ def test_ctypes_comparison_changes_only_two_verified_images(tmp_path, monkeypatc
         assert (internal / name).read_bytes() == name.encode()
         assert (copy / name).read_bytes() == name.encode() + b"-removed"
     assert (copy / "other.dll").read_bytes() == (internal / "other.dll").read_bytes()
+
+
+def test_full_backend_checks_both_real_worker_paths_and_fails_closed(tmp_path, monkeypatch):
+    candidate = tmp_path / "candidate"
+    calls = []
+    monkeypatch.setattr(diagnostic, "prepare_ctypes_copy", lambda source, root, **kwargs: candidate)
+
+    def provider(bundle, case, **kwargs):
+        calls.append(("provider", bundle, case, kwargs))
+        raise RuntimeError("synthetic failure")
+
+    def guardian(bundle, **kwargs):
+        calls.append(("guardian", bundle, kwargs))
+
+    monkeypatch.setattr(diagnostic, "_check_packaged_case", provider)
+    monkeypatch.setattr(diagnostic, "check_guardian_worker", guardian)
+    assert not diagnostic.check_full_backend(tmp_path / "source", tmp_path)
+    assert calls == [("provider", candidate, "parent-valid", {"immutable_runtime": True}),
+                     ("guardian", candidate, {"immutable_runtime": True})]

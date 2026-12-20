@@ -2046,7 +2046,7 @@ blocking_backend_command! {
                     .is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')))
                 && body.get("step_index").and_then(Value::as_u64).is_some_and(|index| index < 10)
                 && body.get("result_sha256").and_then(Value::as_str).is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-                && body.get("excerpt").and_then(Value::as_str).is_some_and(|text| (8..=500).contains(&text.chars().count()))
+                && body.get("excerpt").and_then(Value::as_str).is_some_and(|text| (1..=500).contains(&text.chars().count()))
                 && body.get("evidence").and_then(Value::as_str).is_some_and(|text| (20..=2000).contains(&text.trim().chars().count()))
         });
         if !valid || request_body.to_string().len() > 16000 { return Err("goal evidence review is invalid".into()); }
@@ -2356,14 +2356,19 @@ blocking_backend_command! {
 
 blocking_backend_command! {
     backend_workforce_monitor_decision(id: String, decision: Option<String>, reason: Option<String>,
-        snapshot_sha256: Option<String>, confirmed: Option<bool>) state {
+        snapshot_sha256: Option<String>, confirmed: Option<bool>, before_id: Option<u64>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err("invalid monitoring proposal identifier".into());
         }
         let path = format!("/v1/workforce/learning/proposals/{id}/monitor-decision");
         if decision.is_none() && reason.is_none() && snapshot_sha256.is_none() && confirmed.is_none() {
+            if let Some(before) = before_id {
+                if before == 0 || before > 9_007_199_254_740_991 { return Err("invalid monitoring history cursor".into()); }
+                return request(&state, "GET", &format!("{path}?before={before}"), None);
+            }
             return request(&state, "GET", &path, None);
         }
+        if before_id.is_some() { return Err("invalid monitoring history cursor".into()); }
         let decision = decision.ok_or("monitoring decision is required")?;
         let reason = reason.ok_or("monitoring reason is required")?;
         let digest = snapshot_sha256.ok_or("monitoring snapshot is required")?;

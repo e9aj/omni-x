@@ -1,9 +1,11 @@
+import { isTokenRegressionEvidence, type TokenRegressionEvidence } from "./workforce-token-regression.ts";
+
 export type ImprovementInboxProposal = {
   id: string; workforce_id: string; agent_id: string; source_revision: string;
-  agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings";
+  agent_role: string; signal: "repeated_failures" | "retry_pressure" | "low_user_ratings" | "token_regression";
   proposed_instruction: string; evidence_sha256: string; evidence_current: boolean;
   evidence: { settled_tasks: number; failed_tasks: number; failed_rate: number;
-    average_user_rating: number | null; rating_count: number; comparison_note: string };
+    average_user_rating: number | null; rating_count: number; comparison_note: string; token_regression?: TokenRegressionEvidence };
   state: "pending" | "approved"; created: number; updated: number;
 };
 export type ImprovementInboxPage = { proposals: ImprovementInboxProposal[];
@@ -31,7 +33,7 @@ export function parseImprovementInboxPage(value: unknown, before?: { id: string;
         typeof raw.agent_id !== "string" || !idPattern.test(raw.agent_id) ||
         typeof raw.source_revision !== "string" || !digestPattern.test(raw.source_revision) ||
         typeof raw.agent_role !== "string" || !raw.agent_role || raw.agent_role.length > 100 ||
-        !["repeated_failures", "retry_pressure", "low_user_ratings"].includes(String(raw.signal)) ||
+        !["repeated_failures", "retry_pressure", "low_user_ratings", "token_regression"].includes(String(raw.signal)) ||
         typeof raw.proposed_instruction !== "string" || !raw.proposed_instruction || raw.proposed_instruction.length > 15_000 ||
         typeof raw.evidence_sha256 !== "string" || !digestPattern.test(raw.evidence_sha256) ||
         typeof raw.evidence_current !== "boolean" || !["pending", "approved"].includes(String(raw.state)) ||
@@ -45,6 +47,7 @@ export function parseImprovementInboxPage(value: unknown, before?: { id: string;
         !(raw.evidence.average_user_rating === null || typeof raw.evidence.average_user_rating === "number" &&
           Number.isFinite(raw.evidence.average_user_rating) && raw.evidence.average_user_rating >= 1 && raw.evidence.average_user_rating <= 5) ||
         !isNonNegativeInt(raw.evidence.rating_count) ||
+        (raw.signal === "token_regression" ? !isTokenRegressionEvidence(raw.evidence.token_regression) : Object.hasOwn(raw.evidence, "token_regression")) ||
         typeof raw.evidence.comparison_note !== "string" || raw.evidence.comparison_note.length > 300) {
       throw new Error("Improvement inbox proposal is invalid.");
     }

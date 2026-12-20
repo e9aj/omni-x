@@ -48,7 +48,7 @@ def reconsideration_inbox(store, before=None, limit=20):
                     or detail.get("evidence_sha256") != store._improvement_evidence_sha256(evidence)
                     or not ID.fullmatch(row["id"]) or not ID.fullmatch(row["workforce_id"])
                     or not HASH.fullmatch(row["source_revision"]) or row["signal"] not in
-                    {"repeated_failures", "retry_pressure", "low_user_ratings"}):
+                    {"repeated_failures", "retry_pressure", "low_user_ratings", "token_regression"}):
                 continue
             entries.append({"id": row["id"], "workforce_id": row["workforce_id"], "role": row["agent_role"],
                             "source_revision": row["source_revision"], "signal": row["signal"],

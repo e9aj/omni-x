@@ -3,6 +3,12 @@ import type { WorkforceLearning } from "./workforce-learning-types";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
 import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
 import { WorkforceReconsiderationInbox } from "./WorkforceReconsiderationInbox";
+import type { TokenRegressionEvidence } from "./workforce-token-regression";
+
+function TokenRegressionObservation({ evidence }: { evidence?: TokenRegressionEvidence }) {
+  if (!evidence) return null;
+  return <p className="muted">Same-route token observation · preceding three: {evidence.older_average_tokens.toLocaleString()} tokens per task, {evidence.older_average_rating}/5, {evidence.older_failed} failed · latest three: {evidence.recent_average_tokens.toLocaleString()} tokens per task, {evidence.recent_average_rating}/5, {evidence.recent_failed} failed. Task mix may differ. Review the proposed instruction before approval.</p>;
+}
 
 type Proposal = WorkforceLearning["improvement_proposals"][number];
 type ActionProposal = Pick<Proposal, "id" | "workforce_id" | "agent_id" | "source_revision" | "agent_role" | "proposed_instruction" | "evidence_current" | "evidence_sha256" | "state">;
@@ -49,7 +55,7 @@ export default function WorkforceLearningDashboard({
     <p className="muted">Deterministic signals use aggregate outcomes for the exact saved agent revision. They do not explain cause and never change an agent. Generated proposals contain generic guidance, not task text.</p>
     {workforceLearning.improvement_opportunities.map((item) => <article className="candidate" key={`${item.team_id}:${item.agent_id}:${item.workforce_revision}:${item.signal}`}>
       <strong>{item.team_name} · {item.role}</strong>
-      <span>{item.signal === "repeated_failures" ? `${item.failed_tasks} failed of ${item.settled_tasks} settled task observations` : item.signal === "retry_pressure" ? `Repeated provider retry pressure across ${item.settled_tasks} settled observations` : `Average owner rating ${item.average_user_rating ?? "unavailable"}/5 across ${item.rating_count} reviewed outcomes`} · revision {item.workforce_revision.slice(0, 12)}</span>
+      <span>{item.signal === "repeated_failures" ? `${item.failed_tasks} failed of ${item.settled_tasks} settled task observations` : item.signal === "retry_pressure" ? `Repeated provider retry pressure across ${item.settled_tasks} settled observations` : item.signal === "token_regression" ? "Higher reported tokens across the latest three versus preceding three rated outcomes on the same provider and model" : `Average owner rating ${item.average_user_rating ?? "unavailable"}/5 across ${item.rating_count} reviewed outcomes`} · revision {item.workforce_revision.slice(0, 12)}</span>
       {item.reviewable_task_ids.map((taskId, index) => <button type="button" key={taskId} disabled={!status.connected || learningBusy} onClick={() => { onOpenFailedTask(taskId); }}>{index === 0 ? "Review a failed task" : `Review failed task ${index + 1}`}</button>)}
     </article>)}
   </section> : null}
@@ -61,6 +67,7 @@ export default function WorkforceLearningDashboard({
       <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
       <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · {proposal.evidence.average_settled_attempts ?? "n/a"} average attempts per settled task · {proposal.evidence.average_duration_seconds ?? "n/a"} s average settled duration · {proposal.evidence.average_provider_reported_tokens?.toLocaleString() ?? "n/a"} provider-reported tokens per task with usage</span>
       <pre>{proposal.proposed_instruction}</pre>
+      <TokenRegressionObservation evidence={proposal.evidence.token_regression} />
       {renderWorkforceProposalComparison(proposal)}
       <small>{proposal.evidence.comparison_note}</small>
       {(proposal.state === "pending" || proposal.state === "approved") && proposal.evidence_current === false && <p role="alert">Saved outcome evidence changed after this proposal was measured. Refresh it if the signal remains, or withdraw an earlier approval. Review any new evidence before staging an instruction.</p>}
@@ -106,6 +113,7 @@ export default function WorkforceLearningDashboard({
           <strong>{proposal.agent_role} · {proposal.signal.replaceAll("_", " ")} · {proposal.state}</strong>
           <span>Source revision {proposal.source_revision.slice(0, 12)} · {proposal.evidence.failed_tasks}/{proposal.evidence.settled_tasks} failed · owner rating {proposal.evidence.average_user_rating ?? "unavailable"}/5 across {proposal.evidence.rating_count} review{proposal.evidence.rating_count === 1 ? "" : "s"}</span>
           <pre>{proposal.proposed_instruction}</pre>
+          <TokenRegressionObservation evidence={proposal.evidence.token_regression} />
           {renderWorkforceProposalComparison(proposal)}
           <small>{proposal.evidence.comparison_note} This saved baseline is observational and does not prove the proposed instruction will improve outcomes.</small>
           {!proposal.evidence_current && <p role="alert">Outcome evidence or the exact team revision changed. Refresh the saved evidence for a new owner review, or withdraw an old approval.</p>}

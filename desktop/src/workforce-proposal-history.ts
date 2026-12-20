@@ -1,3 +1,5 @@
+import { isTokenRegressionEvidence } from "./workforce-token-regression.ts";
+
 export type WorkforceProposalHistory = {
   proposal_id: string;
   truncated: boolean;
@@ -68,10 +70,12 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
           "rating_count", "low_rating_signal", "average_provider_reported_tokens",
           "provider_reported_token_samples", "comparison_note"];
       const optionalDigests = ["sampled_task_ids_sha256", "rating_corrections_sha256", "provider_model_fingerprint"];
-      if (!exactKeys(source, [...evidenceKeys, ...optionalDigests.filter(key => Object.hasOwn(source, key))]) ||
+      if (!exactKeys(source, [...evidenceKeys, ...optionalDigests.filter(key => Object.hasOwn(source, key)),
+            ...(Object.hasOwn(source, "token_regression") ? ["token_regression"] : [])]) ||
+          (source.signal === "token_regression" ? !isTokenRegressionEvidence(source.token_regression) : Object.hasOwn(source, "token_regression")) ||
           optionalDigests.some(key => Object.hasOwn(source, key) && !digest(source[key]) &&
             !(key === "provider_model_fingerprint" && source[key] === null)) ||
-          !["repeated_failures", "retry_pressure", "low_user_ratings"].includes(String(source.signal)) ||
+          !["repeated_failures", "retry_pressure", "low_user_ratings", "token_regression"].includes(String(source.signal)) ||
           !digest(source.source_revision) || source.comparison_note !==
             "Observational baseline; task mix and provider conditions are uncontrolled." ||
           typeof source.low_rating_signal !== "boolean" ||

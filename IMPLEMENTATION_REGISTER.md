@@ -1054,3 +1054,13 @@ Exact 7e7d5ce passed 1,951 Python tests with 47 skipped, 33 Rust tests with one 
 The same run measured fresh-profile product/control input medians of 756/510 ms and hidden builder medians of 373/374 ms. Reused-profile medians were 631/470 ms and 337/359 ms respectively. A separate observed builder took 5,362 ms. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.
 
 [Nemotron model review](desktop/src/NemotronModelReview.tsx) links the official model card, licence and trial terms. Account pricing remains unknown and hosted inference stays disabled. Exact 370b610 passed 1,966 Python tests with 47 skipped, frontend tests/typecheck/build, 33 Rust tests with one ignored and Clippy using compile-only bundle configuration. Bandit and npm audit passed; cargo audit reported four existing unmaintained notices.
+
+### 20 December 2026 — workspace restore, protected queues and routing
+
+67f51c9 restores an unchanged workspace route without contacting its catalogue. Changed routes retain selection validation and inference retains its independent admission checks. Three local HTTP tests cover offline restoration, changed modes and the Strict Free ChatGPT prohibition.
+
+c15cbf3 adds explicitly reviewed local Brain references to Workforce runs. Consent binds the provider, model and endpoint fingerprint; source digests are checked again before use. a87e686 adds a reviewed bundle of two or three protected local text files, bounded to 8,000 bytes, to the persistent queue. Existing single-file rows remain supported. The v4 rows require a compatible build for recovery.
+
+08c0677 and the subsequent routing batch use indexed, fresh per-model evidence for tool checks and small route sets. The [synthetic SQLite benchmark](scripts/benchmark_routing_health_lookup.py) compared equal results over 20 alternating samples with 20,000 models and five checks. Full reads measured 191.206 ms median and indexed reads 0.043 ms. This is a local synthetic measurement, not a provider latency result.
+
+Exact a87e686 passed frontend tests, type checking, production build, 33 Rust tests with one ignored, Clippy, Bandit and npm audit locally. Its full Python suite and hosted results require separate verification. [Windows run 50581018955](https://github.com/e9aj/omni-x/actions/runs/50581018955) at a1db89c failed. The hosted ID3 source-built comparison verified resource hashes and exports and passed host controls, but the actual protected workers still failed in the Python importer. Restricted execution remains disabled.

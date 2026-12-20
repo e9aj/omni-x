@@ -600,3 +600,11 @@ Production worker isolation remains High risk and restricted execution stays dis
 High risk remains open. [Windows run 50579458221](https://github.com/e9aj/omni-x/actions/runs/50579458221) found the original ctypes image denied in LPAC and the disposable manifest-free control loaded. The modified image is not shipped. Actual packaged workers failed, so restricted execution remains disabled. A source-built manifest-preserving comparison and full boundary verification are still required.
 
 NVIDIA trial terms limit use to evaluation and account pricing is unverified. The model review presents the separate model licence and service terms. Hosted inference and Strict Free remain blocked.
+
+### 20 December 2026 — protected worker and local context evidence
+
+P0-05 remains high and open. [Windows run 50581018955](https://github.com/e9aj/omni-x/actions/runs/50581018955) at a1db89c verified the source-built ID3 comparison and host controls, but actual provider and Guardian workers failed in the Python importer under LPAC. The remaining adversarial matrix did not run. The original signed runtime and disabled product gates remain unchanged.
+
+P0-06 remains open. Hosted fresh-profile input medians and a separate slow builder observation cannot establish OS-cold startup or antivirus causation. No benchmark conditions were relaxed.
+
+Workforce Brain sharing requires local review and route/source rechecks; external specialist connections are blocked for these runs. Queue bundles retain per-file protection, session binding, ordered metadata review and fresh dispatch checks. These changes do not authorise new external access or spending.

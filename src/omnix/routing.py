@@ -46,7 +46,18 @@ class Router:
             return [requested]
         candidates = [requested]
         if self.settings.mode in {"FREE", "SMART"} and self.settings.provider == "omniroute":
-            health = self.model_health_provider()
+            models = list(dict.fromkeys([requested.model, *(model for model in self.settings.free_models
+                                                            if _valid_model_id(model))]))
+            # Small route sets need only their own indexed evidence. Large sets
+            # use the catalogue snapshot to avoid one query per model.
+            if self.model_health_lookup is not None and len(models) <= 3 and all(_valid_model_id(m) for m in models):
+                health = {}
+                for model in models:
+                    row = self.model_health_lookup(model)
+                    if isinstance(row, dict) and model in row:
+                        health[model] = row[model]
+            else:
+                health = self.model_health_provider()
             health = health if isinstance(health, dict) else {}
 
             def failed_probe(model):

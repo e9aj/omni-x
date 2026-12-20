@@ -30,8 +30,18 @@ def test_fallback_tool_checks_use_fresh_per_model_evidence(monkeypatch):
     router.routes = [Route("omniroute", "first"), Route("omniroute", "second")]
     _, selected = router.complete([], requires_tools=True)
     assert selected.model == "second"
-    assert len(full_reads) == 1 and lookups == ["first", "second"] and executed == ["second"]
+    assert not full_reads and lookups == ["first", "second", "first", "second"] and executed == ["second"]
     catalogue["first"]["tool_verified"] = 1
     _, selected = router.complete([], requires_tools=True)
     assert selected.model == "first" and lookups[-1] == "first"
-    assert len(full_reads) == 1
+    assert not full_reads
+
+
+def test_large_route_sets_use_one_catalogue_for_initial_ranking():
+    calls = []
+    models = [f"model-{i}" for i in range(5)]
+    settings = Settings(provider="omniroute", model=models[0], mode="FREE", free_models=models)
+    router = Router(settings, model_health_provider=lambda: calls.append("catalogue") or {},
+                    model_health_lookup=lambda model: calls.append(model) or {})
+    assert len(router.routes) == 5
+    assert calls == ["catalogue"]

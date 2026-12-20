@@ -25,6 +25,7 @@ import { newScreenImageLineage, recordScreenImageOperation, restoreScreenImageLi
 import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./screen-image-limits";
 
 import type { ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
+import type { ScreenOcrPreview } from "./screen-ocr-preview";
 import { previewAllScreenTextRedactions, redactScreenTextSelection, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
 import type { MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
@@ -128,6 +129,7 @@ const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
 const ScreenHandoffReview = lazy(() => import("./ScreenHandoffReview"));
 const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview"));
 const ScreenTextCheckpoint = lazy(() => import("./ScreenTextCheckpoint"));
+const ScreenOcrPreviewReview = lazy(() => import("./ScreenOcrPreviewReview"));
 const ScreenNoteConflictReview = lazy(() => import("./ScreenNoteConflictReview"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ChatInstructionReview = lazy(() => import("./ChatInstructionReview"));
@@ -589,6 +591,7 @@ export function App() {
   const [screenChatDraftError, setScreenChatDraftError] = useState("");
   const screenOcrEditorRef = useRef<HTMLTextAreaElement>(null);
   const [screenOcrBusy, setScreenOcrBusy] = useState(false);
+  const [screenOcrPreview, setScreenOcrPreview] = useState<ScreenOcrPreview | null>(null);
   const [screenOcrPrerequisites, setScreenOcrPrerequisites] = useState<ScreenOcrPrerequisites | null>(null);
   const [screenOcrPrerequisiteStatus, setScreenOcrPrerequisiteStatus] = useState("");
   const [screenOcrPrerequisiteBusy, setScreenOcrPrerequisiteBusy] = useState(false);
@@ -612,6 +615,7 @@ export function App() {
   const screenCropDragRef = useRef<{ pointerId: number; startX: number; startY: number; previous: typeof screenCrop; last: typeof screenCrop; changed: boolean } | null>(null);
   const clipboardImageRevisionRef = useRef(0);
   const screenOcrRevisionRef = useRef(0);
+  useEffect(() => { setScreenOcrPreview(null); }, [clipboardImageUrl, screenOcrText]);
   function applyScreenTextChange(text: string) {
     screenTypingGroup.current = false;
     setScreenTextHistory(recordScreenTextChange(screenTextHistory, clipboardImageRevisionRef.current, screenOcrText, text));
@@ -1308,6 +1312,7 @@ export function App() {
     else if (chat.outcome === "uncertain") setScreenChatDraftError("The screenshot block was edited or duplicated. Its Chat draft was kept; discard the whole unsent draft to remove uncertain private text before sending.");
     clipboardImageRevisionRef.current += 1;
     screenOcrRevisionRef.current += 1;
+    setScreenOcrPreview(null);
     screenCropDragRef.current = null;
     clearScreenCropReview();
     clearScreenResizeReview();
@@ -1778,26 +1783,47 @@ export function App() {
   async function reviewScreenshotTextLocally() {
     const blob = clipboardImageBlobRef.current;
     if (!blob || blob.size > 700_000 || !status.connected || screenOcrBusy || screenResizeBusy || screenCropBusy) return;
-    if (screenOcrText.trim() && !window.confirm("Replace your reviewed screenshot text if local OCR succeeds? Your edits will remain if OCR fails.")) return;
     const revision = ++screenOcrRevisionRef.current;
+    const imageRevision = clipboardImageRevisionRef.current;
+    const sourceText = screenOcrText;
+    setScreenOcrPreview(null);
     setScreenOcrBusy(true);
     setClipboardImageStatus("Reading visible text locally. Existing reviewed text is retained until OCR succeeds.");
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let binary = "";
       for (let index = 0; index < bytes.length; index += 16_384) binary += String.fromCharCode(...bytes.subarray(index, index + 16_384));
-      const { applyScreenOcrReview, requireScreenOcrResult } = await import("./screen-ocr");
+      const { requireScreenOcrResult } = await import("./screen-ocr");
+      const { prepareScreenOcrPreview } = await import("./screen-ocr-preview");
       if (revision !== screenOcrRevisionRef.current) return;
       const result = requireScreenOcrResult(await invoke<unknown>("backend_screen_clipboard_ocr", { data: btoa(binary) }));
       if (revision !== screenOcrRevisionRef.current) return;
-      const review = applyScreenOcrReview(screenOcrText, screenNoteSavedPath, result);
-      if (review.outcome === "replaced") { applyScreenTextChange(review.text); setScreenNoteSavedPath(review.savedPath); setScreenNoteVerifiedContent(""); }
-      setClipboardImageStatus(review.outcome === "empty" ? "Local OCR found no reviewable text. Your current review was left unchanged." :
-        review.outcome === "unchanged" ? "Local OCR matched the current review. No changes were made." :
-        `Local OCR found ${result.characters.toLocaleString()} characters${result.truncated ? "; preview shortened to fit the review editor" : ""}. Review before adding text to Chat.`);
-    } catch (error) {
-      if (revision === screenOcrRevisionRef.current) setClipboardImageStatus(`Local OCR is unavailable: ${String(error)}. Existing reviewed text was retained.`);
+      if (imageRevision !== clipboardImageRevisionRef.current || sourceText !== latestScreenText.current) {
+        setClipboardImageStatus("The screenshot or reviewed text changed. The OCR preview was discarded."); return;
+      }
+      const preview = prepareScreenOcrPreview(imageRevision, sourceText, result);
+      setScreenOcrPreview(preview);
+      setClipboardImageStatus(!result.text.trim() ? "Local OCR found no reviewable text. Your current review was left unchanged." :
+        !preview ? "Local OCR matched the current review. No changes were made." :
+        "Local OCR is ready for review. Your current text remains unchanged until you apply the preview.");
+    } catch {
+      if (revision === screenOcrRevisionRef.current) setClipboardImageStatus("Local OCR is unavailable. Existing reviewed text was retained.");
     } finally { if (revision === screenOcrRevisionRef.current) setScreenOcrBusy(false); }
+  }
+
+  async function applyScreenshotOcrPreview() {
+    if (!screenOcrPreview || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving) return;
+    try {
+      const { applyReviewedScreenOcr } = await import("./screen-ocr-preview");
+      const text = applyReviewedScreenOcr(screenOcrPreview, clipboardImageRevisionRef.current, latestScreenText.current);
+      applyScreenTextChange(text);
+      setScreenNoteSavedPath(""); setScreenNoteVerifiedContent("");
+      setScreenAllRedactionReview(null); setScreenSensitiveScan(null); setScreenOcrPreview(null);
+      setClipboardImageStatus("Reviewed OCR text applied locally. Saved notes and Chat drafts remain unchanged.");
+    } catch {
+      setScreenOcrPreview(null);
+      setClipboardImageStatus("The screenshot or text review changed. Read the text again.");
+    }
   }
 
   function addScreenshotTextToChat() {
@@ -8407,6 +8433,10 @@ export function App() {
                 disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}
               /></Suspense></FeatureLoadBoundary>}
               <button type="button" disabled={!clipboardImageUrl || !status.connected || screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || (clipboardImageBlobRef.current?.size ?? 0) > 700_000} onClick={() => void reviewScreenshotTextLocally()}>{screenOcrBusy ? "Reading locally…" : "Read visible text locally"}</button>
+              {screenOcrPreview && <FeatureLoadBoundary feature="Local OCR preview"><Suspense fallback={<p role="status">Loading OCR preview…</p>}><ScreenOcrPreviewReview
+                preview={screenOcrPreview} imageRevision={clipboardImageRevisionRef.current} text={screenOcrText}
+                disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving}
+                onApply={() => void applyScreenshotOcrPreview()} onDiscard={() => { setScreenOcrPreview(null); setClipboardImageStatus("OCR preview discarded. Current reviewed text was kept."); }} /></Suspense></FeatureLoadBoundary>}
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || running || !!queuedDraftId || !screenOcrText.trim()} onClick={addScreenshotTextToChat}>{screenChatDraftBlock ? "Update reviewed screenshot text in Chat draft" : "Add reviewed screenshot text to Chat draft"}</button>
               <button type="button" disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving || !screenOcrText.trim()} onClick={stageReviewedScreenshotInStudio}>Edit reviewed screenshot text in Studio</button>
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}

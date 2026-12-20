@@ -47,6 +47,17 @@ def boundary_observations(result: object, fields: tuple[str, ...]) -> str:
                     for name in fields if name in _ALLOWED)
 
 
+def network_diagnosis(stderr: bytes) -> str:
+    """Accept one fixed diagnostic label, never arbitrary worker stderr."""
+    prefix = b"omnix_lpac_network_diagnosis:"
+    labels = {b"no_missing_capability", b"private_network", b"internet_client",
+              b"internet_client_server", b"unavailable"}
+    if len(stderr) > 4096:
+        return "unavailable"
+    matches = [line[len(prefix):] for line in stderr.splitlines() if line.startswith(prefix)]
+    return matches[0].decode("ascii") if len(matches) == 1 and matches[0] in labels else "unavailable"
+
+
 class BoundaryDiagnosticError(RuntimeError):
     """A fixed, non-content hosted diagnostic failure."""
 
@@ -158,6 +169,9 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                 except (ValueError, UnicodeError):
                     raise BoundaryDiagnosticError(stage, "invalid_response") from None
                 failed = mismatch_fields(result, _ISOLATED)
+                if isinstance(result, dict) and result.get("loopback") != "allowed":
+                    print(f"Instrumented LPAC network diagnosis: kind={label} "
+                          f"capability={network_diagnosis(error)} (supplemental only)")
                 if select.select([listener], [], [], 0)[0]:
                     failed += ("loopback_connection",)
                     connection, _ = listener.accept()

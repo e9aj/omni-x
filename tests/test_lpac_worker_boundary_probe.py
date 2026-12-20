@@ -10,6 +10,37 @@ from scripts import check_packaged_worker_boundaries as runner
 from scripts import lpac_worker_boundary_probe as probe
 
 
+@pytest.mark.parametrize("status, kind, expected", [
+    (0, 0, "no_missing_capability"), (0, 1, "private_network"),
+    (0, 2, "internet_client"), (0, 3, "internet_client_server"),
+    (0, 99, "unavailable"), (5, 1, "unavailable"),
+])
+def test_network_diagnosis_is_fixed_loopback_and_never_infers_success(monkeypatch, status, kind, expected):
+    from types import SimpleNamespace
+
+    class Diagnose:
+        def __call__(self, target, output):
+            assert target == "127.0.0.1"
+            output._obj.value = kind
+            return status
+
+    def library(name, **kwargs):
+        assert name == "firewallapi.dll" and kwargs["winmode"] == 0x800
+        return SimpleNamespace(NetworkIsolationDiagnoseConnectFailureAndGetInfo=Diagnose())
+
+    monkeypatch.setattr(probe.ctypes, "WinDLL", library, raising=False)
+    assert probe._diagnose_loopback_capability() == expected
+
+
+def test_network_diagnosis_redacts_untrusted_and_duplicate_output():
+    from scripts.check_packaged_worker_boundaries import network_diagnosis
+
+    assert network_diagnosis(b"private path\nomnix_lpac_network_diagnosis:private_network\n") == "private_network"
+    assert network_diagnosis(b"omnix_lpac_network_diagnosis:private path\n") == "unavailable"
+    assert network_diagnosis(b"omnix_lpac_network_diagnosis:private_network\n" * 2) == "unavailable"
+    assert network_diagnosis(b"x" * 4097) == "unavailable"
+
+
 def test_probe_requires_hosted_explicit_gate(monkeypatch, tmp_path):
     monkeypatch.delenv("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC", raising=False)
     with pytest.raises(runner.BoundaryDiagnosticError, match="stage=gate reason=unavailable"):

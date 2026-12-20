@@ -113,6 +113,27 @@ def _loopback_access(port: int) -> str:
         return "unexpected"
 
 
+def _diagnose_loopback_capability() -> str:
+    """Ask Windows about the fixed loopback target after a failed connection.
+
+    This is supplemental evidence only. It cannot prove a connection was denied,
+    and must never change the boundary verdict.
+    """
+    try:
+        firewall = ctypes.WinDLL("firewallapi.dll", use_last_error=True, winmode=0x00000800)  # System32 only
+        diagnose = firewall.NetworkIsolationDiagnoseConnectFailureAndGetInfo
+        diagnose.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+        diagnose.restype = wintypes.DWORD
+        error_type = ctypes.c_int(-1)
+        status = diagnose("127.0.0.1", ctypes.byref(error_type))
+        if status != 0:
+            return "unavailable"
+        return {0: "no_missing_capability", 1: "private_network",
+                2: "internet_client", 3: "internet_client_server"}.get(error_type.value, "unavailable")
+    except (AttributeError, OSError, ValueError):
+        return "unavailable"
+
+
 def probe(request: object) -> dict:
     if (os.name != "nt" or not isinstance(request, dict) or set(request) != {"nonce", "port", "parent_pid"}
             or type(request["port"]) is not int or not 1024 <= request["port"] <= 65535
@@ -146,6 +167,8 @@ def probe_main() -> int:
         if not raw.endswith(b"\n") or len(raw) > 512:
             raise ValueError("invalid synthetic boundary request")
         result = probe(json.loads(raw))
+        if result["loopback"] != "allowed":
+            print(f"omnix_lpac_network_diagnosis:{_diagnose_loopback_capability()}", file=sys.stderr, flush=True)
         print(json.dumps(result, separators=(",", ":")), flush=True)
         return 0
     except Exception:

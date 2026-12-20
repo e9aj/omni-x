@@ -861,3 +861,7 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — appearance startup follow-up
 
 **Not release-ready.** The appearance workspace split reduced initial JavaScript by 7,749 bytes and Node default gzip by 1,601 bytes in a same-host production comparison. Profile confirmation and recovery controls remain enforced. The three-second cold input target and production worker isolation remain unverified. No release or deployment is authorised. Revert the source commit for rollback without changing stored data.
+
+### 20 December 2026 — network boundary evidence
+
+**High, open.** The additional Windows capability diagnosis is supplemental and cannot establish network denial. The actual packaged worker still requires successful isolated boot and all boundary checks. Restricted execution remains disabled. No release or deployment is authorised.

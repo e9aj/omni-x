@@ -98,6 +98,8 @@ export default function WorkforceLearningDashboard({
             {event.approval_revoked && <span> · earlier approval revoked for fresh review</span>}
             {event.reason_category && <span> · reason {event.reason_category.replaceAll("_", " ")}</span>}
             {event.applied_revision && <span> · team revision {event.applied_revision.slice(0, 12)}</span>}
+            {event.restored_revision && <span> · restored revision {event.restored_revision.slice(0, 12)}</span>}
+            {event.trial_tradeoff_acknowledgements && <span> · acknowledged tradeoffs: {event.trial_tradeoff_acknowledgements.join(", ")}</span>}
           </li>)}</ol>
         </>}
       </details>

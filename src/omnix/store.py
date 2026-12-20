@@ -4675,7 +4675,8 @@ class Store:
     def decide_workforce_improvement_proposal(self, ident: str, decision: str,
                                               expected_evidence_sha256: str | None = None,
                                               reason_category: str | None = None,
-                                              trial_review_sha256: str | None = None) -> dict:
+                                              trial_review_sha256: str | None = None,
+                                              trial_tradeoff_acknowledgements: list[str] | None = None) -> dict:
         if decision not in {"approved", "rejected", "refresh", "withdraw"}:
             raise ValueError("proposal decision must be approved, rejected, withdrawn or refresh")
         if not isinstance(expected_evidence_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_evidence_sha256):
@@ -4689,6 +4690,11 @@ class Store:
         if trial_review_sha256 is not None and (decision != "approved" or not isinstance(trial_review_sha256, str)
                                                 or not re.fullmatch(r"[0-9a-f]{64}", trial_review_sha256)):
             raise ValueError("invalid trial approval review")
+        if trial_tradeoff_acknowledgements is not None and (decision != "approved"
+                or not isinstance(trial_tradeoff_acknowledgements, list)
+                or trial_tradeoff_acknowledgements != [key for key in ("quality", "duration", "tokens")
+                                                       if key in trial_tradeoff_acknowledgements]):
+            raise ValueError("invalid trial tradeoff acknowledgements")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             proposal_row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
@@ -4711,6 +4717,8 @@ class Store:
                     trial_review = trial_approval_review(self, proposal)
                     if (trial_review["review_sha256"] if trial_review else None) != trial_review_sha256:
                         raise ValueError("Review and approve the exact controlled trial before approving this proposal")
+                    if (trial_tradeoff_acknowledgements or []) != (trial_review["observed_tradeoffs"] if trial_review else []):
+                        raise ValueError("Acknowledge each observed trial tradeoff before approving")
                 if decision == "refresh":
                     if saved == current:
                         from .workforce_trial_approval import validate_applied_trial_binding
@@ -4741,6 +4749,8 @@ class Store:
                     detail["reason_category"] = reason_category
                 if decision == "approved" and trial_review_sha256 is not None:
                     detail["trial_review_sha256"] = trial_review_sha256
+                    if trial_tradeoff_acknowledgements:
+                        detail["trial_tradeoff_acknowledgements"] = trial_tradeoff_acknowledgements
                 self._record_improvement_event(ident, "withdrawn" if decision == "withdraw" else decision, detail, now)
             row = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (ident,)).fetchone()
         value = dict(row)
@@ -4834,7 +4844,7 @@ class Store:
                 raise ValueError("improvement history contains invalid event metadata")
             fields = ({"evidence", "evidence_sha256"} if kind == "generated" else
                       {"evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"} if kind in {"refreshed", "reopened"} else
-                      {"evidence_sha256", "trial_review_sha256"} if kind == "approved" and "trial_review_sha256" in detail else
+                      {"evidence_sha256", "trial_review_sha256"} | ({"trial_tradeoff_acknowledgements"} if "trial_tradeoff_acknowledgements" in detail else set()) if kind == "approved" and "trial_review_sha256" in detail else
                       {"evidence_sha256"} if kind in {"approved", "withdrawn"} else
                       {"evidence_sha256", "reason_category"} if kind == "rejected" and "reason_category" in detail else
                       {"evidence_sha256"} if kind == "rejected" else
@@ -4847,6 +4857,12 @@ class Store:
                     raise ValueError("improvement history contains invalid event metadata")
             if kind in {"refreshed", "reopened"} and not isinstance(detail["approval_revoked"], bool):
                 raise ValueError("improvement history contains invalid event metadata")
+            if "trial_tradeoff_acknowledgements" in detail and (
+                    not isinstance(detail["trial_tradeoff_acknowledgements"], list)
+                    or not detail["trial_tradeoff_acknowledgements"]
+                    or detail["trial_tradeoff_acknowledgements"] != [key for key in ("quality", "duration", "tokens")
+                        if key in detail["trial_tradeoff_acknowledgements"]]):
+                raise ValueError("improvement history contains invalid trial tradeoff metadata")
             if kind == "rejected" and "reason_category" in detail and (
                     not isinstance(detail["reason_category"], str) or detail["reason_category"] not in {
                         "unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"}):

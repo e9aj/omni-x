@@ -66,7 +66,8 @@ def test_applied_comparison_requires_exact_approved_trial_and_current_revision(t
     service, store, _, ident, team_id = trial_fixture
     make_rated(service, store, ident, monkeypatch)
     approval = workforce_trial(service, ident, {"action": "approval_preview"})["review"]
-    workforce_trial(service, ident, {"action": "approve", "review_sha256": approval["review_sha256"], "confirmed": True})
+    workforce_trial(service, ident, {"action": "approve", "review_sha256": approval["review_sha256"], "confirmed": True,
+                                   "acknowledged_tradeoffs": approval["observed_tradeoffs"]})
     proposal = store.workforce_improvement_proposal(ident)
     team = next(t for t in store.workforce() if t["id"] == team_id)
     tasks = [dict(t) for t in team["tasks"]]
@@ -85,7 +86,8 @@ def test_applied_comparison_rejects_changed_trial_approval_binding(trial_fixture
     service, store, _, ident, team_id = trial_fixture
     make_rated(service, store, ident, monkeypatch)
     approval = workforce_trial(service, ident, {"action": "approval_preview"})["review"]
-    workforce_trial(service, ident, {"action": "approve", "review_sha256": approval["review_sha256"], "confirmed": True})
+    workforce_trial(service, ident, {"action": "approve", "review_sha256": approval["review_sha256"], "confirmed": True,
+                                   "acknowledged_tradeoffs": approval["observed_tradeoffs"]})
     proposal = store.workforce_improvement_proposal(ident)
     team = next(t for t in store.workforce() if t["id"] == team_id)
     tasks = [dict(t) for t in team["tasks"]]

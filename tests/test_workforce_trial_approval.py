@@ -16,6 +16,10 @@ def rated_trial(service, store, ident, monkeypatch):
     monkeypatch.setattr("omnix.routing.execute_provider", fixture_provider)
     for side in status["sides"].values():
         service._run(side["job_id"])
+    with store.db:
+        for side in ("baseline", "candidate"):
+            store.db.execute("UPDATE jobs SET started=?,finished=? WHERE id=?",
+                             (100, 104, status["sides"][side]["job_id"]))
     review = workforce_trial(service, ident, {"action": "review"})
     workforce_trial(service, ident, {"action": "rate", "snapshot_sha256": review["snapshot_sha256"],
                                    "ratings": {"baseline": 3, "candidate": 4}, "confirmed": True})

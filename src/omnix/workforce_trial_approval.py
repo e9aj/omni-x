@@ -5,6 +5,20 @@ import re
 from .workforce_trial_history import digest, lineage
 
 
+def _observed_tradeoffs(summary):
+    """Fixed review categories from the exact measured trial snapshot."""
+    ratings = summary["ratings"]["ratings"]
+    baseline, candidate = (summary["sides"][side] for side in ("baseline", "candidate"))
+    result = []
+    if ratings["candidate"] < ratings["baseline"]:
+        result.append("quality")
+    for field, category in (("duration_seconds", "duration"), ("reported_tokens", "tokens")):
+        before, after = baseline[field], candidate[field]
+        if type(before) in (int, float) and type(after) in (int, float) and after > before:
+            result.append(category)
+    return result
+
+
 def trial_approval_review(store, proposal):
     """Return a metadata-only current binding, or None when no active trial exists."""
     from .workforce_trial import _hash, _summarise_receipt, _trial_prompts
@@ -52,7 +66,12 @@ def trial_approval_review(store, proposal):
     if history and history["corrections"]:
         # Bind the correction chain even if ratings return to their original values.
         binding["rating_event_sha256"] = history["sha256"]
-    return binding | {"review_sha256": digest(binding)}
+    # The snapshot digest already binds timings, token usage and ratings.
+    # Keeping the historical binding stable preserves applied trial history.
+    measurements = {side: {key: summary["sides"][side][key] for key in ("duration_seconds", "reported_tokens")}
+                    for side in ("baseline", "candidate")}
+    return binding | {"review_sha256": digest(binding), "observed_tradeoffs": _observed_tradeoffs(summary),
+                      "measurements": measurements}
 
 
 def validate_applied_trial_binding(store, proposal):
@@ -70,6 +89,8 @@ def validate_applied_trial_binding(store, proposal):
         detail = {}
     if detail.get("trial_review_sha256") != current["review_sha256"]:
         raise ValueError("Approved trial evidence changed or was not reviewed; refresh approval before applying")
+    if proposal["state"] == "approved" and current["observed_tradeoffs"] != detail.get("trial_tradeoff_acknowledgements", []):
+        raise ValueError("Trial tradeoffs were not acknowledged; refresh approval before applying")
 
 
 def review_or_approve_trial(store, ident, body):
@@ -78,7 +99,8 @@ def review_or_approve_trial(store, ident, body):
 
     action = body.get("action") if isinstance(body, dict) else None
     if (action == "approval_preview" and set(body) != {"action"}
-            or action == "approve" and (set(body) != {"action", "review_sha256", "confirmed"}
+            or action == "approve" and (set(body) not in ({"action", "review_sha256", "confirmed"},
+                                                         {"action", "review_sha256", "confirmed", "acknowledged_tradeoffs"})
                 or body["confirmed"] is not True or not isinstance(body["review_sha256"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", body["review_sha256"]))
             or action not in {"approval_preview", "approve"}):
@@ -93,8 +115,11 @@ def review_or_approve_trial(store, ident, body):
         if action == "approve":
             if body["review_sha256"] != review["review_sha256"]:
                 raise ValueError("The controlled trial review changed")
+            if body.get("acknowledged_tradeoffs", []) != review["observed_tradeoffs"]:
+                raise ValueError("Acknowledge each observed trial tradeoff before approving")
             result = store.decide_workforce_improvement_proposal(
-                ident, "approved", review["evidence_sha256"], trial_review_sha256=review["review_sha256"])
+                ident, "approved", review["evidence_sha256"], trial_review_sha256=review["review_sha256"],
+                trial_tradeoff_acknowledgements=review["observed_tradeoffs"])
             return {"state": result["state"]}
         _, receipt, _ = lineage(store, ident)
         results = {}

@@ -15,9 +15,12 @@ type Status = { state: string; trial_id?: string; provider?: string; model?: str
 type Retirement = { trial_id: string; snapshot_sha256: string; attempt_count: number; max_attempts: number;
   summary: Status };
 type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> };
+type Tradeoff = "quality" | "duration" | "tokens";
 type Approval = { review: { review_sha256: string; evidence_sha256: string; trial_id: string;
-  ratings: Record<Side, number> }; results: Record<Side, string> };
+  ratings: Record<Side, number>; observed_tradeoffs: Tradeoff[];
+  measurements: Record<Side, Pick<Measurement, "duration_seconds" | "reported_tokens">> }; results: Record<Side, string> };
 const sides: Side[] = ["baseline", "candidate"];
+const tradeoffs: Tradeoff[] = ["quality", "duration", "tokens"];
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string; onApproved: () => void }) {
@@ -32,6 +35,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
   const [retireConfirmed, setRetireConfirmed] = useState(false);
   const [approval, setApproval] = useState<Approval>();
   const [approvalConfirmed, setApprovalConfirmed] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<Tradeoff[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const request = <T,>(body: Record<string, unknown>) =>
@@ -41,7 +45,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
     setBusy(true); setNotice("");
     try { await action(); }
     catch { setPlan(undefined); setReview(undefined); setRetirement(undefined); setRetireConfirmed(false); setConfirmed(false); setRated(false);
-      setApproval(undefined); setApprovalConfirmed(false);
+      setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]);
       setNotice("The trial or its evidence is unavailable or changed. Refresh and review again."); }
     finally { setBusy(false); }
   }
@@ -60,20 +64,27 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
   }
   async function refresh() {
     setReview(undefined); setRated(false);
-    setApproval(undefined); setApprovalConfirmed(false);
+    setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]);
     setStatus(await request<Status>({ action: "status" }));
   }
   async function previewApproval() {
     const a = await request<Approval>({ action: "approval_preview" });
     if (!digest(a.review.review_sha256) || !digest(a.review.evidence_sha256) ||
-        a.review.trial_id !== status?.trial_id || !sides.every(s => typeof a.results[s] === "string")) throw new Error();
-    setApproval(a); setApprovalConfirmed(false);
+        a.review.trial_id !== status?.trial_id || !sides.every(s => typeof a.results[s] === "string") ||
+        !Array.isArray(a.review.observed_tradeoffs) ||
+        JSON.stringify(a.review.observed_tradeoffs) !== JSON.stringify(tradeoffs.filter(t => a.review.observed_tradeoffs.includes(t))) ||
+        !sides.every(s => a.review.measurements?.[s] && ["duration_seconds", "reported_tokens"].every(k => {
+          const v = a.review.measurements[s][k as "duration_seconds" | "reported_tokens"];
+          return v === null || typeof v === "number" && Number.isFinite(v) && v >= 0;
+        }))) throw new Error();
+    setApproval(a); setApprovalConfirmed(false); setAcknowledged([]);
   }
   async function approve() {
-    if (!approval || !approvalConfirmed) return;
-    const result = await request<{ state: string }>({ action: "approve", review_sha256: approval.review.review_sha256, confirmed: true });
+    if (!approval || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))) return;
+    const result = await request<{ state: string }>({ action: "approve", review_sha256: approval.review.review_sha256, confirmed: true,
+      acknowledged_tradeoffs: approval.review.observed_tradeoffs.filter(t => acknowledged.includes(t)) });
     if (result.state !== "approved") throw new Error();
-    setApproval(undefined); setApprovalConfirmed(false);
+    setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]);
     setNotice("Proposal approved against this trial. Applying the instruction remains a separate action.");
     onApproved();
   }
@@ -160,11 +171,21 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>
       {sides.map(s => <div key={s}><h6>{s} result · {approval.review.ratings[s]}/5</h6><pre>{approval.results[s]}</pre></div>)}
       <WorkforceTrialResultDifference source={approval.results.baseline} proposed={approval.results.candidate} />
+      <table><thead><tr><th>Version</th><th>Elapsed time</th><th>Reported tokens</th></tr></thead>
+        <tbody>{sides.map(s => <tr key={s}><th>{s}</th>
+          <td>{approval.review.measurements[s].duration_seconds?.toFixed(2) ?? "Unavailable"} s</td>
+          <td>{approval.review.measurements[s].reported_tokens ?? "Unavailable"}</td></tr>)}</tbody></table>
+      <p>One case provides an observation. Timing can vary between runs.</p>
+      {approval.review.observed_tradeoffs.map(t => <label key={t}><input type="checkbox"
+        checked={acknowledged.includes(t)} disabled={busy} onChange={e => setAcknowledged(old =>
+          e.target.checked ? [...old, t] : old.filter(item => item !== t))} />
+        {t === "quality" ? "I accept the lower proposed quality rating." :
+          t === "duration" ? "I accept the longer observed execution time." : "I accept the higher reported token use."}</label>)}
       <p>Proposal evidence <code>{approval.review.evidence_sha256}</code></p>
       <label><input type="checkbox" checked={approvalConfirmed} disabled={busy} onChange={e => setApprovalConfirmed(e.target.checked)} />
         I approve this proposal using the reviewed trial evidence.</label>
-      <button type="button" disabled={busy || !approvalConfirmed} onClick={() => void run(approve)}>Approve proposal</button>
-      <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); }}>Cancel approval</button>
+      <button type="button" disabled={busy || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))} onClick={() => void run(approve)}>Approve proposal</button>
+      <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]); }}>Cancel approval</button>
     </section>}
     {retirement && <section aria-label="Confirm trial retirement">
       <p>Retire this incomplete or superseded trial? Its results and usage remain recorded. No new requests will start.</p>

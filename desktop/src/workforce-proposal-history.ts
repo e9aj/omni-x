@@ -14,6 +14,9 @@ export type WorkforceProposalHistory = {
     approval_revoked?: boolean;
     reason_category?: "unsafe_instruction" | "insufficient_evidence" | "wrong_role" | "not_useful";
     applied_revision?: string;
+    restored_revision?: string;
+    trial_review_sha256?: string;
+    trial_tradeoff_acknowledgements?: Array<"quality" | "duration" | "tokens">;
     evidence?: {
       settled_tasks: number; failed_tasks: number; rating_count: number;
       average_user_rating: number | null; duration_samples: number;
@@ -46,15 +49,23 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
     const base = ["id", "kind", "created"];
     const expected = kind === "generated" ? [...base, "evidence", "evidence_sha256"] :
       kind === "refreshed" || kind === "reopened" ? [...base, "evidence", "evidence_sha256", "previous_evidence_sha256", "approval_revoked"] :
-      kind === "approved" || kind === "withdrawn" ? [...base, "evidence_sha256"] :
+      kind === "approved" ? [...base, "evidence_sha256", ...("trial_review_sha256" in row ? ["trial_review_sha256"] : []),
+        ...("trial_tradeoff_acknowledgements" in row ? ["trial_tradeoff_acknowledgements"] : [])] :
+      kind === "withdrawn" ? [...base, "evidence_sha256"] :
       kind === "rejected" ? [...base, "evidence_sha256", ...("reason_category" in row ? ["reason_category"] : [])] :
       kind === "applied" ? [...base, "evidence_sha256", "applied_revision"] :
-      kind === "rolled_back" ? [...base, "applied_revision"] : [];
+      kind === "rolled_back" ? [...base, "applied_revision", ...("restored_revision" in row ? ["restored_revision"] : [])] : [];
     if (!expected.length || !exactKeys(row, expected) || !Number.isSafeInteger(row.id) || Number(row.id) < 1 || typeof row.created !== "number" ||
         !Number.isFinite(row.created) || row.created < 0 ||
         ("evidence_sha256" in row && !digest(row.evidence_sha256)) ||
         ("previous_evidence_sha256" in row && !digest(row.previous_evidence_sha256)) ||
         ("applied_revision" in row && !digest(row.applied_revision)) ||
+        ("restored_revision" in row && !digest(row.restored_revision)) ||
+        ("trial_review_sha256" in row && !digest(row.trial_review_sha256)) ||
+        ("trial_tradeoff_acknowledgements" in row && (!digest(row.trial_review_sha256) ||
+          !Array.isArray(row.trial_tradeoff_acknowledgements) || !row.trial_tradeoff_acknowledgements.length ||
+          JSON.stringify(row.trial_tradeoff_acknowledgements) !== JSON.stringify(
+            ["quality", "duration", "tokens"].filter(key => (row.trial_tradeoff_acknowledgements as unknown[]).includes(key))))) ||
         ((kind === "refreshed" || kind === "reopened") && typeof row.approval_revoked !== "boolean") ||
         (kind === "rejected" && "reason_category" in row && !["unsafe_instruction", "insufficient_evidence", "wrong_role", "not_useful"].includes(String(row.reason_category)))) {
       throw new Error("Proposal history event is invalid.");
@@ -107,6 +118,10 @@ export function parseWorkforceProposalHistory(value: unknown, expectedId: string
       ...(typeof row.approval_revoked === "boolean" ? { approval_revoked: row.approval_revoked } : {}),
       ...(typeof row.reason_category === "string" ? { reason_category: row.reason_category as WorkforceProposalHistory["events"][number]["reason_category"] } : {}),
       ...(digest(row.applied_revision) ? { applied_revision: row.applied_revision } : {}),
+      ...(digest(row.restored_revision) ? { restored_revision: row.restored_revision } : {}),
+      ...(digest(row.trial_review_sha256) ? { trial_review_sha256: row.trial_review_sha256 } : {}),
+      ...(Array.isArray(row.trial_tradeoff_acknowledgements) ?
+        { trial_tradeoff_acknowledgements: row.trial_tradeoff_acknowledgements as Array<"quality" | "duration" | "tokens"> } : {}),
       ...(evidence ? { evidence } : {}),
     };
   });

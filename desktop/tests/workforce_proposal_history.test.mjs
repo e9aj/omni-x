@@ -84,3 +84,19 @@ test('older saved decisions require a complete ordered page and exact cursor', (
   assert.throws(() => parseWorkforceProposalHistory({ ...page, older_cursor: 3 }, id), /cursor is invalid/);
   assert.throws(() => parseWorkforceProposalHistory({ ...page, events: [...events.slice(0, 99), events[98]] }, id), /cursor is invalid/);
 });
+
+test('preserves only valid ordered trial tradeoffs and rollback revisions', () => {
+  const base = { proposal_id: id, truncated: false, older_cursor: null, historical_baseline_recorded: true,
+    events: [{ id: 1, kind: 'approved', created: 10, evidence_sha256: digest,
+      trial_review_sha256: digest, trial_tradeoff_acknowledgements: ['quality', 'tokens'] },
+    { id: 2, kind: 'rolled_back', created: 20, applied_revision: digest, restored_revision: digest }] };
+  const result = parseWorkforceProposalHistory(base, id);
+  assert.deepEqual(result.events[0].trial_tradeoff_acknowledgements, ['quality', 'tokens']);
+  assert.equal(result.events[1].restored_revision, digest);
+  for (const acknowledgements of [[], ['tokens', 'quality'], ['quality', 'quality'], ['unknown']]) {
+    assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [
+      { ...base.events[0], trial_tradeoff_acknowledgements: acknowledgements }] }, id), /event is invalid/);
+  }
+  const { trial_review_sha256, ...unbound } = base.events[0];
+  assert.throws(() => parseWorkforceProposalHistory({ ...base, events: [unbound] }, id), /event is invalid/);
+});

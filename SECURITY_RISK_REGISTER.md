@@ -752,3 +752,7 @@ Reviewed Goal retry preparation does not start work. Brain handoffs use create-o
 ### Hosted LPAC manifest differential
 
 Exact dca6de5 demonstrated that a disposable Python DLL without its embedded manifest permitted the real narrow Guardian protocol, while the broker handshake remained unverified. The next hosted comparison additionally changes only the disposable ctypes image and retains the original token, ACL and Job controls. Modified images have invalid signatures and are never shipped. High risk remains open until a trusted packaged runtime and actual worker filesystem, network, process and credential boundaries pass. Restricted execution stays disabled.
+
+### Actual worker credential boundary follow-up
+
+The hosted comparison at 0349421 demonstrated narrow protocol boot with disposable manifest changes only. The new hosted check tests a fixed synthetic DPAPI value under impersonation of each actual narrow worker token, with host controls before and after. This is supplemental evidence and cannot establish Credential Manager or full worker-process isolation. High risk remains open. No production runtime, signing pin or restricted capability has been enabled.

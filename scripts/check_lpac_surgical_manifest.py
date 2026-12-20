@@ -11,6 +11,7 @@ import tempfile
 
 if __package__:
     from .check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
+    from .check_lpac_actual_worker_credentials import check_actual_worker_credentials
     from .check_packaged_lpac_guardian import check_guardian_worker
     from .check_packaged_lpac_worker import _check_packaged_case
     from .lpac_loader_images import without_manifest_resource
@@ -19,6 +20,7 @@ if __package__:
     from .verify_packaged_isolated_worker import verify_archive
 else:
     from check_lpac_candidate_boundaries import check_candidate_rejections, verify_copy_identity
+    from check_lpac_actual_worker_credentials import check_actual_worker_credentials
     from check_packaged_lpac_guardian import check_guardian_worker
     from check_packaged_lpac_worker import _check_packaged_case
     from lpac_loader_images import without_manifest_resource
@@ -113,9 +115,11 @@ def main():
             check_candidate_rejections(candidate)
             results.append(valid)
             print(f"Surgical LPAC protocol: variant={label} result={'passed' if valid else 'failed'}; production gate unchanged")
+            if label == "python_and_ctypes":
+                credential_ok = check_actual_worker_credentials(candidate)
     with tempfile.TemporaryDirectory(prefix="omnix-surgical-backend-", dir=root) as folder:
         backend_ok = check_full_backend(Path("dist/omnix-backend").absolute(), Path(folder))
-    if not results[-1] or not backend_ok:
+    if not results[-1] or not backend_ok or not credential_ok:
         raise SystemExit("surgical LPAC worker controls failed")
 
 

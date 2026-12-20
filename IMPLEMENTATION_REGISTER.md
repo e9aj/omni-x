@@ -1238,3 +1238,9 @@ Exact a682e15 passed 2,387 Python tests, with 50 skipped and one native Windows 
 Exact dca6de5 hosted trace mapped and unloaded Python 3.13 after access denial. Removing the embedded manifest in a disposable copy allowed the packaged Guardian protocol to pass; the broker still rejected the valid handshake. The hosted comparison now separately tests Python-only and Python plus ctypes manifest removal. Original product images remain unchanged. The earlier native-access diagnostic also required an unrelated Winsock opt-in; the comparison now exercises the native control without that separate probe.
 
 The same run recorded 6,970 ms to initial accessible input, including 6,036 ms in the hidden builder, and 1,174 ms warm. Ten subsequent launches had a 1,164.5 ms median. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.
+
+### Packaged worker and desktop validation follow-up
+
+At exact 0349421, the hosted disposable Python-plus-ctypes manifest comparison passed the narrow Guardian and broker protocols, synthetic token access checks and malformed-request rejections. Python-only passed Guardian but failed the valid broker handshake. The modified copies have invalid signatures and are never shipped. The full packaged provider and Guardian comparison and synthetic worker-token DPAPI check remain pending.
+
+Exact 28907a7 passed 2,419 Python tests with 59 skipped, 36 Rust tests with one ignored, Clippy, 471 frontend tests, type checking and the production build. Hosted startup comparison at 4f2329c measured product/control builder medians of 443/441 ms and input medians of 833/587 ms on fresh profiles. Backend overlap did not improve the measured median. OS-cold performance remains unverified. The owned-dialog filename fix uses documented control IDs and checks ownership and foreground; its packaged acceptance remains pending.

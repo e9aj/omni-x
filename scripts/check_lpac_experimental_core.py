@@ -45,6 +45,46 @@ def validate_core_abi(original: Path, experimental: Path) -> dict[str, int | boo
             "experimental_certificate_table": bool(after["certificate_table_present"])}
 
 
+def validate_socket_abi(original: Path, experimental: Path) -> None:
+    """Check the fixed extension's architecture, entry point and manifest state."""
+    try:
+        from .check_lpac_python_pe import inspect_python_pe
+    except ImportError:
+        from check_lpac_python_pe import inspect_python_pe
+    before = inspect_python_pe(original, include_exports=True)
+    after = inspect_python_pe(experimental, include_exports=True)
+    for image in (before, after):
+        if (image["machine"] != 0x8664 or not image["pe32_plus"] or not image["dll"]
+                or "PyInit__socket" not in image["exports"]):
+            raise ValueError("socket extension architecture or entry point could not be verified")
+    if after["embedded_manifest_present"] or after["external_manifest_present"]:
+        raise ValueError("experimental socket extension still has a manifest")
+
+
+def install_experimental_socket(destination: Path, original: Path, socket: Path) -> None:
+    """Replace only the fixed extension in the owned diagnostic copy."""
+    try:
+        from .cleanup_lpac_cpython_experiment import _checked
+    except ImportError:
+        from cleanup_lpac_cpython_experiment import _checked
+    target = destination / "_internal" / "_socket.pyd"
+    for path in (destination, target.parent, target, original, socket):
+        _checked(path)
+        if path.resolve(strict=True) != path.absolute():
+            raise ValueError("redirected experimental socket path")
+    if target == original or not 0 < socket.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("experimental socket copy could not be verified")
+    validate_socket_abi(original, socket)
+    original_hash, source_hash = digest(original), digest(socket)
+    if digest(target) != original_hash or source_hash == original_hash:
+        raise ValueError("experimental socket copy could not be verified")
+    target.unlink()
+    with socket.open("rb") as source, target.open("xb") as output:
+        shutil.copyfileobj(source, output)
+    if digest(target) != source_hash or digest(original) != original_hash:
+        raise ValueError("experimental socket integrity verification failed")
+
+
 def check_core_manifest(path: Path) -> None:
     """Require no PE manifest resource, reading the image as data only."""
     import ctypes
@@ -371,6 +411,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--core", type=Path, required=True)
+    parser.add_argument("--socket", type=Path)
     parser.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
@@ -378,13 +419,18 @@ def main() -> None:
             os.environ.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"):
         raise SystemExit("hosted Windows experiment required")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    for path in (args.core, args.destination):
+    for path in (args.core, args.destination, *([args.socket] if args.socket else [])):
         if not path.resolve().is_relative_to(temp) or path.resolve() == temp:
             raise SystemExit("experiment files must be inside runner temporary storage")
     check_core_manifest(args.core.resolve(strict=True))
     abi = validate_core_abi(args.bundle / "_internal" / "python313.dll", args.core.resolve(strict=True))
     print("Experimental core static ABI: " + " ".join(f"{key}={value}" for key, value in abi.items()))
     original, experimental = make_experimental_copy(args.bundle, args.core, args.destination)
+    if args.socket:
+        install_experimental_socket(args.destination.resolve(strict=True),
+                                    (args.bundle / "_internal" / "_socket.pyd").resolve(strict=True),
+                                    args.socket.resolve(strict=True))
+        print("Experimental socket extension verified in disposable copy")
     host_load_control(args.destination / "_internal" / "python313.dll")
     print(f"Original core SHA-256={original}; experimental core SHA-256={experimental}")
     env = os.environ.copy()

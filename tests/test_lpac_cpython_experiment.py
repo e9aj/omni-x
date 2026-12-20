@@ -7,6 +7,37 @@ from scripts.check_lpac_experimental_core import diagnostic_category, host_load_
 from scripts.prepare_lpac_cpython_source import without_core_manifest_resource
 
 
+def test_socket_abi_requires_x64_entrypoint_and_no_manifest(monkeypatch, tmp_path):
+    from scripts import check_lpac_experimental_core as experiment, check_lpac_python_pe as pe
+    valid = {"machine": 0x8664, "pe32_plus": True, "dll": True, "exports": ["PyInit__socket"],
+             "embedded_manifest_present": False, "external_manifest_present": False}
+    monkeypatch.setattr(pe, "inspect_python_pe", lambda *_args, **_kwargs: valid)
+    experiment.validate_socket_abi(tmp_path / "original", tmp_path / "built")
+    for change in ({"machine": 0x14c}, {"dll": False}, {"exports": []},
+                   {"embedded_manifest_present": True}, {"external_manifest_present": True}):
+        def inspect(path, **_kwargs):
+            return valid if path.name == "original" else valid | change
+        monkeypatch.setattr(pe, "inspect_python_pe", inspect)
+        with pytest.raises(ValueError):
+            experiment.validate_socket_abi(tmp_path / "original", tmp_path / "built")
+
+
+def test_socket_replacement_preserves_original_and_rejects_alias(monkeypatch, tmp_path):
+    from scripts import check_lpac_experimental_core as experiment
+    original = tmp_path / "original.pyd"
+    original.write_bytes(b"original")
+    target = tmp_path / "copy" / "_internal" / "_socket.pyd"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"original")
+    source = tmp_path / "built.pyd"
+    source.write_bytes(b"built")
+    monkeypatch.setattr(experiment, "validate_socket_abi", lambda *_: None)
+    with pytest.raises(ValueError):
+        experiment.install_experimental_socket(target.parent.parent, target, source)
+    experiment.install_experimental_socket(target.parent.parent, original, source)
+    assert target.read_bytes() == b"built" and original.read_bytes() == b"original"
+
+
 def test_static_core_abi_requires_x64_dll_exports_and_no_manifest(monkeypatch, tmp_path):
     from scripts import check_lpac_experimental_core as experiment
     from scripts import check_lpac_python_pe as pe

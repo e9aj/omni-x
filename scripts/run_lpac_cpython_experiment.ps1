@@ -57,10 +57,16 @@ try {
         "/p:Py_OutDir=$out", "/p:Py_IntDir=$obj", "/p:PythonForBuild=$python")
     Invoke-CheckedCommand $msbuild (@((Join-Path $source 'PCbuild\_freeze_module.vcxproj')) + $common)
     Invoke-CheckedCommand $msbuild (@($project) + $common)
+    # The same pinned resource script is used by _socket. Build it from source
+    # too, so the comparison can proceed past the next observed loader failure.
+    $socketProject = Join-Path $source 'PCbuild\_socket.vcxproj'
+    Invoke-CheckedCommand $msbuild (@($socketProject) + $common + @('/p:BuildProjectReferences=false'))
     $core = Join-Path $out 'amd64\python313.dll'
-    if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { throw 'Experimental core was not built.' }
+    $socket = Join-Path $out 'amd64\_socket.pyd'
+    if (-not (Test-Path -LiteralPath $core -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $socket -PathType Leaf)) { throw 'Experimental runtime was not built.' }
     $bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
-    Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core,
+    Invoke-CheckedCommand $python @('scripts/check_lpac_experimental_core.py', '--bundle', $bundle, '--core', $core, '--socket', $socket,
         '--destination', (Join-Path $work 'experimental-bundle'))
 } catch {
     $experimentFailed = $true

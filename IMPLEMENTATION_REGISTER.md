@@ -1292,3 +1292,11 @@ The full local suite at be47909 passed 2,532 Python tests with 50 skipped, 46 Ru
 Reviewed migration, Screen, skill and Guardian exports now use owned native new-file dialogues. f735474 passed focused native Guardian tests, Clippy, frontend type checking and report tests. Reviewed initial Goal start now binds plan and policy approval; backup stage diagnosis is read-only; Screen redaction can reveal one bounded occurrence context on request. Their focused tests passed.
 
 4450542 adds a hosted-only native Winsock observation to the instrumented worker and a host positive control. Eight focused diagnostic tests and the related LPAC checks passed locally. Full exact-head validation is in progress. [CI](https://github.com/e9aj/omni-x/actions/runs/50634184743), [Security](https://github.com/e9aj/omni-x/actions/runs/50634184759) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50634184738) were queued at review.
+
+### 20 December 2026 - exact-head follow-up
+
+[Windows 66ded8f](https://github.com/e9aj/omni-x/actions/runs/50632079373) failed actual provider and Guardian boot with access denied, including the Python 3.11 comparison. Fresh-profile input measured 1133, 1066 and 1169 ms, and reused-profile input 1166, 1141 and 1081 ms. OS caches were uncontrolled. The 29.4-second outlier remains unexplained.
+
+The full local 4450542 Python run recorded 2548 passed, 51 skipped and one failure. The older Goal API fixture called the now-rejected unreviewed start. It now asserts the rejection, requests a preview and submits the exact reviewed digest. Focused API and reviewed-start tests passed. A new full run remains required.
+
+NVIDIA catalogue context stays unknown when the endpoint does not report it. The model review now identifies the hosted trial data restrictions and service-improvement use. The linked official trial terms and model card describe the scope; account pricing and production entitlement remain unverified.

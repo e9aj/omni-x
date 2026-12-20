@@ -796,3 +796,9 @@ High, open. The hosted signed-candidate evidence at 50623541367 showed outside-f
 The new native Winsock diagnostic attempts only the owned numeric loopback listener after the existing probe fails. It has a host positive control and emits fixed stages and bounded codes. Its result cannot change the isolation verdict. Hosted evidence for 4450542 remains pending.
 
 Dependency review found four unmaintained Rust lockfile advisories for chrono, zbus_names, zvariant and zvariant_derive. The locked Windows target tree does not include these packages; the Linux tree includes the zbus family through the single-instance plugin. No fixed versions were available in the audit. Track upstream replacements. The runtime Python audit and production npm audit reported no advisories in the tested resolutions. These checks do not establish release readiness.
+
+### 20 December 2026 - Windows and model follow-up
+
+High, open. Windows 66ded8f failed actual packaged worker boot with access denied. The Python 3.11 comparison also failed. The 4450542 native Winsock probe awaits hosted evidence. Product execution remains disabled.
+
+Medium, bounded. NVIDIA hosted trial terms restrict sensitive data and allow content use for service improvement. The model review discloses these terms before use. Production subscription and account-specific pricing require separate verification. No inference request or paid usage was made.

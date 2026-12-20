@@ -2629,6 +2629,13 @@ def test_goal_desktop_api_is_authenticated_and_runs_a_synthetic_end_to_end_journ
             assert response.status == 200
         assert goal["paid_authorized"] is False
         request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "start"}).encode(), headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as unreviewed:
+            urllib.request.urlopen(request, timeout=2)
+        assert unreviewed.value.code == 400
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "preview_start"}).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(request, timeout=2) as response:
+            review = json.loads(response.read())["review"]
+        request = urllib.request.Request(f"{base}/{goal['id']}", data=json.dumps({"action": "reviewed_start", "proposal_sha256": review["review_sha256"]}).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(request, timeout=2) as response:
             started = json.loads(response.read())
         wait_for(server.tasks.store, started["task_id"])

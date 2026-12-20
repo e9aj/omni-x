@@ -162,6 +162,7 @@ const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
 const SkillSelectionReview = lazy(() => import("./SkillSelectionReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
+const SkillLocalInstall = lazy(() => import("./SkillLocalInstall"));
 
 
 
@@ -8655,7 +8656,7 @@ export function App() {
             <h3>Skills catalogue</h3>
             <details>
               <summary>Prepare a local SKILL.md draft</summary>
-              <p className="muted">Choose one instruction-only SKILL.md from this device. OMNI-X reads it in this window for review, copies its text into the editable draft form only when you choose Use, and creates nothing until separate backend approval. Package scripts and other files are not imported or executed. A created draft stays disabled.</p>
+              <p className="muted">Choose one instruction-only SKILL.md from this device. OMNI-X reads it in this window for review. You can copy its text into the editable draft form or preview a disabled installation. Creation requires separate backend approval. Package scripts and other files are not imported or executed.</p>
               <label>Choose local SKILL.md<input type="file" accept=".md,text/markdown,text/plain" aria-label="Choose local SKILL.md" onChange={(event) => void reviewSkillFile(event)} /></label>
               {skillFileStatus && <p role="status">{skillFileStatus}</p>}
               {skillFileReview && <section className="candidate" aria-label="Review local skill file"><strong>{skillFileReview.name}</strong><p>{skillFileReview.description}</p><p className="muted">Untrusted instructions from the selected file. Review the full text before copying it to the draft form. This review grants no permissions.</p><pre className="skill-file-preview">{skillFileReview.instructions}</pre>
@@ -8663,6 +8664,8 @@ export function App() {
                   imported={skillFileReview} connected={status.connected} occupiedNames={skills.map((item) => item.name)} onStage={stageImportedSkillRevision}
                 /></Suspense></FeatureLoadBoundary>}
                 <button type="button" onClick={useReviewedSkillFile}>Use reviewed instructions in draft form</button><button type="button" onClick={() => { ++skillFileRevisionRef.current; setSkillFileReview(undefined); setSkillFileStatus("Local file review discarded."); }}>Discard file review</button></section>}
+              <FeatureLoadBoundary feature="Local disabled skill installation"><Suspense fallback={null}><SkillLocalInstall source={skillFileReview} occupied={skills.map(item => item.name)} connected={status.connected}
+                onInstalled={skill => setSkills(items => [skill, ...items.filter(item => item.name !== skill.name)])} /></Suspense></FeatureLoadBoundary>
             </details>
             <details open={Boolean(skillDraftSourceNotice)}>
               <summary>{skillRevisionSource ? "Stage a local skill revision" : skillCandidateSource ? "Create a reviewed specialist skill draft" : skillWorkflowSource ? "Create a reviewed workflow skill draft" : "Create a local skill draft"}</summary>

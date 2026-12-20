@@ -24,8 +24,7 @@ import { MAX_SCREEN_IMAGE_FILE_BYTES, validateScreenImageDimensions } from "./sc
 
 import type { ScreenOcrPrerequisites } from "./screen-ocr-prerequisites";
 import { previewAllScreenTextRedactions, redactScreenTextSelection, SCREEN_SENSITIVE_CATEGORIES, screenTextRedactionPreviewMatches, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
-import { extractExplicitMeetingDecisions, renderMeetingDecisionDraft } from "./meeting-decisions";
-import { exactMeetingRecordReadback, meetingDestinationAvailable, meetingRecordDigest, meetingRecordMatchesReview, parseMeetingRecord, renderMeetingRecord, MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
+import type { MeetingRecordReview, UnconfirmedMeetingRecord } from "./meeting-record";
 import { prepareReviewedScreenStudioDraft, renderReviewedScreenText, screenNoteMatchesCurrentReview } from "./screen-review";
 import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreenNote, readScreenNoteRecovery, screenNoteDestinationAvailable, screenNoteRecoveryMatches, SCREEN_NOTE_RECOVERY_KEY, UnconfirmedScreenNote, writeScreenNoteRecovery } from "./screen-note-recovery";
 import { moveScreenTextHistory, recordScreenManualTextChange, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
@@ -1125,6 +1124,18 @@ export function App() {
   const [voicePath, setVoicePath] = useState("");
   const [voiceModel, setVoiceModel] = useState("");
   const [voiceText, setVoiceText] = useState("");
+  const [voiceMeetingTools, setVoiceMeetingTools] = useState<typeof import("./voice-meeting-tools") | null>(null);
+  const [voiceMeetingToolsError, setVoiceMeetingToolsError] = useState(false);
+  const [voiceMeetingToolsRetry, setVoiceMeetingToolsRetry] = useState(0);
+  useEffect(() => {
+    if (section !== "Voice" || voiceMeetingTools) return;
+    let active = true;
+    setVoiceMeetingToolsError(false);
+    void import("./voice-meeting-tools").then((tools) => {
+      if (active) setVoiceMeetingTools(tools);
+    }).catch(() => { if (active) setVoiceMeetingToolsError(true); });
+    return () => { active = false; };
+  }, [section, voiceMeetingTools, voiceMeetingToolsRetry]);
   const [voiceMeetingTitle, setVoiceMeetingTitle] = useState("Meeting notes");
   const [voiceMeetingNotePath, setVoiceMeetingNotePath] = useState("meetings/meeting-notes.md");
   const [voiceMeetingSaveStatus, setVoiceMeetingSaveStatus] = useState("");
@@ -4823,7 +4834,8 @@ export function App() {
       : "No explicitly labelled actions were found. Add “Action:” lines or an “Actions:” section to the transcript; OMNI-X will not infer actions automatically.");
   }
   function reviewMeetingDecisions() {
-    const decisions = extractExplicitMeetingDecisions(voiceText.trim());
+    if (!voiceMeetingTools) return;
+    const decisions = voiceMeetingTools.extractExplicitMeetingDecisions(voiceText.trim());
     setVoiceDecisions(decisions);
     setVoiceDecisionStatus(decisions.length
       ? `Found ${decisions.length} explicitly labelled decision${decisions.length === 1 ? "" : "s"}. Review each before staging a Studio draft.`
@@ -4831,7 +4843,7 @@ export function App() {
   }
   function stageMeetingDecisionsInStudio() {
     let content: string;
-    try { content = renderMeetingDecisionDraft(voiceDecisions); }
+    try { if (!voiceMeetingTools) return; content = voiceMeetingTools.renderMeetingDecisionDraft(voiceDecisions); }
     catch (error) { setVoiceDecisionStatus(String(error)); return; }
     if (studioContent.trim() && studioDocument() !== studioSavedSnapshot && !window.confirm("Replace the unsaved Studio draft with these reviewed meeting decisions?")) return;
     setStudioTitle("Meeting decisions");
@@ -4899,6 +4911,7 @@ export function App() {
     const noteRevision = noteRequestRevision.current;
     setNoteSaveNotice("Checking the saved meeting record…");
     try {
+      const { parseMeetingRecord } = await import("./meeting-record");
       const result = await invoke<{ path: string; content: string }>("backend_brain_note", { path });
       if (noteRevision !== noteRequestRevision.current || result?.path !== path) throw new Error("The selected saved note changed. Open it again before continuing.");
       const record = parseMeetingRecord(result.content);
@@ -4918,21 +4931,21 @@ export function App() {
   }
   function previewVoiceMeetingRecord() {
     const path = voiceMeetingNotePath.trim();
-    if (voiceMeetingSaveLockRef.current || !path || path.length > 400) return;
-    if (!meetingDestinationAvailable(path, voiceMeetingUnconfirmed)) {
+    if (!voiceMeetingTools || voiceMeetingSaveLockRef.current || !path || path.length > 400) return;
+    if (!voiceMeetingTools.meetingDestinationAvailable(path, voiceMeetingUnconfirmed)) {
       setVoiceMeetingReview(null);
       setVoiceMeetingSaveStatus("This destination has an unconfirmed earlier create, or five outcomes need checking. Use the exact Brain readback controls below before another create.");
       return;
     }
     try {
-      const content = renderMeetingRecord(voiceMeetingTitle, voiceText);
+      const content = voiceMeetingTools.renderMeetingRecord(voiceMeetingTitle, voiceText);
       setVoiceMeetingReview({ path, content });
       setVoiceMeetingSaveStatus("Review the exact local note and destination below. The transcript is fenced as untrusted text. Nothing has been saved or sent.");
     } catch (error) { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus(String(error)); }
   }
   async function saveVoiceTranscriptToBrain() {
     const review = voiceMeetingReview;
-    if (!status.connected || voiceMeetingSaveLockRef.current || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !meetingRecordMatchesReview(review, voiceMeetingNotePath, voiceMeetingTitle, voiceText)) {
+    if (!voiceMeetingTools || !status.connected || voiceMeetingSaveLockRef.current || !voiceMeetingTools.meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !voiceMeetingTools.meetingRecordMatchesReview(review, voiceMeetingNotePath, voiceMeetingTitle, voiceText)) {
       setVoiceMeetingReview(null);
       setVoiceMeetingSaveStatus("The reviewed note or destination changed. Preview the exact note again before saving. Nothing was created.");
       return;
@@ -4942,11 +4955,11 @@ export function App() {
     setVoiceMeetingSaveStatus("Creating and verifying the reviewed local Brain note…");
     let contentSha256: string | null = null;
     try {
-      contentSha256 = await meetingRecordDigest(review!.content);
+      contentSha256 = await voiceMeetingTools.meetingRecordDigest(review!.content);
       const result = await invoke<{ path: string }>("backend_brain_create", { path: review!.path, content: review!.content });
       if (!result || result.path !== review!.path) throw new Error("The created note path did not match the reviewed destination.");
       const readback = await invoke<{ path: string; content: string }>("backend_brain_note", { path: review!.path });
-      if (!await exactMeetingRecordReadback({ path: review!.path, content_sha256: contentSha256 }, readback)) throw new Error("The saved transcript did not match the exact reviewed note.");
+      if (!await voiceMeetingTools.exactMeetingRecordReadback({ path: review!.path, content_sha256: contentSha256 }, readback)) throw new Error("The saved transcript did not match the exact reviewed note.");
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== review!.path), { path: review!.path, size: new TextEncoder().encode(review!.content).length, updated: Date.now() / 1000 }]);
       setVoiceMeetingReview(null);
@@ -4962,12 +4975,12 @@ export function App() {
     } finally { voiceMeetingSaveLockRef.current = false; setVoiceMeetingSaving(false); }
   }
   async function inspectUnconfirmedMeetingRecord(note: UnconfirmedMeetingRecord) {
-    if (!status.connected || voiceMeetingSaveLockRef.current) return;
+    if (!voiceMeetingTools || !status.connected || voiceMeetingSaveLockRef.current) return;
     voiceMeetingSaveLockRef.current = true;
     setVoiceMeetingSaving(true);
     try {
       const readback: unknown = await invoke("backend_brain_note", { path: note.path });
-      if (!await exactMeetingRecordReadback(note, readback)) throw new Error("The saved note differs from the reviewed meeting record.");
+      if (!await voiceMeetingTools.exactMeetingRecordReadback(note, readback)) throw new Error("The saved note differs from the reviewed meeting record.");
       setVoiceMeetingUnconfirmed((items) => items.filter((item) => item.path !== note.path));
       setVoiceMeetingSavedPath(note.path);
       noteListRevision.current++;
@@ -7341,6 +7354,7 @@ export function App() {
           <section className="panel panel-voice">
             <p className="eyebrow">Local voice</p>
             <h2>Voice</h2>
+            {!voiceMeetingTools && <p role="status">{voiceMeetingToolsError ? "Meeting tools could not be loaded." : "Loading local meeting tools…"} {voiceMeetingToolsError && <button type="button" onClick={() => setVoiceMeetingToolsRetry((value) => value + 1)}>Retry loading meeting tools</button>}</p>}
             <p className="muted">
               OMNI-X only uses locally installed engines after explicit
               microphone or audio-output permission. No remote audio upload is
@@ -7415,11 +7429,11 @@ export function App() {
             <section className="candidate voice-action-tasks" aria-label="Review explicit meeting decisions">
               <h3>Review meeting decisions locally</h3>
               <p className="muted">Find only “Decision:” lines or bullets beneath a “Decisions:” heading. Edit the extracted text, then stage an unsaved Studio draft. No model is asked to infer a decision, and no note is created until you review and save it in Studio.</p>
-              <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingDecisions}>Find explicitly labelled decisions</button>
+              <button type="button" disabled={!voiceMeetingTools || !voiceText.trim() || voiceText.length > 20_000} onClick={reviewMeetingDecisions}>Find explicitly labelled decisions</button>
               {voiceDecisions.length > 0 && <>
                 <label>Review decisions, one per line<textarea aria-label="Review extracted meeting decisions" rows={Math.min(6, voiceDecisions.length)} maxLength={6000} value={voiceDecisions.join("\n")} onChange={(event) => { setVoiceDecisions(event.target.value.split(/\r?\n/)); setVoiceDecisionStatus("Edited decisions remain untrusted transcript content. Review them before staging Studio."); }} /></label>
                 {(voiceDecisions.length > 12 || voiceDecisions.some((item) => item.length > 500)) && <p role="alert">Review at most twelve decisions, each at most 500 characters. No text has been discarded.</p>}
-                <button type="button" disabled={!voiceDecisions.some((item) => item.trim()) || voiceDecisions.length > 12 || voiceDecisions.some((item) => item.length > 500)} onClick={stageMeetingDecisionsInStudio}>Stage decisions in Studio</button>
+                <button type="button" disabled={!voiceMeetingTools || !voiceDecisions.some((item) => item.trim()) || voiceDecisions.length > 12 || voiceDecisions.some((item) => item.length > 500)} onClick={stageMeetingDecisionsInStudio}>Stage decisions in Studio</button>
               </>}
               {voiceDecisionStatus && <p className="muted" role="status">{voiceDecisionStatus}</p>}
             </section>
@@ -7428,10 +7442,10 @@ export function App() {
               <p className="muted">Preview the exact note text and destination before creating a new Brain note. The transcript is kept as untrusted, inert text. This action never overwrites an existing note or calls a provider.</p>
               <label>Meeting note title<input aria-label="Meeting note title" maxLength={100} value={voiceMeetingTitle} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingTitle(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
               <label>New Brain note path<input aria-label="New Brain note path" maxLength={400} value={voiceMeetingNotePath} disabled={voiceMeetingSaving} onChange={(event) => { setVoiceMeetingNotePath(event.target.value); setVoiceMeetingReview(null); setVoiceMeetingSavedPath(""); setVoiceMeetingSaveStatus(""); }} /></label>
-              <button type="button" disabled={voiceMeetingSaving || !voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed)} onClick={previewVoiceMeetingRecord}>Preview exact local note</button>
-              {voiceMeetingReview && <div className="candidate" role="group" aria-label="Review exact local meeting record"><p className="muted">New local destination: {voiceMeetingReview.path}. Review all text below, including the untrusted transcript. The source transcript remains in this window after saving.</p><textarea className="document-preview" aria-label="Exact meeting record note review" readOnly rows={12} value={voiceMeetingReview.content} /><button type="button" disabled={voiceMeetingSaving || !status.connected || !meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !meetingRecordMatchesReview(voiceMeetingReview, voiceMeetingNotePath, voiceMeetingTitle, voiceText)} onClick={() => void saveVoiceTranscriptToBrain()}>{voiceMeetingSaving ? "Creating and verifying…" : "Create reviewed Brain note"}</button><button type="button" disabled={voiceMeetingSaving} onClick={() => { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus("Meeting note preview dismissed. No note was created."); }}>Cancel note creation</button></div>}
+              <button type="button" disabled={!voiceMeetingTools || voiceMeetingSaving || !voiceText.trim() || voiceText.length > 20_000 || !voiceMeetingTitle.trim() || !voiceMeetingTools.meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed)} onClick={previewVoiceMeetingRecord}>Preview exact local note</button>
+              {voiceMeetingReview && <div className="candidate" role="group" aria-label="Review exact local meeting record"><p className="muted">New local destination: {voiceMeetingReview.path}. Review all text below, including the untrusted transcript. The source transcript remains in this window after saving.</p><textarea className="document-preview" aria-label="Exact meeting record note review" readOnly rows={12} value={voiceMeetingReview.content} /><button type="button" disabled={!voiceMeetingTools || voiceMeetingSaving || !status.connected || !voiceMeetingTools.meetingDestinationAvailable(voiceMeetingNotePath, voiceMeetingUnconfirmed) || !voiceMeetingTools.meetingRecordMatchesReview(voiceMeetingReview, voiceMeetingNotePath, voiceMeetingTitle, voiceText)} onClick={() => void saveVoiceTranscriptToBrain()}>{voiceMeetingSaving ? "Creating and verifying…" : "Create reviewed Brain note"}</button><button type="button" disabled={voiceMeetingSaving} onClick={() => { setVoiceMeetingReview(null); setVoiceMeetingSaveStatus("Meeting note preview dismissed. No note was created."); }}>Cancel note creation</button></div>}
               {voiceMeetingSaveStatus && <p role="status" aria-live="polite">{voiceMeetingSaveStatus}</p>}
-              {voiceMeetingUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each destination stays locked in this window until an authenticated read confirms the exact reviewed note or a fixed missing-note response. Changing the transcript or title does not clear the lock; existing notes are never overwritten.</p>{voiceMeetingUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || voiceMeetingSaving} onClick={() => void inspectUnconfirmedMeetingRecord(note)}>Check exact meeting note {note.path}</button>)}</div>}
+              {voiceMeetingUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only outcomes are unconfirmed. Each destination stays locked in this window until an authenticated read confirms the exact reviewed note or a fixed missing-note response. Changing the transcript or title does not clear the lock; existing notes are never overwritten.</p>{voiceMeetingUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!voiceMeetingTools || !status.connected || voiceMeetingSaving} onClick={() => void inspectUnconfirmedMeetingRecord(note)}>Check exact meeting note {note.path}</button>)}</div>}
               {voiceMeetingSavedPath && <button type="button" disabled={!status.connected || voiceMeetingSaving} onClick={() => { navigateTo("Memory", "Brain"); void openNote(voiceMeetingSavedPath); }}>Open verified meeting note</button>}
             </section>
             <label>Local Windows voice<select aria-label="Local Windows voice" value={localSpeechVoice} disabled={localSpeechVoices.length === 0} onChange={(event) => setLocalSpeechVoice(event.target.value)}>

@@ -547,3 +547,7 @@ Local transcription results now require explicit review before replacing the cur
 ### 20 December 2026 - Windows interpreter ownership
 
 Windows virtual-environment launchers create an intermediate process. Native development worker launches now preserve the virtual environment while binding the actual interpreter PID to the existing job. Frozen product execution and isolation gates are unchanged. Focused real-process tests passed. Production LPAC and packaged acceptance remain unproven.
+
+### 20 December 2026 - protected worker comparison
+
+High - Hosted run 50561733950 failed the actual protected workers even after disposable manifest removal. Native access and host controls passed. The failure does not establish production isolation. Modified PE images invalidate signatures and remain diagnostic-only. Restricted execution stays disabled.

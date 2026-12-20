@@ -985,3 +985,11 @@ Exact 2371298 passed 1,760 Python tests with 47 skipped. Hosted Windows diagnost
 The exact 2acfa1d full suite exposed Windows virtual-environment redirector PIDs, which prevented job-limited workers and invalidated handle-identity checks. A native interpreter launch now follows CPython multiprocessing's virtual-environment pattern. Packaged workers keep their existing executable and process limits. All 57 focused Windows tests passed with provider-process tests enabled. Full exact-head validation remains necessary.
 
 Recent local batches add bounded Extension Hub history, reviewed transcription, Goal recovery task inspection, Guardian historical retest inspection and position-based redacted migration recovery. These remain subject to packaged acceptance.
+
+### 20 December 2026 - validation and startup follow-up
+
+Exact b21548b passed 1,778 Python tests with 47 skipped, including provider-process tests. Test child imports are bound to the validated checkout. Windows development workers use the native interpreter behind the virtual-environment launcher. The test collection now removes its own temporary root on exit.
+
+Recent batches add exact short JSON Goal checks, historical adaptive decisions, conflicting Screen-note recovery and deferred optional Chat suggestions. Frontend typecheck, production build and all Node tests passed. Rust tests passed 31 with one ignored, and Clippy passed using the compile-only bundle configuration.
+
+Hosted diagnostic 50561733950 passed the native access fixture and both manifest-free host controls. The actual protected provider, Guardian and protocol checks failed. The next exact-head diagnostic adds bounded boot categories. The original signed runtime was not modified.

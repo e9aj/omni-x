@@ -20,7 +20,8 @@ def _credential_variable(name: str) -> bool:
 
 # Runs when conftest is loaded, before test modules are imported. Subprocesses
 # inherit these values unless a test deliberately supplies its own environment.
-_collection_root = Path(tempfile.mkdtemp(prefix="omnix-pytest-collection-"))
+_collection_directory = tempfile.TemporaryDirectory(prefix="omnix-pytest-collection-")
+_collection_root = Path(_collection_directory.name)
 # Preserve only basic process/toolchain settings and the explicit hosted-test
 # switch. Avoid copying arbitrary integration credentials into child processes.
 _safe_environment = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "CI", "GITHUB_ACTIONS", "OMNIX_RUN_PROVIDER_PROCESS_TESTS"}

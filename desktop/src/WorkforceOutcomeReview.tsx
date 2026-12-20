@@ -4,6 +4,7 @@ import { requireOutcomePage, type CandidateComparison, type OutcomeCohort, type 
 import { WorkforceAppliedMonitor, WorkforceRestoredMonitor } from "./WorkforceAppliedMonitor";
 import { WorkforceMatchedEvidence } from "./WorkforceMatchedEvidence";
 import { WorkforceReconsideration } from "./WorkforceReconsideration";
+import { WorkforceRestoredDecision } from "./WorkforceRestoredDecision";
 
 function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }: {
   comparison: CandidateComparison; proposalId: string; sourceRevision: string;
@@ -95,6 +96,10 @@ export function WorkforceOutcomeReviewView({ review, sourceRevision, canReconsid
         proposalId={review.proposal_id} comparison="applied" leftRevision={review.applied_monitor.source_revision}
         rightRevision={review.applied_monitor.revision} matched={review.applied_monitor.matched} />}
     {review.restored_monitor && <WorkforceRestoredMonitor monitor={review.restored_monitor} />}
+    {review.restored_monitor?.status === "observational" && review.restored_monitor.applied_revision &&
+      review.restored_monitor.restored_revision && <WorkforceRestoredDecision
+        key={`restored-decision:${review.proposal_id}:${review.restored_monitor.restored_revision}`}
+        proposalId={review.proposal_id} applied={review.restored_monitor.applied_revision} restored={review.restored_monitor.restored_revision} />}
     {review.restored_monitor?.status === "observational" && review.restored_monitor.matched?.status === "matched" &&
       review.restored_monitor.applied_revision && review.restored_monitor.restored_revision && <WorkforceMatchedEvidence
         key={`restored:${review.proposal_id}:${review.restored_monitor.matched.review_sha256}`}

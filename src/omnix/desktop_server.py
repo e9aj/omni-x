@@ -457,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"error": str(exc)})
         elif self.path.startswith("/v1/workforce/learning/proposals/"):
             parts = urlsplit(self.path).path.split("/")
-            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision", "matched-page", "reconsider"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
+            if len(parts) != 7 or parts[6] not in {"history", "comparison", "outcome-page", "monitor-decision", "restored-decision", "matched-page", "reconsider"} or not re.fullmatch(r"[0-9a-f-]{36}", parts[5]):
                 self._json(404, {"error": "improvement history not found"})
             else:
                 try:
@@ -475,6 +475,13 @@ class Handler(BaseHTTPRequestHandler):
                         from .workforce_matched_review import matched_review_page
                         self._json(200, matched_review_page(self._store(), parts[5], query["comparison"][0],
                                                             int(query["offset"][0]), query["sha256"][0]))
+                        return
+                    if parts[6] == "restored-decision":
+                        if query and (set(query) != {"before"} or len(query["before"]) != 1
+                                      or not re.fullmatch(r"[0-9]{1,16}", query["before"][0])):
+                            raise ValueError("rollback monitoring history cursor is invalid")
+                        from .workforce_restored_decision import restored_monitor_decision
+                        self._json(200, restored_monitor_decision(self._store(), parts[5], before=int(query["before"][0]) if query else None))
                         return
                     if parts[6] == "monitor-decision":
                         if query and (set(query) != {"before"} or len(query["before"]) != 1
@@ -1766,6 +1773,12 @@ class Handler(BaseHTTPRequestHandler):
                 if len(parts) != 7:
                     raise ValueError("reconsideration route is invalid")
                 self._json(200, reconsider_workforce_proposal(self._store(), parts[5], self._body()))
+            elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/restored-decision"):
+                from .workforce_restored_decision import restored_monitor_decision
+                parts = self.path.split("/")
+                if len(parts) != 7:
+                    raise ValueError("rollback monitoring decision route is invalid")
+                self._json(200, restored_monitor_decision(self._store(), parts[5], self._body()))
             elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/monitor-decision"):
                 from .workforce_monitor_decision import monitor_decision
                 parts = self.path.split("/")

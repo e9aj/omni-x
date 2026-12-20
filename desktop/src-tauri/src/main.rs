@@ -2408,6 +2408,37 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_restored_decision(id: String, decision: Option<String>, reason: Option<String>,
+        snapshot_sha256: Option<String>, confirmed: Option<bool>, before_id: Option<u64>) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid rollback monitoring identifier".into());
+        }
+        let path = format!("/v1/workforce/learning/proposals/{id}/restored-decision");
+        if decision.is_none() && reason.is_none() && snapshot_sha256.is_none() && confirmed.is_none() {
+            if let Some(before) = before_id {
+                if !(1..=9_007_199_254_740_991).contains(&before) { return Err("invalid rollback history cursor".into()); }
+                return request(&state, "GET", &format!("{path}?before={before}"), None);
+            }
+            return request(&state, "GET", &path, None);
+        }
+        if before_id.is_some() { return Err("invalid rollback history cursor".into()); }
+        let decision = decision.ok_or("rollback decision is required")?;
+        let reason = reason.ok_or("rollback reason is required")?;
+        let digest = snapshot_sha256.ok_or("rollback snapshot is required")?;
+        if !matches!((decision.as_str(), reason.as_str()),
+            ("continue_observation", "monitor_more" | "acceptable_tradeoff") |
+            ("close_followup", "acceptable_outcome") |
+            ("request_fresh_review", "quality_concern" | "reliability_concern" | "resource_concern"))
+            || digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || confirmed != Some(true) {
+            return Err("invalid rollback monitoring decision".into());
+        }
+        request(&state, "POST", &path, Some(json!({"decision": decision, "reason": reason,
+            "snapshot_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_monitor_decision(id: String, decision: Option<String>, reason: Option<String>,
         snapshot_sha256: Option<String>, confirmed: Option<bool>, before_id: Option<u64>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -3875,6 +3906,7 @@ fn main() {
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
             backend_workforce_proposal_comparison,
+            backend_workforce_restored_decision,
             backend_workforce_monitor_decision,
             backend_workforce_outcome_page,
             backend_workforce_matched_page,

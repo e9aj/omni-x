@@ -1259,6 +1259,9 @@ class Store:
 
         ident, now = str(uuid.uuid4()), time.time()
         with self.db:
+            # Serialise the duplicate check with insertion across database connections.
+            self.db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             assessment = self.db.execute("SELECT state,targets_json,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
             if not assessment:
                 raise KeyError("assessment not found")
@@ -1273,6 +1276,13 @@ class Store:
             source = clean["source"].casefold()
             if source.startswith(("omni-x", "imported sarif", "imported bandit", "carry-forward ")):
                 raise ValueError("manual finding source cannot use a reserved review provenance label")
+            duplicate = self.db.execute(
+                "SELECT 1 FROM security_assessment_findings WHERE assessment_id=? AND title=? AND severity=? "
+                "AND target=? AND source=? AND summary=? AND recommendation=? LIMIT 1",
+                (assessment_id, *[clean[key] for key in ("title", "severity", "target", "source", "summary", "recommendation")]),
+            ).fetchone()
+            if duplicate:
+                raise ValueError("An identical saved finding already exists; refresh and review the existing finding")
             finding_count = self.db.execute("SELECT COUNT(*) AS count FROM security_assessment_findings WHERE assessment_id=?", (assessment_id,)).fetchone()["count"]
             if finding_count >= 1000:
                 raise ValueError("this assessment reached its 1,000 finding limit")

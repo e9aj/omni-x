@@ -7062,7 +7062,10 @@ export function App() {
       } });
       await refreshSecurityAssessments(item.id); setSecurityFindingTitle(""); setSecurityFindingSummary(""); setSecurityFindingRecommendation("");
       setSecurityNotice("Finding saved locally. Validate it independently before reporting it as confirmed.");
-    } catch (error) { setSecurityNotice(String(error)); }
+    } catch (error) {
+      if (String(error).includes("identical saved finding")) await refreshSecurityAssessments(item.id);
+      setSecurityNotice(String(error));
+    }
     finally { setSecurityBusy(false); }
   }
   async function changeSecurityFindingState(item: SecurityAssessment, finding: SecurityFinding, state: SecurityFinding["state"]) {

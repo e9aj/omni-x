@@ -26,6 +26,7 @@ import GuardianWorklistTaskDraft from "./GuardianWorklistTaskDraft";
 import { GuardianRetestNote } from "./GuardianRetestNote";
 import GuardianRiskQueue from "./GuardianRiskQueue";
 import GuardianRemediationQueue from "./GuardianRemediationQueue";
+import { matchingManualFindings } from "./guardian-manual-finding-duplicates";
 
 function ReviewRuleChanges({ rows }: { rows: SecurityReviewComparison["rule_deltas"] }) {
   if (rows == null) return <p className="muted">Per-rule counts are unavailable for this older saved review.</p>;
@@ -238,6 +239,10 @@ export default function SecurityView({
   setSecurityWorklist,
   status
 }: SecurityViewProps) {
+  const duplicateFindings = matchingManualFindings(selectedSecurityAssessment?.findings ?? [], {
+    title: securityFindingTitle, severity: securityFindingSeverity, target: securityFindingTarget,
+    source: securityFindingSource, summary: securityFindingSummary, recommendation: securityFindingRecommendation,
+  });
   return (
           <section className="panel panel-council" aria-label="Defensive security assessment workspace">
             <p className="eyebrow">Guardian · local assessment records</p>
@@ -413,7 +418,10 @@ export default function SecurityView({
                   <label>Redacted summary<textarea aria-label="Finding summary" maxLength={2000} rows={3} value={securityFindingSummary} onChange={(event) => setSecurityFindingSummary(event.target.value)} /></label>
                   <label>Recommended remediation<textarea aria-label="Finding recommendation" maxLength={2000} rows={3} value={securityFindingRecommendation} onChange={(event) => setSecurityFindingRecommendation(event.target.value)} /></label>
                   <small>Do not paste credentials, personal data, exploit payloads or raw logs. Common credential formats are rejected server-side; evidence is stored in local SQLite.</small>
-                  <button type="submit" disabled={!status.connected || securityBusy || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000 || !securityFindingTitle.trim() || !securityFindingTarget || !securityFindingSummary.trim() || !securityFindingRecommendation.trim()}>Save finding locally</button>
+                  {duplicateFindings.length > 0 && <div role="status"><p>An identical finding is already saved in this assessment. Review the existing record before making changes.</p>
+                    {duplicateFindings.map(finding => <button type="button" key={finding.id} onClick={() => focusSecurityFinding(finding.id)}>View saved finding · {finding.state}</button>)}
+                  </div>}
+                  <button type="submit" disabled={!status.connected || securityBusy || duplicateFindings.length > 0 || !selectedSecurityAssessment.authorization_expires || selectedSecurityAssessment.authorization_expires <= Date.now() / 1000 || !securityFindingTitle.trim() || !securityFindingTarget || !securityFindingSource.trim() || !securityFindingSummary.trim() || !securityFindingRecommendation.trim()}>Save finding locally</button>
                 </form>}
                 <section aria-label="Security findings"><h3>Findings · {selectedSecurityAssessment.findings.length}</h3>{selectedSecurityAssessment.findings.map((finding) => <article className="candidate" id={`security-finding-${finding.id}`} tabIndex={-1} aria-label={`Finding: ${finding.title}`} key={finding.id}>
                   <strong>{finding.source.startsWith("Imported SARIF;") || finding.source.startsWith("Imported Bandit JSON;") ? "REPORTED " : ""}{finding.severity.toUpperCase()} · {finding.title}</strong><span>{finding.target} · {finding.source} · {finding.state}</span><p>{finding.summary}</p><p>Recommended action: {finding.recommendation}</p>

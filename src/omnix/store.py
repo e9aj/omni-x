@@ -2031,6 +2031,11 @@ class Store:
                     or step.get("job_id") is not None or "_retry_restore" in step):
                 return False
             step.pop("_start_intent", None)
+            if previous_state == "draft":
+                from .goal_dispatch_window import dispatch_window
+                window = dispatch_window(steps)
+                if window:
+                    window["started_at"] = None
             now = time.time()
             self.db.execute("UPDATE goals SET state=?,steps_json=?,updated=? WHERE id=?",
                             (previous_state, json.dumps(steps, ensure_ascii=False), now, ident))

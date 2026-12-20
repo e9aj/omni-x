@@ -8370,7 +8370,13 @@ export function App() {
                       </div>}
                     </details>;
                   })}
-                  {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "start")}>Start goal</button>}
+                  {goal.state === "draft" && step?.state === "pending" && !step.job_id && <FeatureLoadBoundary feature="Goal start review"><Suspense fallback={<p role="status">Loading start review…</p>}>
+                    <GoalResumeReview key={`${goal.id}:${goal.updated}:${step.id}:start`} goalId={goal.id} cursor={goal.current_step} stepId={step.id} stepTitle={step.title}
+                      starting connected={status.connected && !goalBusy && !pendingMilestoneBlockedByAllowance} onResumed={() => {
+                        void refreshSavedGoals();
+                        void invoke<{ tasks: TaskItem[] }>("backend_tasks").then(result => setTasks(requireTasks(result.tasks))).catch(error => setModelsError(String(error)));
+                      }} />
+                  </Suspense></FeatureLoadBoundary>}
                   {goal.state === "draft" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => { setGoalEditingId(goal.id); setGoalObjective(goal.objective); setGoalCriteriaText(goal.acceptance_criteria.map((item) => item.text).join("\n")); setGoalPriority(goal.priority); setGoalRequestLimit(goal.request_budget?.limit_count ?? 20); setGoalTokenLimit(goal.token_budget?.limit_count ?? 100000); setGoalPaidAuthorized(goal.paid_authorized); setGoalWorkforceBinding(goal.workforce_id && goal.workforce_revision ? `${goal.workforce_id}:${goal.workforce_revision}` : ""); }}>Edit plan</button>}
                   {goal.state === "paused" && step?.state === "pending" && !step.job_id && <FeatureLoadBoundary feature="Goal resume review"><Suspense fallback={<p role="status">Loading resume review…</p>}>
                     <GoalResumeReview key={`${goal.id}:${goal.updated}:${step.id}`} goalId={goal.id} cursor={goal.current_step} stepId={step.id} stepTitle={step.title}

@@ -290,7 +290,7 @@ class TaskService:
                 "disclosure": "Local deterministic suggestion only. Nothing was saved, executed or sent to a provider. Review and edit every criterion before creating a goal; starting the saved goal is a separate action."}
 
     def _queue_goal_step(self, goal: dict, expected_resume_policy: str | None = None,
-                         expected_resume_plan: str | None = None) -> str:
+                         expected_resume_plan: str | None = None, expected_initial_start: bool = False) -> str:
         index = int(goal["current_step"])
         if goal["state"] != "active" or not 0 <= index < len(goal["steps"]):
             raise ValueError("goal has no runnable milestone")
@@ -301,7 +301,7 @@ class TaskService:
             from .goal_reviewed_resume import resume_plan_digest, resume_policy_digest
             if resume_policy_digest(policy) != expected_resume_policy:
                 raise ValueError("The current execution policy changed. Review resume again.")
-            if not expected_resume_plan or resume_plan_digest(goal) != expected_resume_plan:
+            if not expected_resume_plan or resume_plan_digest(goal, initial=expected_initial_start) != expected_resume_plan:
                 raise ValueError("The goal plan changed. Review resume again.")
         policy["request_budget_id"] = goal["id"]
         step = goal["steps"][index]
@@ -621,7 +621,7 @@ class TaskService:
                     expected_dependencies: list[str] | None = None, expected_criterion_id: str | None = None,
                     check_pointer: str | None = None, check_expected_json: str | None = None,
                     target_step_id: str | None = None, _expected_resume_policy: str | None = None,
-                    _expected_resume_plan: str | None = None) -> dict:
+                    _expected_resume_plan: str | None = None, _expected_initial_start: bool = False) -> dict:
         """Control goal milestones through the existing durable queue and current policy."""
         if not isinstance(goal_id, str) or not goal_id or len(goal_id) > 64:
             raise ValueError("goal identifier is invalid")
@@ -632,7 +632,7 @@ class TaskService:
             from .goal_empty_result_review import empty_result_review
             return empty_result_review(self, goal_id, action, step_index, expected_step_id,
                                        expected_job_id, proposal_sha256)
-        if action in {"preview_resume", "reviewed_resume"}:
+        if action in {"preview_resume", "reviewed_resume", "preview_start", "reviewed_start"}:
             from .goal_reviewed_resume import reviewed_goal_resume
             return reviewed_goal_resume(self, goal_id, action, proposal_sha256)
         if action == "prepare_reviewed_retry":
@@ -699,7 +699,8 @@ class TaskService:
                         return {"goal": saved, "task_id": existing["id"], "continued": False,
                                 "awaiting_review": saved["state"] != "completed"}
                     task_id = (self._queue_goal_step(goal, expected_resume_policy=_expected_resume_policy,
-                                                    expected_resume_plan=_expected_resume_plan)
+                                                    expected_resume_plan=_expected_resume_plan,
+                                                    expected_initial_start=_expected_initial_start)
                                if _expected_resume_policy else self._queue_goal_step(goal))
                     return {"goal": self.store.get_goal(goal_id), "task_id": task_id, "continued": True}
                 except Exception:

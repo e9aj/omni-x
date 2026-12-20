@@ -2248,8 +2248,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                         expected_step_id=body["expected_step_id"], expected_job_id=body["expected_job_id"],
                         rejection_reason=body["rejection_reason"])
-                elif action in {"preview_resume", "reviewed_resume"}:
-                    required = {"action"} | ({"proposal_sha256"} if action == "reviewed_resume" else set())
+                elif action in {"preview_resume", "reviewed_resume", "preview_start", "reviewed_start"}:
+                    required = {"action"} | ({"proposal_sha256"} if action in {"reviewed_resume", "reviewed_start"} else set())
                     if set(body) != required:
                         raise ValueError("goal resume review fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, proposal_sha256=body.get("proposal_sha256"))
@@ -2262,9 +2262,9 @@ class Handler(BaseHTTPRequestHandler):
                     if action in {"start", "resume"}:
                         saved = self.server.tasks.store.get_goal(ident)
                         current = saved["steps"][saved["current_step"]] if saved else None
-                        if current and ((saved["state"] == "paused" and current.get("job_id") is None)
+                        if current and (saved["state"] == "draft" or (saved["state"] == "paused" and current.get("job_id") is None)
                                         or current.get("task_state") in {"failed", "cancelled"}):
-                            raise ValueError("Review the paused goal before resuming.")
+                            raise ValueError("Review the goal before starting or resuming.")
                     result = self.server.tasks.goal_action(ident, action)
                 else:
                     raise ValueError("goal action is invalid")

@@ -4,21 +4,26 @@ import type { ScreenRegionPixelResult } from "./screen-png-region-check";
 import { createScreenRegionReceipt, readScreenRegionReceipt, verifyScreenRegionReceipt,
   type ScreenRegionReceipt } from "./screen-png-region-receipt";
 import { SCREEN_PNG_READBACK_LIMIT } from "./screen-png-readback";
+import { saveReviewedJson } from "./save-reviewed-json";
 
 export default function ScreenPngRegionReceiptReview({ png, results, disabled, onRestore }: {
   png: Blob | null; results?: ScreenRegionPixelResult[]; disabled: boolean;
   onRestore: (png: Blob, regions: PixelCrop[]) => Promise<boolean>;
 }) {
-  const [exported, setExported] = useState<{ png: Blob; results: ScreenRegionPixelResult[]; receipt: ScreenRegionReceipt }>();
+  const [exported, setExported] = useState<{ png: Blob; results: ScreenRegionPixelResult[]; receipt: ScreenRegionReceipt; text: string }>();
   const [consent, setConsent] = useState(false);
   const [receipt, setReceipt] = useState<ScreenRegionReceipt>();
   const [file, setFile] = useState<Blob>();
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const mounted = useRef(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
   const live = useRef({ png, results, disabled, receipt, file });
   live.current = { png, results, disabled, receipt, file };
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     generation.current++; setExported(undefined); setConsent(false); setBusy(false);
     return () => { generation.current++; };
@@ -32,18 +37,22 @@ export default function ScreenPngRegionReceiptReview({ png, results, disabled, o
     try {
       const prepared = await createScreenRegionReceipt(png, results);
       if (ticket !== generation.current || live.current.disabled || live.current.png !== png || live.current.results !== results) return;
-      setExported({ png, results, receipt: prepared });
-      setNotice("Exact region metadata prepared. Review it before downloading.");
+      setExported({ png, results, receipt: prepared, text: JSON.stringify(prepared, null, 2) });
+      setNotice("Exact region metadata prepared. Review it before saving.");
     } catch { if (ticket === generation.current) setNotice("The region review could not be reverified. Check the selected pixels again."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
-  function download() {
-    if (!currentExport || !consent || disabled || busy) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(currentExport.receipt, null, 2)], { type: "application/json;charset=utf-8" }));
+  async function save() {
+    if (!currentExport || !consent || disabled || busy || saveLock.current ||
+        live.current.disabled || live.current.png !== currentExport.png || live.current.results !== currentExport.results) return;
+    const ticket = ++generation.current;
+    saveLock.current = true; setSaving(true); setConsent(false); setNotice("Opening the local save dialogue…");
     try {
-      const link = document.createElement("a"); link.href = url; link.download = "omnix-screen-region-review.json"; link.click();
-      setNotice("Local receipt download requested. Check your chosen download location.");
-    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); setConsent(false); }
+      const saved = await saveReviewedJson("screen-region-receipt", currentExport.text);
+      if (ticket === generation.current) setNotice(saved ? "Reviewed receipt saved as a new local JSON file." : "Save cancelled. No file was created.");
+    } catch {
+      if (ticket === generation.current) setNotice("Receipt save could not be confirmed. Check the chosen destination before retrying.");
+    } finally { saveLock.current = false; if (mounted.current) setSaving(false); }
   }
   async function chooseReceipt(selected?: File) {
     const ticket = ++generation.current;
@@ -82,13 +91,13 @@ export default function ScreenPngRegionReceiptReview({ png, results, disabled, o
   return <details className="candidate">
     <summary>Export or reopen a local PNG region review</summary>
     <p className="muted">The unencrypted receipt contains the PNG fingerprint, dimensions, selected pixel bounds and opaque-black counts. It contains no image or path. Fingerprints can link identical images. A match cannot establish that private details were removed.</p>
-    <fieldset disabled={disabled || busy}>
+    <fieldset disabled={disabled || busy || saving}>
       <legend>Portable region review</legend>
       <button type="button" disabled={!png || !results?.length} onClick={() => void prepare()}>Prepare checked region receipt</button>
       {currentExport && <>
-        <label>Exact receipt JSON<textarea className="document-preview" readOnly value={JSON.stringify(currentExport.receipt, null, 2)} /></label>
+        <label>Exact receipt JSON<textarea className="document-preview" readOnly value={currentExport.text} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I reviewed this unencrypted metadata.</label>
-        <button type="button" disabled={!consent} onClick={download}>Download reviewed region receipt</button>
+        <button type="button" disabled={!consent} onClick={() => void save()}>Save reviewed region receipt as a new file</button>
       </>}
       <label>Choose region receipt JSON<input type="file" accept=".json,application/json" onChange={event => {
         const selected = event.target.files?.[0]; event.target.value = ""; void chooseReceipt(selected);

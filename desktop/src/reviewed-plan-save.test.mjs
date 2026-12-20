@@ -60,8 +60,9 @@ function button(tree, label) {
   assert.ok(result, `Missing button ${label}`);
   return result.props;
 }
-function checkbox(tree) {
-  const result = find(tree, node => node.type === "input" && node.props.type === "checkbox");
+function checkbox(tree, index = 0) {
+  let count = 0;
+  const result = find(tree, node => node.type === "input" && node.props.type === "checkbox" && count++ === index);
   assert.ok(result);
   return result.props;
 }
@@ -104,4 +105,48 @@ test("migration export clears consent on failure and rejects stale preview", asy
   assert.equal(checkbox(render()).checked, false);
   props = { ...props, plan: { folder: "changed" } };
   assert.equal(find(render(), node => node.type === "textarea"), undefined);
+});
+
+test("PNG receipt requires separate consent and a current screenshot", async () => {
+  const calls = [];
+  const source = { blob: new Blob(["fixture"]), revision: 1, width: 1, height: 1 };
+  let current = source;
+  const receipt = { format: "omnix-screen-png-receipt", version: 1, sha256: "a".repeat(64), bytes: 45, width: 1, height: 1 };
+  const view = component("ScreenPngExport", {
+    "@tauri-apps/api/core": { invoke: async () => true },
+    "./screen-png-export": { encodeReviewedScreenPng: async () => source.blob, screenExportSourceMatches: (a, b) => a === b },
+    "./screen-png-receipt": { createScreenPngReceipt: async () => receipt },
+    "./ScreenPngReadback": {},
+    "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); return false; } },
+  });
+  const render = () => view.render({ source, readCurrent: () => current, disabled: false, lineage: null });
+  render(); button(render(), "Prepare exact PNG preview").onClick(); await settle();
+  checkbox(render()).onChange({ target: { checked: true } });
+  button(render(), "Save reviewed PNG as a new file").onClick(); await settle();
+  assert.equal(button(render(), "Save reviewed PNG receipt as a new file").disabled, true);
+  checkbox(render(), 1).onChange({ target: { checked: true } });
+  button(render(), "Save reviewed PNG receipt as a new file").onClick(); await settle();
+  assert.deepEqual(calls, [["screen-png-receipt", JSON.stringify(receipt, null, 2)]]);
+  checkbox(render(), 1).onChange({ target: { checked: true } });
+  current = { ...source, revision: 2 };
+  button(render(), "Save reviewed PNG receipt as a new file").onClick(); await settle();
+  assert.equal(calls.length, 1);
+});
+
+test("region receipt saves the exact reviewed metadata and clears consent on cancellation", async () => {
+  const calls = [];
+  const receipt = { format: "omnix-screen-png-region-review", version: 1, png: { width: 1, height: 1 }, regions: [] };
+  const view = component("ScreenPngRegionReceiptReview", {
+    "./screen-png-region-receipt": { createScreenRegionReceipt: async () => receipt },
+    "./screen-png-readback": { SCREEN_PNG_READBACK_LIMIT: 100 },
+    "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); return false; } },
+  });
+  const props = { png: new Blob(["fixture"]), results: [{}], disabled: false, onRestore: async () => true };
+  const render = () => view.render(props);
+  render(); button(render(), "Prepare checked region receipt").onClick(); await settle();
+  assert.equal(button(render(), "Save reviewed region receipt as a new file").disabled, true);
+  checkbox(render()).onChange({ target: { checked: true } });
+  button(render(), "Save reviewed region receipt as a new file").onClick(); await settle();
+  assert.deepEqual(calls, [["screen-region-receipt", JSON.stringify(receipt, null, 2)]]);
+  assert.equal(checkbox(render()).checked, false);
 });

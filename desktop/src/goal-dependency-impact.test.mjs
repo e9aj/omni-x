@@ -23,3 +23,13 @@ for (const invalid of [[], [{ id: "a" }, { id: "a" }], [{ id: "a", depends_on: [
 }
 assert.throws(() => impact(steps, "missing"));
 console.log("goal dependency impact checks passed");
+
+const { goalDependencyHandoff: handoff } = module.exports;
+const chain = [{ id: "a" }, { id: "b", depends_on: ["a"] }, { id: "c" }, { id: "d" },
+  { id: "e" }, { id: "f", depends_on: ["b", "d"] }];
+assert.deepEqual(handoff(chain, "f"), [
+  { stepId: "a", relation: "transitive" }, { stepId: "b", relation: "direct" },
+  { stepId: "c", relation: "recent" }, { stepId: "d", relation: "direct" }, { stepId: "e", relation: "recent" },
+]);
+assert.deepEqual(handoff(chain, "a"), []);
+assert.throws(() => handoff([{ id: "a", depends_on: ["b"] }, { id: "b" }], "b"));

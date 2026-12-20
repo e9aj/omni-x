@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { goalDependencyImpact } from "./goal-dependency-impact";
+import { goalDependencyHandoff, goalDependencyImpact } from "./goal-dependency-impact";
 
 export function GoalDependencyImpact({ steps }: { steps: Array<{ id: string; title: string; depends_on?: string[] }> }) {
   const [selected, setSelected] = useState("");
   const selectedId = steps.some((step) => step.id === selected) ? selected : "";
   let impact: ReturnType<typeof goalDependencyImpact> | undefined;
   let invalid = false;
+  let handoff: ReturnType<typeof goalDependencyHandoff> = [];
   if (selectedId) {
-    try { impact = goalDependencyImpact(steps, selectedId); }
+    try { impact = goalDependencyImpact(steps, selectedId); handoff = goalDependencyHandoff(steps, selectedId); }
     catch { invalid = true; }
   }
   const label = (id: string) => {
@@ -25,6 +26,12 @@ export function GoalDependencyImpact({ steps }: { steps: Array<{ id: string; tit
       <strong>{label(item.stepId)}</strong> · {item.direct ? "Direct dependency" : "Indirect dependency"}
       <p>Dependency path: {item.path.map(label).join(" → ")}</p>
     </li>)}</ul> : <p role="status">No other milestone explicitly depends on this milestone.</p>)}
+    {impact && <section aria-label="Planned evidence handoff">
+      <h5>Evidence supplied to this milestone</h5>
+      <p className="muted">The bounded handoff includes accepted direct and transitive prerequisites and the latest three earlier milestones. Evidence integrity is checked again before dispatch.</p>
+      {handoff.length ? <ul>{handoff.map((item) => <li key={item.stepId}>{label(item.stepId)} · {item.relation === "recent" ? "Recent milestone" : `${item.relation} prerequisite`}</li>)}</ul>
+        : <p>No earlier milestones are included.</p>}
+    </section>}
     <small>This view changes no milestones, starts no tasks and grants no permission.</small>
   </section>;
 }

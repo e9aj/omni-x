@@ -29,3 +29,17 @@ export function goalDependencyImpact(steps: ImpactStep[], selectedId: string): G
   }
   return result;
 }
+
+/** Show which earlier milestones would contribute bounded evidence to this one. */
+export function goalDependencyHandoff(steps: ImpactStep[], selectedId: string): Array<{ stepId: string; relation: "direct" | "transitive" | "recent" }> {
+  goalDependencyImpact(steps, selectedId); // Validate the complete saved graph first.
+  const index = steps.findIndex((step) => step.id === selectedId);
+  const direct = new Set(steps[index].depends_on ?? []);
+  const ancestors = new Set(direct);
+  for (let i = index - 1; i >= 0; i--) {
+    if (ancestors.has(steps[i].id)) for (const id of steps[i].depends_on ?? []) ancestors.add(id);
+  }
+  return steps.slice(0, index).flatMap((step, i) => ancestors.has(step.id) || i >= index - 3
+    ? [{ stepId: step.id, relation: direct.has(step.id) ? "direct" as const :
+      ancestors.has(step.id) ? "transitive" as const : "recent" as const }] : []);
+}

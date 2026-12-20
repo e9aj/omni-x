@@ -120,3 +120,10 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - Opt into rejected-milestone suggestions, inspect one paused Goal, dismiss and restore it, then stage an unsent draft. Confirm no execution starts.
 - Disconnect the local runtime and inspect the recovery guidance. Retry the bounded health check and confirm it does not restart a process.
 - On a disposable Windows runner, verify actual provider and Guardian isolation and strict packaged journeys. Record cold and warm input timings with OS cache conditions. Keep restricted execution disabled until all boundaries pass.
+
+### 20 December 2026 - additional recovery checks
+
+- Pause a Goal before dispatch, restart and explicitly resume. Confirm an already started or uncertain job still requires review.
+- Import a small UTF-8 text file with Windows line endings into the queue. Restart, review the exact attachment and confirm its digest before sending.
+- Select a subset of portable skill changes and review the exact separate disabled draft. Check name collisions.
+- Review a Guardian worklist draft and a screenshot comparison handoff. Confirm neither starts execution or saves content automatically.

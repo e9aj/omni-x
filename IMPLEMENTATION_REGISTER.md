@@ -999,3 +999,9 @@ Hosted diagnostic 50561733950 passed the native access fixture and both manifest
 8c412e4 adds explicit, revision-bound preferences for one direct Chat send. db05944 adds separately consented suggestions for rejected Goal milestones. 6d01e32 adds local connection recovery guidance and a bounded health recheck. 794e5a6 caches exact JSON string lengths within one task. The synthetic offline benchmark reported 0.496 ms full encoding and 0.029 ms cached median preparation over 100 runs, with equal accounting. This is not a provider token or billing measurement.
 
 Exact db05944 passed 1,810 Python tests with 47 skipped. Rust tests passed 31 with one ignored and Clippy passed. Exact 6d01e32 passed the local Bandit medium/high check, with an existing nosec warning. Hosted acceptance remains open.
+
+### 20 December 2026 - worker diagnosis and governed recovery
+
+[Exact hosted run 50566029454](https://github.com/e9aj/omni-x/actions/runs/50566029454) reached the Python importer in the disposable source-built comparison. Both actual workers reported `_socket` import access denied. The original packaged runtime still reported access denied. `a2c4676` corrected a stale test mock exposed by the full suite. `8fae917` preserves an undispatched Goal reservation across pause and resume only after exact job, policy and child checks. `684ef04` adds reviewed encrypted queued text files, and `434ff45` preserves Windows line endings. `0d72117` adds reviewed Guardian worklist task drafts. `6009c38` adds selective disabled skill revision staging.
+
+Exact 0d72117 passed 1,832 Python tests with 47 skipped. Exact 4cbc62c passed 31 Rust tests with one ignored and Clippy. The frontend build and 140 tests passed at the 4cbc62c checkpoint. Later focused checks remain subject to exact-head hosted validation.

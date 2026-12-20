@@ -24,6 +24,66 @@ except ImportError:
     from lpac_loader_images import without_manifest_resource
 
 _LIMIT = 64 * 1024 * 1024
+_CORE_DEPENDENCIES = ("vcruntime140.dll", "vcruntime140_1.dll")
+
+
+def prepare_dependency_comparison(bundle: Path, environment: dict[str, str]) -> tuple[str, ...]:
+    """Change only fixed native images in the already verified hosted copy.
+
+    This second observation retains the original bundle and the first comparison
+    as controls. Modified image signatures are invalid and must never ship.
+    """
+    if (environment.get("GITHUB_ACTIONS") != "true" or environment.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or environment.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") != "1" or not environment.get("RUNNER_TEMP")
+            or bundle.name != "manifest-bundle"):
+        raise ValueError("hosted disposable bundle required")
+    root = bundle.parent
+    identity = root.name.removeprefix("omnix-cpython-experiment-")
+    _root_in_temp(root, Path(environment["RUNNER_TEMP"]), identity)
+    marker = root / ".omnix-owned-experiment"
+    original, internal = root / "bundle" / "_internal", bundle / "_internal"
+    for directory in (root, bundle, internal, original.parent, original):
+        _checked(directory)
+        if directory.resolve(strict=True) != directory:
+            raise ValueError("redirected diagnostic bundle")
+    _checked(marker)
+    with marker.open("rb") as stream:
+        if stream.read(33) != identity.encode("ascii"):
+            raise ValueError("invalid diagnostic ownership marker")
+    # The preceding comparison must have transformed exactly these two files.
+    for name in ("python313.dll", "_socket.pyd"):
+        _checked(original / name)
+        _checked(internal / name)
+        if _read_image(internal / name) != without_manifest_resource(_read_image(original / name)):
+            raise ValueError("unexpected diagnostic image")
+    changes = []
+    for name in _CORE_DEPENDENCIES:
+        source, target = original / name, internal / name
+        if not source.exists() and not target.exists():
+            continue
+        _checked(source)
+        _checked(target)
+        data = _read_image(source)
+        if _read_image(target) != data:
+            raise ValueError("unexpected diagnostic dependency")
+        if inspect_python_pe(source)["embedded_manifest_present"]:
+            changed = without_manifest_resource(data)
+            if changed == data:
+                raise ValueError("diagnostic dependency transformation failed")
+            changes.append((name, data, changed))
+    # Validate every image before replacing any. Exclusive creation prevents
+    # adopting an unexpected file; cleanup owns only the bounded experiment root.
+    for name, data, changed in changes:
+        target = internal / name
+        _checked(target)
+        if _read_image(target) != data:
+            raise ValueError("diagnostic dependency changed")
+        target.unlink()
+        with target.open("xb") as output:
+            output.write(changed)
+        if _read_image(target) != changed or _read_image(original / name) != data:
+            raise ValueError("diagnostic dependency verification failed")
+    return tuple(name for name, _, _ in changes)
 
 
 def _read_image(path: Path) -> bytes:

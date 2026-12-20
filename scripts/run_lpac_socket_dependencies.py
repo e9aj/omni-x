@@ -13,17 +13,24 @@ try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
     from .check_lpac_experimental_core import (check_protected_workers, check_socket_dependencies,
                                                check_socket_extension, check_worker_matrix)
-    from .check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison
+    from .check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison, prepare_dependency_comparison
 except ImportError:  # Direct hosted script invocation.
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
     from check_lpac_experimental_core import (check_protected_workers, check_socket_dependencies,
                                               check_socket_extension, check_worker_matrix)
-    from check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison
+    from check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison, prepare_dependency_comparison
 
 
 def check_manifest_free_workers(bundle: Path, environment: dict[str, str]) -> bool:
     """Run exact synthetic worker checks only after verifying the disposable images."""
     prepare_worker_comparison(bundle, environment)
+    return check_host_and_protected_workers(bundle, environment, "manifest-free")
+
+
+def check_host_and_protected_workers(bundle: Path, environment: dict[str, str], label: str) -> bool:
+    """Run positive host controls and the unchanged actual protected worker checks."""
+    if label not in {"manifest-free", "core-dependencies"}:
+        raise ValueError("unknown diagnostic variant")
     root = environment.get("SystemRoot") or environment.get("SYSTEMROOT")
     if not root:
         raise ValueError("host control unavailable")
@@ -49,16 +56,26 @@ def check_manifest_free_workers(bundle: Path, environment: dict[str, str]) -> bo
         except (ValueError, UnicodeError):
             valid = False
         if not valid:
-            print(f"LPAC manifest-free host control: kind={kind} result=failed")
+            print(f"LPAC {label} host control: kind={kind} result=failed")
             return False
-        print(f"LPAC manifest-free host control: kind={kind} result=passed")
+        print(f"LPAC {label} host control: kind={kind} result=passed")
     protected = check_protected_workers(bundle, environment)
-    print(f"LPAC manifest-free protected workers: result={protected}")
+    print(f"LPAC {label} protected workers: result={protected}")
     if protected != "passed":
         return False
     matrix = check_worker_matrix(bundle, environment)
-    print(f"LPAC manifest-free worker matrix: result={'passed' if matrix else 'failed'}")
+    print(f"LPAC {label} worker matrix: result={'passed' if matrix else 'failed'}")
     return matrix
+
+
+def check_core_dependency_workers(bundle: Path, environment: dict[str, str]) -> bool:
+    """Compare a second fixed variant without altering product routing."""
+    changed = prepare_dependency_comparison(bundle, environment)
+    print(f"LPAC core-dependency manifest copies changed={len(changed)}")
+    if not changed:
+        print("LPAC core-dependency worker comparison: unavailable")
+        return False
+    return check_host_and_protected_workers(bundle, environment, "core-dependencies")
 
 
 def copy_bundle(source: Path, destination: Path) -> None:
@@ -132,7 +149,8 @@ def main() -> int:
         copy_bundle(Path("dist/omnix-backend").absolute(), manifest_bundle)
         manifest = check_socket_manifest(manifest_bundle, environment)
         workers = check_manifest_free_workers(manifest_bundle, environment) if manifest else False
-        success = extension and dependencies and manifest and workers
+        core_dependencies = check_core_dependency_workers(manifest_bundle, environment) if manifest else False
+        success = extension and dependencies and manifest and workers and core_dependencies
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         print("LPAC dependency experiment: unavailable")
     finally:

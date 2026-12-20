@@ -60,3 +60,13 @@ def test_smart_gateway_also_blocks_undeclared_tools(monkeypatch, method):
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
     with pytest.raises(ProviderError, match="tool calling is not verified"):
         getattr(client, method)([], [{"type": "function", "function": {"name": "fixture"}}])
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_smart_gateway_without_paid_authorisation_requires_current_free_evidence(monkeypatch, method):
+    client = ModelClient(Settings(provider="omniroute", model="unknown", mode="SMART", allow_paid=False),
+                         credential_override="synthetic-fixture")
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="verified free eligibility"):
+        getattr(client, method)([])

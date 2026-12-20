@@ -31,7 +31,7 @@ def test_stream_delivers_deltas_and_reassembles_tool_calls(monkeypatch):
     sent = []
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda request, timeout: sent.append(json.loads(request.data)) or io.BytesIO(payload)))
     deltas = []
-    result = ModelClient(Settings(provider="omniroute")).stream([], on_delta=deltas.append)
+    result = ModelClient(Settings(provider="omniroute", allow_paid=True)).stream([], on_delta=deltas.append)
     assert sent[0]["stream"] is True
     assert deltas == ["Hello ", "world"]
     assert result["choices"][0]["message"]["tool_calls"][0]["function"] == {"name": "read_file", "arguments": '{"path":"x"}'}
@@ -69,7 +69,7 @@ def test_custom_openai_endpoint_does_not_assume_stream_usage_support(monkeypatch
 def test_stream_rejects_truncation_and_honours_cancellation(monkeypatch):
     payload = event({"choices": [{"delta": {"content": "partial"}}]})
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(payload)))
-    client = ModelClient(Settings(provider="omniroute"))
+    client = ModelClient(Settings(provider="omniroute", allow_paid=True))
     with pytest.raises(ProviderError, match="before completion"):
         client.stream([])
     cancelled = threading.Event()
@@ -155,7 +155,7 @@ def test_provider_errors_do_not_expose_upstream_body(monkeypatch):
         raise urllib.error.HTTPError(request.full_url, 400, "Bad request", {}, io.BytesIO(b"private-response-sentinel"))
 
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=fail))
-    client = ModelClient(Settings(provider="omniroute", retry_limit=0))
+    client = ModelClient(Settings(provider="omniroute", retry_limit=0, allow_paid=True))
     with pytest.raises(ProviderError) as error:
         client.complete([])
     assert str(error.value) == "Provider HTTP 400"
@@ -163,7 +163,7 @@ def test_provider_errors_do_not_expose_upstream_body(monkeypatch):
 
 def test_one_shot_provider_response_is_bounded_and_validated(monkeypatch):
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(b"x" * 8_000_001)))
-    client = ModelClient(Settings(provider="omniroute", retry_limit=0))
+    client = ModelClient(Settings(provider="omniroute", retry_limit=0, allow_paid=True))
     with pytest.raises(ProviderError, match="size limit"):
         client.complete([])
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(b"not-json")))

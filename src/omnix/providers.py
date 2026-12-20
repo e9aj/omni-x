@@ -243,6 +243,9 @@ class ModelClient:
             raise ProviderError("Local Nemotron inference requires explicit paid-use authorisation because the service may forward requests")
         if self.settings.mode == "FREE" and not verified_zero_price_route(self.provider.name, self.settings.model, self.settings):
             raise ProviderError("Strict Free mode blocks this provider because zero-cost eligibility is not verified")
+        if (self.provider.name == "omniroute" and self.settings.allow_paid is not True
+                and not verified_zero_price_route(self.provider.name, self.settings.model, self.settings)):
+            raise ProviderError("Gateway model requires verified free eligibility or explicit paid-use authorisation")
 
     def _require_local_nemotron_transport(self, url: str, headers: dict[str, str], body=None) -> None:
         if self.provider.name != "nemotron-local":
@@ -259,11 +262,12 @@ class ModelClient:
 
     def _verify_gateway_route(self, *, tools: bool = False) -> None:
         """Recheck free pricing and requested tool capability before inference."""
-        if self.provider.name != "omniroute" or (self.settings.mode != "FREE" and not tools):
+        free_required = self.settings.mode == "FREE" or self.settings.allow_paid is not True
+        if self.provider.name != "omniroute" or (not free_required and not tools):
             return
         from .discovery import current_free_model, current_gateway_model
         try:
-            lookup = current_free_model if self.settings.mode == "FREE" else current_gateway_model
+            lookup = current_free_model if free_required else current_gateway_model
             model = lookup(self.settings, self.settings.model)
         except (ValueError, OSError):
             raise ProviderError("Gateway model could not be verified; no request was sent") from None

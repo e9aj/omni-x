@@ -664,16 +664,36 @@ fn request_on_stream(
     read_timeout: Duration,
     total_deadline: bool,
 ) -> Result<Value, String> {
+    // Shutdown must reach owned-process cleanup even if the peer trickles a
+    // response indefinitely. Include the request write in the same deadline.
+    let total_deadline = total_deadline || path == "/v1/shutdown";
+    let deadline = Instant::now() + read_timeout;
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| e.to_string())?;
     let body = payload.map(|value| value.to_string()).unwrap_or_default();
     let request = format!("{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nOrigin: tauri://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path, state.token, body.len(), body);
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|e| e.to_string())?;
+    if total_deadline {
+        let mut remaining = request.as_bytes();
+        while !remaining.is_empty() {
+            let time_left = deadline.saturating_duration_since(Instant::now());
+            if time_left.is_zero() {
+                return Err("backend request timed out".into());
+            }
+            stream.set_write_timeout(Some(time_left.max(Duration::from_millis(1))))
+                .map_err(|error| error.to_string())?;
+            match stream.write(remaining) {
+                Ok(0) => return Err("backend request could not be written".into()),
+                Ok(count) => remaining = &remaining[count..],
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    } else {
+        stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
+    }
     let response = if total_deadline {
-        read_bounded_stream_until(&mut stream, 32_000_000, Instant::now() + read_timeout)?
+        read_bounded_stream_until(&mut stream, 32_000_000, deadline)?
     } else {
         read_bounded_response(stream, 32_000_000)?
     };
@@ -4144,6 +4164,31 @@ mod tests {
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
         let _ = server.join();
+    }
+
+    #[test]
+    fn shutdown_rejects_a_trickling_response_at_the_absolute_deadline() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            let body = b"{\"ok\":true}";
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            if stream.write_all(header.as_bytes()).is_err() { return; }
+            for byte in body {
+                std::thread::sleep(Duration::from_millis(40));
+                if stream.write_all(&[*byte]).is_err() { return; }
+            }
+        });
+        let stream = TcpStream::connect(address).unwrap();
+        let result = super::request_on_stream(
+            stream, &backend_state(), "POST", "/v1/shutdown", Some(serde_json::json!({})),
+            Duration::from_millis(180), false,
+        );
+        assert!(result.is_err(), "a trickling shutdown response must expire");
+        server.join().unwrap();
     }
 
     #[test]

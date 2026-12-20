@@ -4,10 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
   provider: string; model: string; baseline: string; candidate: string; test_case: string;
-  request_limit: number; token_limit: number; output_limit: number };
+  request_limit: number; token_limit: number; output_limit: number; prior_attempts?: Array<{ trial_id: string; sides: Record<Side, Measurement> }> };
 type Measurement = { state: string; duration_seconds: number | null; reported_tokens: number | null; result_sha256: string | null };
 type Status = { state: string; trial_id?: string; provider?: string; model?: string;
-  sides?: Record<Side, Measurement>; ratings?: Record<Side, number> | null };
+  sides?: Record<Side, Measurement>; ratings?: Record<Side, number> | null; attempt_count?: number; max_attempts?: number;
+  can_retire?: boolean; history?: Array<{ trial_id: string; state: string; retired: boolean; sides: Record<Side, Measurement> }> };
+type Retirement = { trial_id: string; snapshot_sha256: string; attempt_count: number; max_attempts: number;
+  summary: Status };
 type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> };
 const sides: Side[] = ["baseline", "candidate"];
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -20,6 +23,8 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
   const [confirmed, setConfirmed] = useState(false);
   const [rated, setRated] = useState(false);
   const [ratings, setRatings] = useState<Record<Side, number>>({ baseline: 0, candidate: 0 });
+  const [retirement, setRetirement] = useState<Retirement>();
+  const [retireConfirmed, setRetireConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const request = <T,>(body: Record<string, unknown>) =>
@@ -28,7 +33,7 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
     if (busy) return;
     setBusy(true); setNotice("");
     try { await action(); }
-    catch { setPlan(undefined); setReview(undefined); setConfirmed(false); setRated(false);
+    catch { setPlan(undefined); setReview(undefined); setRetirement(undefined); setRetireConfirmed(false); setConfirmed(false); setRated(false);
       setNotice("The trial or its evidence is unavailable or changed. Refresh and review again."); }
     finally { setBusy(false); }
   }
@@ -60,13 +65,26 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
     setStatus(s); setReview(undefined); setRated(false);
     setNotice("Quality ratings recorded. Approval and application remain separate.");
   }
+  async function previewRetirement() {
+    const r = await request<Retirement>({ action: "retire_preview" });
+    if (!digest(r.snapshot_sha256) || r.trial_id !== status?.trial_id || !r.summary.can_retire && r.summary.state !== "settled") throw new Error();
+    setRetirement(r); setRetireConfirmed(false);
+  }
+  async function retire() {
+    if (!retirement || !retireConfirmed) return;
+    const r = await request<{ state: string; trial_id: string }>({ action: "retire", snapshot_sha256: retirement.snapshot_sha256, confirmed: true });
+    if (r.state !== "retired" || r.trial_id !== retirement.trial_id) throw new Error();
+    setRetirement(undefined); setRetireConfirmed(false); setReview(undefined); setRated(false);
+    setStatus(await request<Status>({ action: "status" }));
+    setNotice("Incomplete trial retired. Its usage remains in history. A new evaluation requires separate approval.");
+  }
   return <section className="candidate" aria-label="Controlled specialist evaluation">
     <h5>Controlled specialist evaluation</h5>
     <p className="muted">Compare the saved source and proposed instructions using the same local test case.
       Starting sends both cases to the selected verified Strict Free provider and saves results locally.
       Tools and delegation are disabled. Ratings are your judgement and do not approve or apply changes.</p>
     <button type="button" disabled={busy} onClick={() => void run(refresh)}>Check trial status</button>
-    {(!status || status.state === "none") && <div>
+    {(!status || status.state === "none" || status.state === "retired" && (status.attempt_count ?? 3) < (status.max_attempts ?? 3)) && <div>
       <label>Non-sensitive test case
         <textarea maxLength={1500} value={testCase} disabled={busy} onChange={e => {
           setTestCase(e.target.value); setPlan(undefined); setConfirmed(false);
@@ -82,6 +100,12 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
       <h6>Source instruction</h6><pre>{plan.baseline}</pre>
       <h6>Proposed instruction</h6><pre>{plan.candidate}</pre>
       <h6>Test case</h6><pre>{plan.test_case}</pre>
+      {!!plan.prior_attempts?.length && <section aria-label="Previous evaluation usage">
+        <h6>Previous attempts</h6>
+        {plan.prior_attempts.map(attempt => <p key={attempt.trial_id}>{sides.map(side =>
+          `${side}: ${attempt.sides[side].reported_tokens ?? "unknown"} reported tokens`).join(" · ")}</p>)}
+        <p>These attempts remain recorded. A new attempt may consume additional resources.</p>
+      </section>}
       <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />
         I approve these two tool-free requests to this provider.</label>
       <button type="button" disabled={busy || !confirmed} onClick={() => void run(start)}>Run controlled evaluation</button>
@@ -89,13 +113,27 @@ export function WorkforceTrial({ proposalId }: { proposalId: string }) {
     </div>}
     {status && status.state !== "none" && <div>
       <p>Trial {status.state} · {status.provider} · {status.model}</p>
+      {status.attempt_count !== undefined && <p>Attempt {status.attempt_count} of {status.max_attempts}. Each new attempt requires fresh approval.</p>}
       {status.sides && <table><thead><tr><th>Version</th><th>State</th><th>Execution time</th><th>Reported tokens</th></tr></thead>
         <tbody>{sides.map(s => <tr key={s}><th>{s}</th><td>{status.sides?.[s].state}</td>
           <td>{status.sides?.[s].duration_seconds?.toFixed(2) ?? "Unavailable"} s</td>
           <td>{status.sides?.[s].reported_tokens ?? "Unavailable"}</td></tr>)}</tbody></table>}
-      {status.state === "settled" && <button type="button" disabled={busy} onClick={() => void run(inspect)}>Review results and rate quality</button>}
+      {status.state === "settled" && !status.can_retire && <button type="button" disabled={busy} onClick={() => void run(inspect)}>Review results and rate quality</button>}
+      {status.can_retire && <button type="button" disabled={busy} onClick={() => void run(previewRetirement)}>Review incomplete trial retirement</button>}
+      {status.history && <section aria-label="Trial attempt history"><h6>Attempt history</h6>
+        <ol>{status.history.map(attempt => <li key={attempt.trial_id}>{attempt.retired ? "Retired" : "Current"} · {attempt.state} ·
+          {sides.map(side => <span key={side}> {side}: {attempt.sides[side].state}, {attempt.sides[side].reported_tokens ?? "unknown"} reported tokens. </span>)}
+        </li>)}</ol><p>Unknown usage remains unknown. Retiring does not refund or erase previous requests.</p></section>}
       {status.ratings && <p>Owner quality ratings · source {status.ratings.baseline}/5 · proposed {status.ratings.candidate}/5</p>}
     </div>}
+    {retirement && <section aria-label="Confirm trial retirement">
+      <p>Retire this incomplete trial? Its results and usage remain recorded. No new requests will start.</p>
+      {sides.map(side => <p key={side}>{side} · {retirement.summary.sides?.[side].state} · {retirement.summary.sides?.[side].reported_tokens ?? "unknown"} reported tokens</p>)}
+      <label><input type="checkbox" checked={retireConfirmed} disabled={busy} onChange={e => setRetireConfirmed(e.target.checked)} />
+        I reviewed the incomplete evidence and understand a retry requires separate approval.</label>
+      <button type="button" disabled={busy || !retireConfirmed} onClick={() => void run(retire)}>Retire without retrying</button>
+      <button type="button" disabled={busy} onClick={() => { setRetirement(undefined); setRetireConfirmed(false); }}>Cancel retirement</button>
+    </section>}
     {review && <div>
       {sides.map(s => <div key={s}><h6>{s} result</h6><pre>{review.results[s]}</pre>
         <label>Quality rating for {s} <select value={ratings[s]} disabled={busy} onChange={e =>

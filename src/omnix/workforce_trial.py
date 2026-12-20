@@ -12,6 +12,7 @@ import uuid
 
 from .providers import verified_zero_price_route
 from .usage_evidence import unreported_usage_tasks
+from .workforce_trial_history import MAX_ATTEMPTS, digest as history_digest, lineage
 
 REQUEST_LIMIT = 2
 TOKEN_LIMIT = 32768
@@ -68,15 +69,19 @@ def _plan(service, ident, case):
 
 
 def _created(store, ident):
-    rows = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_trial_created' LIMIT 2", (ident,)).fetchall()
-    if len(rows) > 1:
-        raise ValueError("Ambiguous trial history")
-    return json.loads(rows[0]["detail"]) if rows else None
+    return lineage(store, ident)[1]
 
 
 def _public(plan):
     return {key: plan[key] for key in ("proposal_id", "source_revision", "evidence_sha256", "route_sha256", "review_sha256", "provider", "model",
                                         "baseline", "candidate", "test_case", "request_limit", "token_limit", "output_limit")}
+
+
+def _start_review(store, plan_digest, attempts):
+    # Include current measured usage, including late-arriving records, before
+    # authorising another pair of requests. No prior text is returned.
+    history = [_summarise_receipt(store, attempt["receipt"]) for attempt in attempts]
+    return (history_digest([plan_digest, attempts, history]) if attempts else plan_digest), history
 
 
 def _start(service, ident, case, digest):
@@ -85,10 +90,13 @@ def _start(service, ident, case, digest):
     store = service.store
     with store._lock, store.db:
         store.db.execute("BEGIN IMMEDIATE")
-        if _created(store, ident):
+        attempts, active, previous = lineage(store, ident)
+        if active:
             raise ValueError("A trial already exists for this proposal; review it before proceeding")
+        if len(attempts) >= MAX_ATTEMPTS:
+            raise ValueError("The maximum number of trial attempts has been reached")
         plan = _plan(service, ident, case)
-        if digest != plan["review_sha256"]:
+        if digest != _start_review(store, plan["review_sha256"], attempts)[0]:
             raise ValueError("The trial plan changed; review it again")
         settings = service.settings_provider()
         from .task_service import _settings_binding
@@ -101,6 +109,8 @@ def _start(service, ident, case, digest):
         receipt = {key: plan[key] for key in ("proposal_id", "source_revision", "evidence_sha256", "route_sha256",
                                             "prompt_sha256", "review_sha256", "provider", "model")}
         receipt.update(trial_id=trial, jobs=jobs)
+        if previous:
+            receipt["previous_retirement_sha256"] = previous
         store.db.execute("INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)", (trial, REQUEST_LIMIT, now))
         store.db.execute("INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)", (trial, TOKEN_LIMIT, now))
         for side, job in jobs.items():
@@ -138,10 +148,7 @@ def validate_trial_job(service, row, effective):
     return receipt
 
 
-def _summary(store, ident):
-    receipt = _created(store, ident)
-    if not receipt:
-        return {"state": "none"}
+def _summarise_receipt(store, receipt):
     result = {key: receipt[key] for key in ("trial_id", "proposal_id", "source_revision", "provider", "model", "review_sha256")}
     result["sides"] = {}
     for side, job_id in receipt["jobs"].items():
@@ -163,6 +170,24 @@ def _summary(store, ident):
     return result
 
 
+def _summary(store, ident):
+    attempts, active, _ = lineage(store, ident)
+    if not attempts:
+        return {"state": "none"}
+    result = _summarise_receipt(store, active or attempts[-1]["receipt"])
+    incomplete = (result["state"] == "settled" and any(
+        side["state"] != "completed" or side["result_sha256"] is None or side["reported_tokens"] is None
+        for side in result["sides"].values()))
+    result.update(attempt_count=len(attempts), max_attempts=MAX_ATTEMPTS,
+                  can_retire=bool(active and incomplete))
+    if not active:
+        result["state"] = "retired"
+    if len(attempts) > 1 or not active:
+        result["history"] = [_summarise_receipt(store, attempt["receipt"]) | {"retired": bool(attempt["retirement"])}
+                             for attempt in attempts]
+    return result
+
+
 def workforce_trial(service, ident, body):
     """Local review operations. Only an explicitly confirmed start queues work."""
     from .store import _LEARNING_SECRET_MARKERS
@@ -172,9 +197,17 @@ def workforce_trial(service, ident, body):
     action = body.get("action")
     if action == "preview" and set(body) == {"action", "test_case"}:
         with service.store._lock:
-            return _public(_plan(service, ident, body["test_case"]))
+            attempts, active, _ = lineage(service.store, ident)
+            if active or len(attempts) >= MAX_ATTEMPTS:
+                raise ValueError("An active trial exists or the trial attempt limit was reached")
+            plan = _public(_plan(service, ident, body["test_case"]))
+            digest, history = _start_review(service.store, plan["review_sha256"], attempts)
+            return plan | {"review_sha256": digest, "prior_attempts": history}
     if action == "start" and set(body) == {"action", "test_case", "review_sha256", "confirmed"} and body["confirmed"] is True:
         return _start(service, ident, body["test_case"], body["review_sha256"])
+    if action in {"retire_preview", "retire"}:
+        from .workforce_trial_retirement import retire_trial
+        return retire_trial(service, ident, body)
     if action not in {"status", "review", "rate"}:
         raise ValueError("Explicit trial review is required")
     store = service.store
@@ -182,7 +215,7 @@ def workforce_trial(service, ident, body):
         summary = _summary(store, ident)
         if action == "status" and set(body) == {"action"}:
             return summary
-        if action not in {"review", "rate"} or not summary.get("sides"):
+        if action not in {"review", "rate"} or not summary.get("sides") or summary["state"] == "retired":
             raise ValueError("No completed trial is available")
         if any(s["state"] != "completed" or not s["result_sha256"] or s["reported_tokens"] is None
                for s in summary["sides"].values()):

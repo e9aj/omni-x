@@ -724,3 +724,9 @@ The Windows run measured 8,618 ms accessible input, 7,297 ms hidden build and 1,
 [Stopped Goals](src/omnix/goal_successor.py) can create one separately reviewed unpaid, unassigned successor draft for remaining criteria. The source checkpoint is rechecked within the creation transaction and no work is started. [Alternate migration branches](src/omnix/migration_branches.py) can create a new Brain note after exact source and content review, with local recovery journalling and readback. [Preference persistence](desktop/src/preference-persistence.ts) skips unchanged startup writes. Focused tests, frontend builds and Rust checks passed locally. Packaged journeys remain unverified.
 
 The hosted-only LPAC probe now records bounded native error codes for fixed synthetic file, loopback and child-process checks. It also reports Windows network capability diagnosis after a failed loopback attempt. Neither diagnostic changes the required denial results. Full Python validation of this batch is in progress.
+
+### 20 December 2026 - supplemental network observation
+
+High - Production worker isolation remains unproved. The hosted-only WinHTTP observation is bounded to an owned loopback listener, with a positive host control. Its result cannot satisfy or relax the existing denial checks. The product signing identity and independent filesystem, network, process and credential boundary evidence remain outstanding. Restricted execution stays disabled.
+
+Guardian duplicate checking uses exact reviewed fields under the existing SQLite transaction. Distinct findings remain possible and require human assessment. No credentials, external requests, new dependencies or data migration are introduced by these changes.

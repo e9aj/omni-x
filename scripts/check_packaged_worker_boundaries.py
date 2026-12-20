@@ -20,9 +20,11 @@ from omnix.windows_lpac_token_probe import REQUIRED_TOKEN_BOUNDARIES
 try:
     from .check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from .lpac_worker_boundary_probe import MARKER, PROTECTED_MARKER, dpapi_transform
+    from .lpac_winhttp_probe import loopback_send_observation
 except ImportError:
     from check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from lpac_worker_boundary_probe import MARKER, PROTECTED_MARKER, dpapi_transform
+    from lpac_winhttp_probe import loopback_send_observation
 
 _ALLOWED = dict.fromkeys(("inside_file", "outside_file", "parent_process", "loopback",
                           "child_process", "synthetic_dpapi"), "allowed")
@@ -78,6 +80,19 @@ def os_observations(stderr: bytes) -> tuple[str, ...]:
         seen.add(boundary)
         result.append(f"{boundary}:{operation}:{code}")
     return tuple(result)
+
+
+def winhttp_observation(stderr: bytes) -> str:
+    """Accept one fixed WinHTTP stage and bounded OS code for reporting only."""
+    if len(stderr) > 4096:
+        return "unavailable"
+    lines = [line for line in stderr.splitlines() if line.startswith(b"omnix_lpac_winhttp:")]
+    if len(lines) != 1:
+        return "unavailable"
+    match = re.fullmatch(rb"omnix_lpac_winhttp:(session|timeouts|connect|request|send|sent|unavailable):(0|[1-9][0-9]{0,4})", lines[0])
+    if not match or int(match[2]) > 65535:
+        return "unavailable"
+    return f"{match[1].decode('ascii')}:{match[2].decode('ascii')}"
 
 
 class BoundaryDiagnosticError(RuntimeError):
@@ -162,6 +177,13 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
             port = listener.getsockname()[1]
             if port < 1024:
                 raise BoundaryDiagnosticError(stage, "control_mismatch")
+            # A positive native control is required before interpreting any
+            # WinHTTP observation. The existing socket and isolation checks
+            # remain authoritative and unchanged.
+            if loopback_send_observation(port) != ("sent", 0):
+                raise BoundaryDiagnosticError(stage, "control_mismatch")
+            connection, _ = listener.accept()
+            connection.close()
             request = json.dumps({"nonce": nonce, "port": port, "parent_pid": os.getpid()},
                                  separators=(",", ":")).encode("ascii") + b"\n"
             mismatches = False
@@ -194,6 +216,8 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                 if isinstance(result, dict) and result.get("loopback") != "allowed":
                     print(f"Instrumented LPAC network diagnosis: kind={label} "
                           f"capability={network_diagnosis(error)} (supplemental only)")
+                    print(f"Instrumented LPAC WinHTTP observation: kind={label} "
+                          f"result={winhttp_observation(error)} (supplemental only)")
                 if select.select([listener], [], [], 0)[0]:
                     failed += ("loopback_connection",)
                     connection, _ = listener.accept()

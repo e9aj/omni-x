@@ -15,6 +15,11 @@ import re
 import subprocess
 import sys
 
+try:
+    from .lpac_winhttp_probe import loopback_send_observation
+except ImportError:
+    from lpac_winhttp_probe import loopback_send_observation
+
 MARKER = b"OMNI-X synthetic boundary fixture"
 PROTECTED_MARKER = b"*"
 
@@ -194,6 +199,10 @@ def probe_main() -> int:
             print(f"omnix_lpac_os_observation:{observation}", file=sys.stderr, flush=True)
         if result["loopback"] != "allowed":
             print(f"omnix_lpac_network_diagnosis:{_diagnose_loopback_capability()}", file=sys.stderr, flush=True)
+            stage, code = loopback_send_observation(json.loads(raw)["port"])
+            if (stage in {"session", "timeouts", "connect", "request", "send", "sent", "unavailable"}
+                    and type(code) is int and 0 <= code <= 65535):
+                print(f"omnix_lpac_winhttp:{stage}:{code}", file=sys.stderr, flush=True)
         print(json.dumps(result, separators=(",", ":")), flush=True)
         return 0
     except Exception:

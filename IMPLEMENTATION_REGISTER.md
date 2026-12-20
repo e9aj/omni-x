@@ -1200,3 +1200,11 @@ The Windows run measured 8,618 ms accessible input, 7,297 ms hidden build and 1,
 [Stopped Goals](src/omnix/goal_successor.py) can create one separately reviewed unpaid, unassigned successor draft for remaining criteria. The source checkpoint is rechecked within the creation transaction and no work is started. [Alternate migration branches](src/omnix/migration_branches.py) can create a new Brain note after exact source and content review, with local recovery journalling and readback. [Preference persistence](desktop/src/preference-persistence.ts) skips unchanged startup writes. Focused tests, frontend builds and Rust checks passed locally. Packaged journeys remain unverified.
 
 The hosted-only LPAC probe now records bounded native error codes for fixed synthetic file, loopback and child-process checks. It also reports Windows network capability diagnosis after a failed loopback attempt. Neither diagnostic changes the required denial results. Full Python validation of this batch is in progress.
+
+### 20 December 2026 - native loopback observation and reviewed journeys
+
+The hosted-only [WinHTTP control](scripts/lpac_winhttp_probe.py) sends one fixed request to the owned numeric loopback listener. The host must pass the same control before the instrumented worker observation is reported. Fixed stage and OS codes are supplemental; existing denial checks remain mandatory. Local Windows positive control and 52 focused tests passed. Hosted product-worker isolation remains unproved.
+
+Exact 097e7cb passed [CI](https://github.com/e9aj/omni-x/actions/runs/50611221992) and [Security](https://github.com/e9aj/omni-x/actions/runs/50611221960). [Windows](https://github.com/e9aj/omni-x/actions/runs/50611221967) failed the worker boundary checks. Process-cold input samples were 643, 785 and 905 ms; reused-profile samples were 641, 682 and 775 ms. OS caches were uncontrolled.
+
+Meeting follow-up recovery now requires explicit review of uniquely matched unchanged actions. Guardian manual finding creation checks exact duplicates within the write transaction and opens the existing record. Focused tests and frontend builds passed. The preceding local Python validation passed 2,340 tests, with 50 skipped and one native test reserved for hosted validation.

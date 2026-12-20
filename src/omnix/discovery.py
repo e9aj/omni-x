@@ -104,16 +104,37 @@ def discover_omniroute(settings: Settings) -> Discovery:
                          "Gateway discovery failed or the endpoint was not permitted")
 
 
-def selected_free_models(settings: Settings, selected: str) -> list[str]:
-    """Refresh the gateway's advertised free catalogue for an explicit selection."""
+def _current_free_catalogue(settings: Settings) -> list[dict[str, Any]]:
     if settings.provider != "omniroute":
         raise ValueError("free model selection requires the configured OmniRoute gateway")
     discovery = discover_omniroute(settings)
     if not discovery.reachable:
         raise ValueError("The gateway's free model catalogue could not be verified")
-    models = list(dict.fromkeys(item["id"] for item in discovery.free_models
-                                if isinstance(item, dict) and isinstance(item.get("id"), str)
-                                and 0 < len(item["id"]) <= 200 and item["id"] == item["id"].strip()))
+    return [item for item in discovery.free_models if isinstance(item, dict) and _valid_model_id(item.get("id"))]
+
+
+def current_free_model(settings: Settings, selected: str) -> dict[str, Any]:
+    """Refresh the exact gateway entry before a Strict Free inference."""
+    rows = [item for item in _current_free_catalogue(settings) if item["id"] == selected]
+    if len(rows) != 1:
+        raise ValueError("The selected model is not uniquely advertised as free by this gateway")
+    return rows[0]
+
+
+def current_gateway_model(settings: Settings, selected: str) -> dict[str, Any]:
+    """Return one unambiguous current gateway entry for capability checks."""
+    if settings.provider != "omniroute" or not _valid_model_id(selected):
+        raise ValueError("invalid gateway model selection")
+    discovery = discover_omniroute(settings)
+    rows = [item for item in discovery.models if isinstance(item, dict) and item.get("id") == selected]
+    if not discovery.reachable or len(rows) != 1:
+        raise ValueError("gateway model could not be verified")
+    return rows[0]
+
+
+def selected_free_models(settings: Settings, selected: str) -> list[str]:
+    """Refresh the gateway's advertised free catalogue for an explicit selection."""
+    models = list(dict.fromkeys(item["id"] for item in _current_free_catalogue(settings)))
     if selected not in models:
         raise ValueError("The selected model is not advertised as free by this gateway")
     return models

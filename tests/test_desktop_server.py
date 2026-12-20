@@ -703,6 +703,13 @@ def test_desktop_streams_provider_response_and_persists_final(monkeypatch, tmp_p
     first_sent, release = threading.Event(), threading.Event()
 
     class ProviderHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"data":[{"id":"local-free","free":true,"capabilities":{"tool_calling":true}}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert body["stream"] is True

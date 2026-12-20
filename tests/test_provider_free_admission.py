@@ -23,7 +23,7 @@ def test_direct_strict_free_client_accepts_scoped_gateway_model(monkeypatch):
     client = ModelClient(Settings(provider="omniroute", model="fixture-free", mode="FREE",
                                   free_models=["fixture-free"]), credential_override="synthetic-fixture")
     monkeypatch.setattr(client, "_post", lambda *_: {"choices": []})
-    monkeypatch.setattr("omnix.discovery.selected_free_models", lambda _settings, _model: ["fixture-free"])
+    monkeypatch.setattr("omnix.discovery.current_free_model", lambda _settings, _model: {"id": "fixture-free"})
     assert client.complete([{"role": "user", "content": "fixture"}]) == {"choices": []}
 
 
@@ -35,8 +35,28 @@ def test_strict_free_rechecks_gateway_before_sending_content(monkeypatch, method
     def changed(_settings, _model):
         raise ValueError("not advertised as free")
 
-    monkeypatch.setattr("omnix.discovery.selected_free_models", changed)
+    monkeypatch.setattr("omnix.discovery.current_free_model", changed)
     monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
     monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
     with pytest.raises(ProviderError, match="could not be verified"):
         getattr(client, method)([{"role": "user", "content": "fixture"}])
+
+
+def test_strict_free_tools_require_current_declared_capability(monkeypatch):
+    client = ModelClient(Settings(provider="omniroute", model="fixture-free", mode="FREE",
+                                  free_models=["fixture-free"]), credential_override="synthetic-fixture")
+    monkeypatch.setattr("omnix.discovery.current_free_model", lambda *_: {"id": "fixture-free", "capabilities": {"tool_calling": False}})
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    with pytest.raises(ProviderError, match="tool calling is not verified"):
+        client.complete([], [{"type": "function", "function": {"name": "fixture"}}])
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_smart_gateway_also_blocks_undeclared_tools(monkeypatch, method):
+    client = ModelClient(Settings(provider="omniroute", model="fixture", mode="SMART", allow_paid=True),
+                         credential_override="synthetic-fixture")
+    monkeypatch.setattr("omnix.discovery.current_gateway_model", lambda *_: {"id": "fixture"})
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="tool calling is not verified"):
+        getattr(client, method)([], [{"type": "function", "function": {"name": "fixture"}}])

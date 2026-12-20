@@ -180,7 +180,7 @@ def test_provider_urls_reject_embedded_credentials_and_query(url):
 def test_streamed_tool_call_runs_through_native_runtime(monkeypatch, tmp_path):
     from omnix.discovery import Discovery
 
-    model = {"id": "local-free", "free": True}
+    model = {"id": "local-free", "free": True, "capabilities": {"tool_calling": True}}
     monkeypatch.setattr("omnix.discovery.discover_omniroute", lambda _: Discovery("fixture", True, False, [model], [model]))
     (tmp_path / "note.txt").write_text("verified content", encoding="utf-8")
     streams = [

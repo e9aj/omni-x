@@ -107,3 +107,23 @@ export function meetingActionTaskDraft(item: MeetingAction): string {
   if (!item.reviewed || !validMeetingAction(item) || !Number.isSafeInteger(item.line) || item.line < 1) throw new Error("Review the action first.");
   return JSON.stringify({ action: item.action.trim(), owner: item.owner.trim() || null, due: item.due || null, transcript_line: item.line });
 }
+export function meetingActionExportSignature(items: MeetingAction[], source: string, current: string): string {
+  return JSON.stringify([items, source, current]);
+}
+
+/** Export only reviewed fields. Source lines and the full transcript remain local. */
+export function buildMeetingActionExport(items: MeetingAction[], source: string, current: string): string {
+  const selected = reviewedMeetingActions(items, source, current);
+  const originals = extractMeetingActionRegister(source).items;
+  const seen = new Set<number>();
+  const actions = selected.map(item => {
+    const original = originals.find(candidate => candidate.line === item.line);
+    if (!original || original.source !== item.source || seen.has(item.line) || !Number.isSafeInteger(item.line)) {
+      throw new Error("An action no longer matches its source line. Review it again.");
+    }
+    seen.add(item.line);
+    return { action: item.action.trim(), owner: item.owner.trim() || null, due: item.due || null, source_line: item.line };
+  });
+  return JSON.stringify({ format: "omnix-reviewed-meeting-actions-v1",
+    status: "owner-reviewed-unverified", actions }, null, 2) + "\n";
+}

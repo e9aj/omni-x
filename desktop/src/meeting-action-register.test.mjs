@@ -42,3 +42,15 @@ assert.equal(reconcile([{ ...edited[0], source: "Action: forged" }], transcript,
 assert.equal(reconcile([{ ...edited[0], due: "2027-02-29" }], transcript, changed).retained, 0);
 assert.throws(() => reconcile(edited, transcript, "x".repeat(20001)));
 console.log("meeting action register checks passed");
+const { buildMeetingActionExport: exportActions, meetingActionExportSignature: exportSignature } = module.exports;
+const exported = exportActions([item, result.items[1]], transcript, transcript);
+const parsed = JSON.parse(exported);
+assert.equal(parsed.format, "omnix-reviewed-meeting-actions-v1");
+assert.equal(parsed.status, "owner-reviewed-unverified");
+assert.deepEqual(parsed.actions, [{ action: "<script> *draft*", owner: "Ada", due: "2028-02-29", source_line: 1 }]);
+assert.equal("source" in parsed.actions[0], false);
+assert.throws(() => exportActions([item], transcript, transcript + " changed"), /changed/);
+assert.throws(() => exportActions([{ ...item, source: "Action: forged" }], transcript, transcript), /source line/);
+assert.throws(() => exportActions([item, item], transcript, transcript), /source line/);
+assert.throws(() => exportActions([result.items[1]], transcript, transcript), /Review/);
+assert.notEqual(exportSignature([item], transcript, transcript), exportSignature([{ ...item, owner: "Other" }], transcript, transcript));

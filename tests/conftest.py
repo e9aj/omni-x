@@ -27,6 +27,9 @@ _safe_environment = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP
 for _key in list(os.environ):
     if _key.upper() not in _safe_environment or _credential_variable(_key):
         os.environ.pop(_key, None)
+# Child processes must import this checkout, even when an editable install
+# points at a different worktree. Never retain an inherited import path.
+os.environ["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
 os.environ["OMNIX_DATA_DIR"] = str(_collection_root / "data")
 os.environ["OMNIX_VAULT_DIR"] = str(_collection_root / "vault")
 os.environ["OMNIX_SKILLS_DIR"] = str(_collection_root / "skills")

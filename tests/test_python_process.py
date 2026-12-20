@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -31,3 +33,9 @@ def test_windows_venv_without_native_interpreter_fails_closed(monkeypatch):
         executable="venv.exe", prefix="venv", base_prefix="base", frozen=False))
     with pytest.raises(OSError, match="Native virtual environment interpreter"):
         python_process.python_command([], {})
+
+
+def test_child_imports_the_tested_checkout(tmp_path):
+    command, env = python_process.python_command(["-c", "import omnix.python_process as p; print(p.__file__)"])
+    result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10, check=True)
+    assert Path(result.stdout.strip()).resolve() == Path(python_process.__file__).resolve()

@@ -146,6 +146,7 @@ const ScreenTextComparison = lazy(() => import("./ScreenTextComparison"));
 const ScreenHandoffReview = lazy(() => import("./ScreenHandoffReview"));
 const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview"));
 const ScreenTextCheckpoint = lazy(() => import("./ScreenTextCheckpoint"));
+const ScreenNoteConflictReview = lazy(() => import("./ScreenNoteConflictReview"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
@@ -1971,6 +1972,22 @@ export function App() {
         setClipboardImageStatus(String(error));
       }
     } finally { screenNoteInFlightRef.current = false; setScreenNoteSaving(false); }
+  }
+
+  function releaseReviewedScreenNoteLock(note: UnconfirmedScreenNote): boolean {
+    if (!status.connected || screenNoteInFlightRef.current || screenNoteSaving || screenNoteRecoveryIssue ||
+        !screenNoteUnconfirmed.some((item) => screenNoteRecoveryMatches([item], [note]))) return false;
+    try {
+      const durable = readScreenNoteRecovery(localStorage);
+      if (!screenNoteRecoveryMatches(durable, screenNoteUnconfirmed)) throw new Error("Screen note recovery changed in another window.");
+      writeScreenNoteRecovery(localStorage, durable.filter((item) => !screenNoteRecoveryMatches([item], [note])));
+      setScreenNoteUnconfirmed((items) => items.filter((item) => !screenNoteRecoveryMatches([item], [note])));
+      setClipboardImageStatus(`Kept the existing Brain note at ${note.path}. Only the Screen recovery lock was released.`);
+      return true;
+    } catch {
+      setScreenNoteRecoveryIssue("Screen note recovery changed or could not be updated locally. Restart OMNI-X to reload the journal.");
+      return false;
+    }
   }
 
   async function inspectUnconfirmedScreenshotNote(note: UnconfirmedScreenNote) {
@@ -8280,7 +8297,11 @@ export function App() {
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { setScreenComparisonEpoch((value) => value + 1); clearClipboardImage(); }}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}
               {screenNoteRecoveryIssue && <div className="candidate" role="alert"><p>{screenNoteRecoveryIssue}</p><button type="button" disabled={screenNoteSaving || screenNoteInFlightRef.current} onClick={discardUnreadableScreenNoteRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
-              {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. An exact destination stays locked until an authenticated read proves the attempted note exists or is absent. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <button type="button" key={note.path} disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>)}</div>}
+              {screenNoteUnconfirmed.length > 0 && <div className="candidate" role="alert"><p>These create-only note outcomes remain locked across restarts, screenshot clearing and replacement. Only the note path, byte count and verification fingerprint are stored in this WebView. Check the exact note or review a different existing note before releasing its lock. No creation is retried by this check.</p>{screenNoteUnconfirmed.map((note) => <div key={note.path}>
+                <button type="button" disabled={!status.connected || screenNoteSaving} onClick={() => void inspectUnconfirmedScreenshotNote(note)}>Check exact Brain note {note.path}</button>
+                <FeatureLoadBoundary feature="Screen note recovery review"><Suspense fallback={<p role="status">Loading recovery review…</p>}><ScreenNoteConflictReview note={note}
+                  disabled={!status.connected || screenNoteSaving || !!screenNoteRecoveryIssue} onRelease={releaseReviewedScreenNoteLock} /></Suspense></FeatureLoadBoundary>
+              </div>)}</div>}
               {screenNoteSavedPath && <><button type="button" disabled={!status.connected || screenCropBusy || screenResizeBusy} onClick={() => { navigateTo("Memory", "Brain"); void openNote(screenNoteSavedPath); }}>Open verified Brain note {screenNoteSavedPath}</button>{!screenNoteMatchesCurrentReview(screenNoteVerifiedContent, screenOcrText) && <p role="status" className="muted">This Brain note contains an earlier reviewed version. Your current text has not been saved there; choose a new path to create a note from this version.</p>}</>}
               {clipboardImageUrl && <>
                 <FeatureLoadBoundary feature="Screenshot handoff review"><Suspense fallback={<p role="status">Loading handoff review…</p>}><ScreenHandoffReview

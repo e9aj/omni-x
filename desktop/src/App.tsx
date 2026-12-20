@@ -69,6 +69,7 @@ import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
 import type { ReviewedDescriptionDraft } from "./workflow-description-review";
 import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
+import { encodeOptionalPreferenceJson, encodePreferenceJson, encodePreferenceString, usePreferencePersistence } from "./preference-persistence";
 
 type BackendStatus = {
   connected: boolean;
@@ -1214,16 +1215,16 @@ export function App() {
     setLocalSpeechActive(false);
     setLocalSpeechStatus("");
   }, [section]);
-  useEffect(() => { try { localStorage.setItem("omnix-profile-preferences", JSON.stringify(profile)); } catch { setModelsError("Profile preferences could not be saved in this WebView's local storage."); } }, [profile]);
-  useEffect(() => { try { if (learnedWritingStyle) localStorage.setItem("omnix-learned-writing-style", JSON.stringify(learnedWritingStyle)); else localStorage.removeItem("omnix-learned-writing-style"); } catch { setModelsError("Learned writing-style preferences could not be saved locally."); } }, [learnedWritingStyle]);
-  useEffect(() => { try { localStorage.setItem("omnix-learned-writing-style-enabled", String(writingStyleEnabled)); } catch { setModelsError("Writing-style sharing preference could not be saved locally."); } }, [writingStyleEnabled]);
+  usePreferencePersistence("omnix-profile-preferences", profile, encodePreferenceJson, () => setModelsError("Profile preferences could not be saved in this WebView's local storage."));
+  usePreferencePersistence("omnix-learned-writing-style", learnedWritingStyle, encodeOptionalPreferenceJson, () => setModelsError("Learned writing-style preferences could not be saved locally."), true);
+  usePreferencePersistence("omnix-learned-writing-style-enabled", writingStyleEnabled, encodePreferenceString, () => setModelsError("Writing-style sharing preference could not be saved locally."));
   useEffect(() => {
     if (section === "Settings" && settingsTab === "Profile") return;
     setWritingSample("");
     setWritingStyleObservation(undefined);
   }, [section, settingsTab]);
-  useEffect(() => { try { localStorage.setItem("omnix-appearance-preferences", JSON.stringify(appearance)); } catch { setModelsError("Appearance preferences could not be saved in this WebView's local storage."); } }, [appearance]);
-  useEffect(() => { try { localStorage.setItem("omnix-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the in-memory layout if local persistence is unavailable. */ } }, [sidebarCollapsed]);
+  usePreferencePersistence("omnix-appearance-preferences", appearance, encodePreferenceJson, () => setModelsError("Appearance preferences could not be saved in this WebView's local storage."));
+  usePreferencePersistence("omnix-sidebar-collapsed", sidebarCollapsed, encodePreferenceString);
   useEffect(() => {
     const id = newlyImportedProfileIdRef.current;
     if (!id || settingsTab !== "Appearance" || workspaceProfileImportOpen) return;

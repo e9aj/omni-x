@@ -19,7 +19,7 @@ test("queue prioritises unresolved work and follows saved remediation state", ()
   const rows = guardianRemediationQueue([assessment([
     finding(1, "open"), finding(2, "triaged", { owner: "owner", plan: "plan", due_date: "2026-12-19" }),
     finding(3, "remediation_approved", { owner: "owner", plan: "plan", due_date: "2026-12-20",
-      verification_note: "recorded", verification_current: true }), finding(4, "fixed"), finding(5, "accepted"),
+      approval_current: true, verification_note: "recorded", verification_current: true }), finding(4, "fixed"), finding(5, "accepted"),
   ])], now);
   assert.deepEqual(rows.map(r => [r.findingId, r.timing, r.action]), [
     [fid(2), "overdue", "approve_plan"], [fid(3), "today", "review_fix"], [fid(1), "unscheduled", "triage"],
@@ -35,4 +35,15 @@ test("fresh navigation rejects changed, malformed or duplicate records", () => {
   assert.throws(() => guardianRemediationQueue([assessment([finding(1, "open"), finding(1, "open")])], now));
   assert.throws(() => guardianRemediationQueue([assessment([finding(1, "triaged", { due_date: "2026-02-30" })])], now));
   assert.throws(() => guardianRemediationQueue([assessment([finding(1, "triaged", { due_date: "0000-01-01" })])], now));
+});
+
+test("stale approval and failed retests require review before fix closure", () => {
+  const remediation = { owner: "owner", plan: "plan", approval_current: true,
+    verification_note: "recorded", verification_current: true };
+  const row = finding(1, "remediation_approved", remediation);
+  const action = value => guardianRemediationQueue([assessment([value])], now)[0].action;
+  assert.equal(action(row), "review_fix");
+  assert.equal(action({ ...row, remediation: { ...remediation, approval_current: false } }), "review_approval");
+  assert.equal(action({ ...row, latest_retest: { outcome: "fail", after_plan_approval: true } }), "review_retest");
+  assert.equal(action({ ...row, latest_retest: { outcome: "pass", after_plan_approval: false } }), "review_retest");
 });

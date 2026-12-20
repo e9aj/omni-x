@@ -57,6 +57,10 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       if (generation.current === ticket) setNotice(error instanceof Error ? error.message : "Comparison could not be verified.");
     } finally { if (generation.current === ticket) setBusy(false); }
   }
+  if (note.redacted) return <section className="candidate">
+    <h5>Redacted import recovery</h5>
+    <p>The redaction phrases were not stored, so the original redacted text cannot be reconstructed here. Check the exact Brain note using the recovery control above. If it differs, inspect it manually before releasing the lock. No note is changed by this review.</p>
+  </section>;
   return <section className="candidate" aria-label="Compare original import with existing note">
     <h5>Compare original import</h5>
     <p className="muted">{note.excerpt

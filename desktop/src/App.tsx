@@ -37,6 +37,7 @@ import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-dra
 import { readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment } from "./queued-note-attachment";
 import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, noteDigest, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
 import { migrationExcerptMatches, type MigrationExcerpt as ReviewedMigrationExcerpt } from "./migration-excerpt";
+import type { RedactedMigrationDraft } from "./migration-redacted-draft";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
 import { migrationPreflightTargets } from "./migration-import-preflight";
@@ -4396,6 +4397,50 @@ export function App() {
     } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
 
+  const migrationRedactedContext = useRef({ full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue });
+  migrationRedactedContext.current = { full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue };
+  async function importReviewedRedactedConversation(preview: RedactedMigrationDraft, destination: string) {
+    const context = migrationRedactedContext.current;
+    const full = context.full;
+    const current = () => {
+      const latest = migrationRedactedContext.current;
+      return !!full && !latest.issue && latest.verified && latest.path === context.path && latest.hash === preview.source.source_sha256 &&
+        latest.full?.conversation_id === preview.source.conversation_id &&
+        latest.full.source_sha256 === preview.source.source_sha256 &&
+        latest.full.content.replace(/\r\n?/g, "\n") === preview.source.content;
+    };
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || !current() ||
+        !destination || destination.length > 400 || /[\u0000-\u001f\u007f]/u.test(destination) ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) return;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let writeStarted = false;
+    try {
+      const { verifyRedactedMigrationImport } = await import("./migration-redacted-import");
+      const checked = await verifyRedactedMigrationImport(preview,
+        (conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path: context.path, conversationId, sourceSha256 }), current);
+      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      if (!current()) throw new Error("The source or review changed. Review the redactions again.");
+      const pending: UnconfirmedMigrationNote = { path: destination, conversation_id: preview.source.conversation_id,
+        source_sha256: preview.source.source_sha256, content_sha256: checked.sha256, redacted: true };
+      try { journalMigrationNotes([pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      writeStarted = true;
+      const result = await invoke<{ path: string }>("backend_brain_create", { path: destination, content: checked.note });
+      if (result?.path !== destination) throw new Error("Redacted import confirmation was invalid.");
+      const size = await verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
+      try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      setMigrationImportedPath(destination); setMigrationFullReview(undefined);
+      setMigrationStatus("Created and verified the exact reviewed redacted Brain note. No provider was called.");
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+    } catch (error) {
+      if (writeStarted) setMigrationSourceVerified(false);
+      setMigrationStatus(writeStarted ? `The redacted import outcome could not be confirmed: ${String(error)} Check the exact Brain note before retrying.` : String(error));
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
+
   async function inspectMarkdownMigration() {
     const path = markdownMigrationPath.trim();
     if (!path || markdownMigrationBusy) return;
@@ -7646,7 +7691,7 @@ export function App() {
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
                 {migrationReviewError && <p role="alert" aria-live="assertive">{migrationReviewError}</p>}
-                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} /></Suspense></div>}
+                {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} onImportRedacted={importReviewedRedactedConversation} /></Suspense></div>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <Suspense fallback={<p role="status">Loading saved-note check…</p>}><MigrationSavedNoteCheck key={`${migrationPath.trim()}:${migrationSourceHash}:${migrationSelection}`} source={migrationFullReview} sourcePath={migrationPath.trim()} disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
                 {migrationItems.find((item) => item.id === migrationSelection) && reviewedMigrationSelectionCount([{ ...migrationItems.find((item) => item.id === migrationSelection)!, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) === 1 && <p role="status">Exact full note marked reviewed for this export{migrationSourceVerified ? "." : ", pending source recheck."}</p>}
                 {migrationItems.find((item) => item.id === migrationSelection)?.preview_truncated && <p className="muted">Preview shows only the first 400 characters. The imported note can contain more of this conversation.</p>}

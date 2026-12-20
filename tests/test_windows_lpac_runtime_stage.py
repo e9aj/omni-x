@@ -11,14 +11,25 @@ def test_verified_product_launch_uses_protected_staging(monkeypatch, tmp_path):
     from types import SimpleNamespace
     import omnix.windows_lpac_worker as worker
     import omnix.windows_lpac_runtime_stage as stage
+    import omnix.worker_bundle_attestation as attestation
 
-    executable = tmp_path / "fixture.exe"
+    bundle = tmp_path / "isolated-worker"
+    bundle.mkdir()
+    executable = bundle / "omnix-isolated-worker.exe"
     executable.write_bytes(b"synthetic")
     profile = tmp_path / "Packages" / "fixture" / "AC"
     protected = tmp_path / "protected"
     calls = []
     monkeypatch.setattr(worker, "os", SimpleNamespace(name="nt", environ=os.environ))
     monkeypatch.setattr(worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
+    monkeypatch.setattr(attestation, "PRODUCT_WORKER_SIGNING_KEY_SHA256", "a" * 64)
+    def verify(source, evidence, pin):
+        assert source == bundle
+        assert evidence == tmp_path / "isolated-worker-attestation"
+        assert pin == "a" * 64
+        calls.append(("verify", source))
+        return {}
+    monkeypatch.setattr(attestation, "verify_worker_bundle", verify)
     monkeypatch.setattr(worker, "_native", lambda: (None, None, None, None))
     monkeypatch.setattr(worker.LpacWorker, "_create_profile", lambda self: setattr(self, "_folder", profile))
     monkeypatch.setattr(stage, "create_runtime_directory", lambda base, *_args: calls.append(("protect", base)) or protected)
@@ -27,8 +38,25 @@ def test_verified_product_launch_uses_protected_staging(monkeypatch, tmp_path):
     monkeypatch.setattr(worker.LpacWorker, "_launch", lambda self, path, *_args: calls.append(("launch", path)))
     instance = worker.LpacWorker(executable, stage_bundle=True, product_runtime=True)
     assert instance._runtime_stage_root == protected and instance._stage_root == protected
-    assert calls == [("protect", profile.parents[2]), ("file", protected / "fixture.exe"),
-                     ("bundle", tmp_path / "_internal"), ("launch", str(protected / "fixture.exe"))]
+    assert calls == [("verify", bundle), ("protect", profile.parents[2]), ("file", protected / executable.name),
+                     ("bundle", bundle / "_internal"), ("launch", str(protected / executable.name))]
+
+
+def test_product_runtime_without_independent_pin_never_creates_profile(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+    import omnix.windows_lpac_worker as worker
+    import omnix.worker_bundle_attestation as attestation
+
+    executable = tmp_path / "omnix-isolated-worker.exe"
+    executable.write_bytes(b"synthetic")
+    monkeypatch.setattr(worker, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setattr(worker, "PRODUCT_LPAC_RUNTIME_VERIFIED", True)
+    monkeypatch.setattr(attestation, "PRODUCT_WORKER_SIGNING_KEY_SHA256", None)
+    monkeypatch.setattr(worker.LpacWorker, "_create_profile", lambda *_: pytest.fail("profile created"))
+    monkeypatch.setattr(worker, "_native", lambda *_: pytest.fail("native API called"))
+    with pytest.raises(worker.LpacUnavailable, match="signing identity"):
+        worker.LpacWorker(executable, stage_bundle=True, product_runtime=True)
 
 
 def test_runtime_dacl_is_protected_and_package_specific():

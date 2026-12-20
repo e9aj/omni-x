@@ -1,0 +1,130 @@
+import hashlib
+import json
+import os
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from omnix import __version__
+from omnix import worker_bundle_attestation as att
+
+
+def signed_fixture(tmp_path):
+    bundle = tmp_path / "isolated-worker"
+    metadata = tmp_path / "isolated-worker-attestation"
+    (bundle / "_internal").mkdir(parents=True)
+    metadata.mkdir()
+    contents = {"omnix-isolated-worker.exe": b"synthetic executable",
+                "_internal/python313.dll": b"synthetic runtime",
+                "_internal/base_library.zip": b"synthetic archive"}
+    for name, data in contents.items():
+        (bundle / name).write_bytes(data)
+    private = Ed25519PrivateKey.generate()  # Synthetic, never written to disk.
+    public = private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    files = [{"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+             for name, data in sorted(contents.items())]
+    document = {"schema": 1, "product": "OMNI-X", "purpose": "windows-lpac-worker", "version": __version__, "files": files}
+
+    def sign(value):
+        raw = json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        signature = private.sign(att._DOMAIN + raw)
+        (metadata / "manifest.json").write_bytes(raw)
+        (metadata / "signature.ed25519").write_bytes(signature)
+        (metadata / "public-key.der").write_bytes(public)
+        return raw, signature
+
+    raw, signature = sign(document)
+    return bundle, metadata, hashlib.sha256(public).hexdigest(), document, sign, raw, signature, public
+
+
+def test_exact_bundle_and_copy_identity(tmp_path):
+    bundle, metadata, pin, document, _, _, _, _ = signed_fixture(tmp_path)
+    inventory = att.verify_worker_bundle(bundle, metadata, pin)
+    assert len(inventory) == 3
+    with pytest.raises(TypeError):
+        inventory["extra"] = (1, "a" * 64)
+    for name, (size, digest) in inventory.items():
+        att.verify_staged_identity(inventory, name, size, bytes.fromhex(digest))
+        with pytest.raises(att.WorkerAttestationError):
+            att.verify_staged_identity(inventory, name, size, bytes(32))
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_staged_identity(inventory, "_internal/extra.dll", 1, bytes(32))
+
+
+@pytest.mark.parametrize("change", ["tamper", "extra", "missing", "directory", "hardlink"])
+def test_rejects_changed_bundle(tmp_path, change):
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    target = bundle / "_internal" / "python313.dll"
+    if change == "tamper":
+        target.write_bytes(b"x" * target.stat().st_size)
+    elif change == "extra":
+        (bundle / "_internal" / "extra.dll").write_bytes(b"extra")
+    elif change == "missing":
+        target.unlink()
+    elif change == "directory":
+        (bundle / "_internal" / "extra").mkdir()
+    else:
+        try:
+            os.link(target, tmp_path / "linked")
+        except OSError:
+            pytest.skip("Hard links unavailable on this filesystem")
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_worker_bundle(bundle, metadata, pin)
+
+
+def test_rejects_untrusted_key_and_modified_signature(tmp_path):
+    bundle, metadata, pin, _, _, raw, signature, public = signed_fixture(tmp_path)
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_signed_inventory(raw, signature, public, "0" * 64)
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_signed_inventory(raw, bytes(64), public, pin)
+    (metadata / "manifest.json").write_bytes(raw + b"\n")
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_worker_bundle(bundle, metadata, pin)
+
+
+@pytest.mark.parametrize("path", ["../outside", "_internal/../outside", "_internal/C:stream", "_internal/NUL.dll",
+                                  "_internal/CON", "_internal/CON .txt", "_internal/file.", "_internal/file ", "_internal//file",
+                                  "_internal\\file", "_internal/\u00e9.dll"])
+def test_rejects_signed_unsafe_paths(tmp_path, path):
+    _, metadata, pin, document, sign, _, _, public = signed_fixture(tmp_path)
+    document["files"][0]["path"] = path
+    raw, signature = sign(document)
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_signed_inventory(raw, signature, public, pin)
+
+
+def test_rejects_signed_noncanonical_duplicate_or_wrong_version(tmp_path):
+    _, _, pin, document, sign, raw, _, public = signed_fixture(tmp_path)
+    private = Ed25519PrivateKey.generate()
+    other_public = private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    other_pin = hashlib.sha256(other_public).hexdigest()
+    for invalid in (raw + b"\n", raw.replace(b'"schema":1', b'"schema":1,"schema":1')):
+        with pytest.raises(att.WorkerAttestationError):
+            att.verify_signed_inventory(invalid, private.sign(att._DOMAIN + invalid), other_public, other_pin)
+    document["version"] = "999.0.0"
+    _, signature = sign(document)
+    invalid = (tmp_path / "isolated-worker-attestation" / "manifest.json").read_bytes()
+    with pytest.raises(att.WorkerAttestationError):
+        att.verify_signed_inventory(invalid, signature, public, pin)
+
+
+def test_staging_rejects_changed_bytes_even_after_bundle_verification(monkeypatch, tmp_path):
+    import omnix.windows_lpac_worker as worker
+
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    inventory = att.verify_worker_bundle(bundle, metadata, pin)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    instance = worker.LpacWorker.__new__(worker.LpacWorker)
+    instance._stage_root = stage
+    instance._staged_files = []
+    instance._verified_inventory = inventory
+    # Keep this a file-copy test, without invoking Windows APIs or launching a worker.
+    monkeypatch.setattr(worker, "_windows_open_pinned_regular_file", lambda path, **_: os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0)))
+    monkeypatch.setattr(worker, "_windows_final_path", lambda _: bundle / "omnix-isolated-worker.exe")
+    source = bundle / "omnix-isolated-worker.exe"
+    source.write_bytes(b"x" * source.stat().st_size)
+    with pytest.raises(worker.LpacUnavailable):
+        instance._stage_file(source, stage / source.name)

@@ -338,6 +338,19 @@ class LpacWorker:
                                               or os.environ.get("OMNIX_LPAC_LOADER_DIAGNOSTIC") != "1"):
             raise ValueError("LPAC diagnostic attach requires the explicit packaged test gate")
 
+        verified_inventory = None
+        if product_runtime:
+            # The release pin must be compiled into the host independently of
+            # the untrusted bundle. No pin is currently provisioned.
+            from .worker_bundle_attestation import PRODUCT_WORKER_SIGNING_KEY_SHA256, verify_worker_bundle
+            if not PRODUCT_WORKER_SIGNING_KEY_SHA256 or executable.name != "omnix-isolated-worker.exe":
+                raise LpacUnavailable("protected product worker signing identity is unavailable")
+            try:
+                verified_inventory = verify_worker_bundle(executable.parent,
+                    executable.parent.parent / "isolated-worker-attestation", PRODUCT_WORKER_SIGNING_KEY_SHA256)
+            except (OSError, ValueError, RuntimeError):
+                raise LpacUnavailable("protected product worker identity could not be verified") from None
+
         self._kernel, self._advapi, self._userenv, self._ole32 = _native()
         self._name = "OMNIX-Worker-" + uuid.uuid4().hex
         self._sid = c_void_p()
@@ -357,6 +370,7 @@ class LpacWorker:
         self._runtime_stage_root: Path | None = None
         self._staged_files: list[Path] = []
         self._staged_directories: list[Path] = []
+        self._verified_inventory = verified_inventory
         self.pid: int | None = None
         phase = "profile"
         try:
@@ -431,6 +445,11 @@ class LpacWorker:
     def _stage_file(self, source_path: Path, destination: Path) -> None:
         info = self._safe_bundle_file(source_path)
         _require(info.st_size <= 400_000_000, "LPAC bundle file exceeds its size limit")
+        inventory = getattr(self, "_verified_inventory", None)
+        relative = destination.relative_to(self._stage_root).as_posix() if inventory is not None else None
+        if inventory is not None:
+            _require(relative in inventory and inventory[relative][0] == info.st_size,
+                     "LPAC bundle file is absent from its signed inventory")
         try:
             with os.fdopen(_windows_open_pinned_regular_file(source_path, deny_write_sharing=True), "rb") as source, destination.open("xb") as staged:
                 self._staged_files.append(destination)
@@ -445,6 +464,9 @@ class LpacWorker:
                     digest.update(chunk)
                     staged.write(chunk)
                 _require(copied == info.st_size, "LPAC bundle file changed during staging")
+                if inventory is not None:
+                    from .worker_bundle_attestation import verify_staged_identity
+                    verify_staged_identity(inventory, relative, copied, digest.digest())
             with destination.open("rb") as staged:
                 _require(hashlib.file_digest(staged, "sha256").digest() == digest.digest(),
                          "staged LPAC worker content differs from its selected source")
@@ -482,6 +504,9 @@ class LpacWorker:
                     files.append((path, relative / entry.name))
         for source_path, relative in files:
             self._stage_file(source_path, self._stage_root / relative)
+        if getattr(self, "_verified_inventory", None) is not None:
+            staged = {path.relative_to(self._stage_root).as_posix() for path in self._staged_files}
+            _require(staged == set(self._verified_inventory), "LPAC signed bundle staging is incomplete")
 
     def _launch(self, application: str, arguments: tuple[str, ...], ipc_handles: tuple[int, int, int] | None) -> None:
         kernel = self._kernel

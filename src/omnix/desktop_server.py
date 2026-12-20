@@ -298,10 +298,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             from .discovery import discover_omniroute
             from .model_evidence import model_probe_evidence
+            from .model_probe_scope import gateway_probe_label, gateway_probe_scope
             discovery = discover_omniroute(settings)
             health = self._store().model_health() if discovery.reachable and discovery.free_models else {}
             models = [{"id": item.get("id"), "owned_by": item.get("owned_by", "unknown"), "free": item in discovery.free_models,
                        "context_length": item.get("context_length"), "capabilities": item.get("capabilities") or {},
+                       "tool_probe_scope": gateway_probe_scope(settings) if item in discovery.free_models else None,
+                       "tool_probe_gateway": gateway_probe_label(settings) if item in discovery.free_models else None,
                        "local_probe": model_probe_evidence(health.get(item.get("id")), settings) if item in discovery.free_models else None}
                       for item in discovery.models if isinstance(item, dict) and isinstance(item.get("id"), str)
                       and 0 < len(item["id"]) <= 200]

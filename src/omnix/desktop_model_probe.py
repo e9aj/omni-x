@@ -5,6 +5,7 @@ from threading import Lock
 from .config import Settings
 from .discovery import _valid_model_id
 from .model_probe import ModelProbe
+from .model_probe_scope import gateway_probe_scope
 from .providers import ProviderError
 from .store import Store
 
@@ -12,11 +13,14 @@ _probe_lock = Lock()
 
 
 def review_tool_probe(settings: Settings, store: Store, body: dict) -> dict:
-    if (not isinstance(body, dict) or set(body) != {"model", "confirmed"}
+    if (not isinstance(body, dict) or set(body) != {"model", "confirmed", "scope"}
             or body.get("confirmed") is not True or not _valid_model_id(body.get("model"))):
         raise ValueError("An exact model and explicit probe confirmation are required")
     if settings.provider != "omniroute" or settings.mode != "FREE" or settings.allow_paid is not False:
         raise ValueError("Tool probes require the configured gateway in Strict Free mode with paid use disabled")
+    scope = gateway_probe_scope(settings)
+    if scope is None or body.get("scope") != scope:
+        raise ValueError("The configured gateway changed. Refresh models and review the destination again")
     if not _probe_lock.acquire(blocking=False):
         raise ValueError("Another model probe is already running")
     try:

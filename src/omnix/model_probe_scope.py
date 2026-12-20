@@ -18,3 +18,14 @@ def gateway_probe_scope(settings):
         return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode("utf-8")).hexdigest()
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+def gateway_probe_label(settings):
+    """Show the destination origin without exposing credentials, query or path."""
+    if gateway_probe_scope(settings) is None:
+        return None
+    parsed = urlsplit(getattr(settings, "base_url", "") or "http://127.0.0.1:20128/v1")
+    host = parsed.hostname
+    host = f"[{host}]" if ":" in host else host
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return f"{parsed.scheme}://{host}:{port}"

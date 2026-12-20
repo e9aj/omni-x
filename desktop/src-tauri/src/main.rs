@@ -1424,11 +1424,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_model_tool_probe(model: String, confirmed: bool) state {
-        if !confirmed || model.trim() != model || model.is_empty() || model.len() > 200 {
+    backend_model_tool_probe(model: String, scope: String, confirmed: bool) state {
+        if !confirmed || model.trim() != model || model.is_empty() || model.len() > 200
+            || scope.len() != 64 || !scope.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
             return Err("A confirmed exact model is required".into());
         }
-        request(&state, "POST", "/v1/models/tool-probe", Some(json!({"model": model, "confirmed": true})))
+        request(&state, "POST", "/v1/models/tool-probe", Some(json!({"model": model, "scope": scope, "confirmed": true})))
     }
 }
 

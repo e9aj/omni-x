@@ -7736,7 +7736,7 @@ export function App() {
                   {item.attachment && item.dispatch_state === "pending" && <Suspense fallback={<span role="status">Loading attachment review…</span>}>
                     <QueueAttachmentReview sessionId={sessionId} item={item} disabled={running || sessionLoading || !status.connected} onLoad={() => void loadQueuedMessage(item)} />
                   </Suspense>}
-                  {index === 0 && item.dispatch_state === "review" && (!item.attachment || isQueuedTextFile(item.attachment)) && <Suspense fallback={<span role="status">Loading saved exchange review…</span>}>
+                  {index === 0 && item.dispatch_state === "review" && <Suspense fallback={<span role="status">Loading saved exchange review…</span>}>
                     <QueueSendReconciliation sessionId={sessionId} id={item.id} disabled={running || sessionLoading || !status.connected}
                       onReconciled={() => { stopQueueContinuation(); void refreshQueuedMessages(); }} />
                   </Suspense>}

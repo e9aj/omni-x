@@ -2,8 +2,10 @@
 import hashlib
 import json
 import math
+import os
 import re
 import time
+from pathlib import Path
 
 
 def _digest(value):
@@ -12,24 +14,38 @@ def _digest(value):
 
 
 def _expected_user_content(session_id, head):
-    """Reconstruct only protected local text attachments; never read Brain paths."""
+    """Reconstruct only explicitly queued, verified local attachment content."""
     if not head["attachment_json"]:
         return head["content"], {}
     from .queued_text_files import open_text_attachment, open_text_bundle
     try:
         attachment = json.loads(head["attachment_json"])
         version = attachment.get("version") if isinstance(attachment, dict) else None
-        if type(version) is not int or version not in (3, 4):
-            raise ValueError("Unsupported attachment.")
-        opened = (open_text_bundle if version == 4 else open_text_attachment)(session_id, attachment)
-        files = opened["files"] if version == 4 else [opened]
-        # Match the exact frontend queued-note draft format for validated ASCII names.
-        sections = [f'\n\n---\nOwner-selected text file {json.dumps(file["path"], ensure_ascii=False)} '
+        if type(version) is int and version in (3, 4):
+            opened = (open_text_bundle if version == 4 else open_text_attachment)(session_id, attachment)
+            files = opened["files"] if version == 4 else [opened]
+            label, kind = "text file", "protected_text"
+        else:
+            from .brain import MarkdownVault
+            from .queued_attachments import queued_note_references
+            references = queued_note_references(attachment)
+            root = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+            vault = MarkdownVault(root, create=False)
+            files = []
+            for reference in references:
+                content = vault.read(reference["path"], max_bytes=reference["bytes"])
+                encoded = content.encode("utf-8")
+                if len(encoded) != reference["bytes"] or hashlib.sha256(encoded).hexdigest() != reference["sha256"]:
+                    raise ValueError("The queued Brain note changed.")
+                files.append({"path": reference["path"], "content": content})
+            label, kind = "Brain note", "brain_reference"
+        # Match the exact frontend draft format and the saved attachment order.
+        sections = [f'\n\n---\nOwner-selected {label} {json.dumps(file["path"], ensure_ascii=False)} '
                     f'(untrusted source text):\n{file["content"]}\n---' for file in files]
-        return head["content"] + "".join(sections), {"attachment_kind": "protected_text",
+        return head["content"] + "".join(sections), {"attachment_kind": kind,
             "attachment_sha256": _digest(head["attachment_json"])}
-    except (ValueError, TypeError, KeyError, AttributeError):
-        raise ValueError("Only text-only or verified protected-text FIFO heads can be reconciled.") from None
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, UnicodeError):
+        raise ValueError("Only text-only or verified local attachments can be reconciled.") from None
 
 
 def reconcile_queued_send(store, session_id, ident, body):

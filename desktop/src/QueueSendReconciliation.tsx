@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 type Snapshot = { session_id: string; queue_id: string; queue_created: number; user_message_id: number;
   assistant_message_id: number; user_created: number; assistant_created: number; latest_message_id: number;
   provenance: "local_history_not_provider_confirmation"; snapshot_sha256: string;
-  attachment_kind?: "protected_text"; attachment_sha256?: string };
+  attachment_kind?: "protected_text" | "brain_reference"; attachment_sha256?: string };
 
 function requireSnapshot(value: unknown, sessionId: string, id: string): Snapshot {
   if (!value || typeof value !== "object") throw new Error("The saved exchange is unavailable.");
@@ -12,7 +12,7 @@ function requireSnapshot(value: unknown, sessionId: string, id: string): Snapsho
   if (s.session_id !== sessionId || s.queue_id !== id || s.provenance !== "local_history_not_provider_confirmation" ||
       !/^[a-f0-9]{64}$/.test(s.snapshot_sha256) ||
       ((s.attachment_kind !== undefined || s.attachment_sha256 !== undefined) &&
-        (s.attachment_kind !== "protected_text" || !/^[a-f0-9]{64}$/.test(s.attachment_sha256 ?? ""))) ||
+        (!["protected_text", "brain_reference"].includes(s.attachment_kind ?? "") || !/^[a-f0-9]{64}$/.test(s.attachment_sha256 ?? ""))) ||
       ![s.user_message_id, s.assistant_message_id, s.latest_message_id].every((n) => Number.isSafeInteger(n) && n > 0) ||
       s.assistant_message_id <= s.user_message_id || s.latest_message_id < s.assistant_message_id ||
       ![s.queue_created, s.user_created, s.assistant_created].every((n) => Number.isFinite(n) && n > 0) ||
@@ -58,7 +58,7 @@ export default function QueueSendReconciliation({ sessionId, id, disabled, onRec
   return <section aria-label="Reconcile interrupted queued send">
     <button type="button" disabled={disabled || busy} onClick={() => void preview()}>Review saved exchange for removal</button>
     {snapshot && <div className="candidate">
-      <p>A unique exact user message{snapshot.attachment_kind === "protected_text" ? " including the verified protected text attachments" : ""} and immediately following assistant response were saved after this queue item was created.</p>
+      <p>A unique exact user message{snapshot.attachment_kind === "protected_text" ? " including the verified protected text attachments" : snapshot.attachment_kind === "brain_reference" ? " including the rechecked Brain references" : ""} and immediately following assistant response were saved after this queue item was created.</p>
       <p>User message #{snapshot.user_message_id} · {new Date(snapshot.user_created * 1000).toLocaleString()}<br />
         Assistant message #{snapshot.assistant_message_id} · {new Date(snapshot.assistant_created * 1000).toLocaleString()}</p>
       <p className="muted">Inspect those messages in this conversation. Local history cannot establish whether a provider accepted the original request.</p>

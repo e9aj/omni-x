@@ -156,3 +156,63 @@ def test_protected_attachment_reconciliation_binds_full_draft_and_ciphertext(tmp
         assert not store.queued_messages(session) and len(store.messages(session)) == 4
     finally:
         store.db.close()
+
+
+@pytest.mark.parametrize("bundle", [False, True])
+def test_brain_reference_reconciliation_rechecks_selected_notes_without_writing_vault(tmp_path, monkeypatch, bundle):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
+    notes = [("first.md", "Synthetic α note\r\nline"), ("second.md", "Second local note")]
+    for name, content in notes:
+        (vault / name).write_bytes(content.encode())
+    refs = [{"path": name, "sha256": hashlib.sha256(content.encode()).hexdigest(), "bytes": len(content.encode())}
+            for name, content in (notes if bundle else notes[:1])]
+    attachment = {"version": 2, "notes": refs} if bundle else refs[0]
+    store = Store(tmp_path / "brain-queue.sqlite")
+    try:
+        session = store.new_session("Fixture")
+        item = store.add_queued_message(session, "Review", attachment)
+        store.claim_queued_message(session, item["id"], "Review")
+        store.mark_queued_message_for_review(session, item["id"])
+        draft = "Review" + "".join(f'\n\n---\nOwner-selected Brain note {json.dumps(name, ensure_ascii=False)} '
+            f'(untrusted source text):\n{content}\n---' for name, content in (notes if bundle else notes[:1]))
+        store.add_message(session, "user", draft)
+        store.add_message(session, "assistant", "Synthetic response")
+        with store.db:
+            store.db.execute("UPDATE messages SET created=? WHERE session_id=?", (item["created"] + 1, session))
+        preview = lambda: reconcile_queued_send(store, session, item["id"], {"action": "preview"})["snapshot"]
+        snapshot = preview()
+        assert snapshot["attachment_kind"] == "brain_reference" and "Synthetic" not in json.dumps(snapshot)
+        assert sorted(p.name for p in vault.iterdir()) == ["first.md", "second.md"]
+        body = {"action": "confirm", "confirmed": True, "snapshot_sha256": snapshot["snapshot_sha256"]}
+        (vault / "first.md").write_text("Changed", encoding="utf-8")
+        with pytest.raises(ValueError, match="verified"):
+            reconcile_queued_send(store, session, item["id"], body)
+        (vault / "first.md").write_bytes(notes[0][1].encode())
+        assert reconcile_queued_send(store, session, item["id"], body)["removed"]
+        assert not store.queued_messages(session) and len(store.messages(session)) == 2
+    finally:
+        store.db.close()
+
+
+def test_brain_reference_reconciliation_rejects_escape_and_missing_vault(tmp_path, monkeypatch):
+    vault = tmp_path / "missing-vault"
+    monkeypatch.setenv("OMNIX_VAULT_DIR", str(vault))
+    store = Store(tmp_path / "escape.sqlite")
+    try:
+        session = store.new_session("Fixture")
+        ref = {"path": "../outside.md", "sha256": "a" * 64, "bytes": 1}
+        item = store.add_queued_message(session, "Review", ref)
+        store.claim_queued_message(session, item["id"], "Review")
+        store.mark_queued_message_for_review(session, item["id"])
+        with pytest.raises(ValueError, match="verified"):
+            reconcile_queued_send(store, session, item["id"], {"action": "preview"})
+        assert not vault.exists()
+        vault.mkdir()
+        (tmp_path / "outside.md").write_text("x", encoding="utf-8")
+        with pytest.raises(ValueError, match="verified"):
+            reconcile_queued_send(store, session, item["id"], {"action": "preview"})
+        assert not list(vault.iterdir()) and store.queued_messages(session)[0]["dispatch_state"] == "review"
+    finally:
+        store.db.close()

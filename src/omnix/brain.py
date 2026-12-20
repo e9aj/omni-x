@@ -253,10 +253,19 @@ def _reject_leaf_redirect(info: os.stat_result) -> None:
 class MarkdownVault:
     """Keep Markdown as the source of truth with strict root containment."""
 
-    def __init__(self, root: Path):
-        self.root = root.expanduser().resolve()
+    def __init__(self, root: Path, *, create: bool = True):
+        self.root = root.expanduser().resolve(strict=not create)
         self.attachments = self.root / "attachments"
         self.history_root = self.root / ".history"
+        if not create:
+            # Read-only callers must not create vault directories as a side effect.
+            if os.name == "nt":
+                with _windows_pin_directories(self.root, self.root, create_missing=False):
+                    pass
+            else:
+                with _posix_directory(self.root, self.root):
+                    pass
+            return
         if os.name == "nt":
             with _windows_pin_directories(self.root, self.attachments, self.history_root):
                 pass
@@ -298,18 +307,24 @@ class MarkdownVault:
                 notes.append({"path": path.relative_to(self.root).as_posix(), "size": metadata.st_size, "updated": metadata.st_mtime})
         return sorted(notes, key=lambda item: str(item["path"]))[:1000]
 
-    def read(self, relative: str) -> str:
+    def read(self, relative: str, *, max_bytes: int = 5_000_000) -> str:
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 5_000_000:
+            raise VaultError("Brain read limit is invalid")
         path = self._path(relative)
-        return self._read_opened(path, history=False)
+        if max_bytes == 5_000_000:
+            return self._read_opened(path, history=False)
+        return self._read_opened(path, history=False, max_bytes=max_bytes)
 
-    def _read_opened(self, path: Path, *, history: bool) -> str:
+    def _read_opened(self, path: Path, *, history: bool, max_bytes: int = 5_000_000) -> str:
         """Read only a bounded regular file whose opened handle stays in the vault."""
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 5_000_000:
+            raise VaultError("Brain read limit is invalid")
         if os.name == "nt":
             _reject_windows_devices(path)
         # Keep every Windows ancestor open without delete sharing for the full
         # handle verification and read. The final file handle alone prevents
         # leaf replacement, but does not prevent its parent from being moved.
-        pinned = _windows_pin_directories(self.root, path.parent) if os.name == "nt" else nullcontext()
+        pinned = _windows_pin_directories(self.root, path.parent, create_missing=False) if os.name == "nt" else nullcontext()
         with pinned:
             fd = (_windows_open_pinned_regular_file(path) if os.name == "nt"
                   else _open_posix_beneath(path, self.root))
@@ -319,9 +334,10 @@ class MarkdownVault:
                     opened = _windows_final_path(source)
                     if opened != path or not opened.is_relative_to(self.root) or (history and opened.parent != self.history_root) or (not history and opened.is_relative_to(self.history_root)):
                         raise VaultError("opened Brain file is outside its permitted directory")
-                content = source.read(5_000_001)
-        if len(content) > 5_000_000:
-            raise VaultError("Brain file exceeds the 5 MB read limit")
+                content = source.read(max_bytes + 1)
+        if len(content) > max_bytes:
+            raise VaultError("Brain file exceeds the 5 MB read limit" if max_bytes == 5_000_000
+                             else "Brain file exceeds the read limit")
         return content.decode("utf-8")
 
     def write(self, relative: str, content: str) -> str:

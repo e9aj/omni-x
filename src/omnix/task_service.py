@@ -1719,6 +1719,8 @@ class TaskService:
         policy = json.loads(row.get("policy_json") or "{}")
         effective = self._job_settings(row)
         trial = "workforce_trial" in policy
+        corroboration = "workforce_corroboration" in policy
+        evaluation = trial or corroboration
         goal_retry = "goal_check_retry" in policy
         if goal_retry:
             from .goal_check_retry import validate_retry_job
@@ -1728,6 +1730,10 @@ class TaskService:
         if trial:
             from .workforce_trial import validate_trial_job
             validate_trial_job(self, row, effective)
+        if corroboration:
+            from .workforce_corroboration import validate_corroboration_job
+            validate_corroboration_job(self, row, effective)
+        if evaluation:
             effective = replace(effective, max_steps=1, retry_limit=0,
                                 output_token_budget=min(effective.output_token_budget, 512))
         knowledge_text = None
@@ -1776,14 +1782,16 @@ class TaskService:
             runtime = AgentRuntime(effective, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
-                                   strict_model=trial or goal_retry or bool(policy.get("specialist_model")),
-                                   delegate_handler=None if trial or goal_retry else lambda **args: self._delegate_for_job(job_id, cancel, **args),
+                                   strict_model=evaluation or goal_retry or bool(policy.get("specialist_model")),
+                                   delegate_handler=None if evaluation or goal_retry else lambda **args: self._delegate_for_job(job_id, cancel, **args),
                                    allowed_tools=[] if goal_retry else policy.get("specialist_tools"),
-                                   **({"evaluation_mode": True} if trial or goal_retry else {}))
+                                   **({"evaluation_mode": True} if evaluation or goal_retry else {}))
             def current_settings():
                 current = self._job_settings(row)
                 if trial:
                     validate_trial_job(self, row, current)
+                if corroboration:
+                    validate_corroboration_job(self, row, current)
                 if goal_retry:
                     validate_retry_job(self, row, current)
                 if "reviewed_workforce_knowledge" in policy:
@@ -1802,7 +1810,7 @@ class TaskService:
                     raise RuntimeError("delegated child completed without a verified tool result")
             return result, session_id
         finally:
-            if trial and "runtime" in locals() and getattr(runtime, "last_task_id", None):
+            if evaluation and "runtime" in locals() and getattr(runtime, "last_task_id", None):
                 self.store.event(job_id, "workforce_trial_runtime_task", runtime.last_task_id)
             runtime_store.db.close()
 

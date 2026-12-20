@@ -19,7 +19,7 @@ def _observed_tradeoffs(summary):
     return result
 
 
-def trial_approval_review(store, proposal):
+def trial_approval_review(store, proposal, *, include_corroboration=True):
     """Return a metadata-only current binding, or None when no active trial exists."""
     from .workforce_trial import _hash, _summarise_receipt, _trial_prompts
 
@@ -70,8 +70,26 @@ def trial_approval_review(store, proposal):
     # Keeping the historical binding stable preserves applied trial history.
     measurements = {side: {key: summary["sides"][side][key] for key in ("duration_seconds", "reported_tokens")}
                     for side in ("baseline", "candidate")}
-    return binding | {"review_sha256": digest(binding), "observed_tradeoffs": _observed_tradeoffs(summary),
-                      "measurements": measurements}
+    tradeoffs = _observed_tradeoffs(summary)
+    result = binding | {"review_sha256": digest(binding), "observed_tradeoffs": tradeoffs,
+                        "measurements": measurements}
+    if include_corroboration:
+        from .workforce_corroboration import corroboration_binding
+        extra = corroboration_binding(store, proposal, result)
+        if extra:
+            result["corroboration"] = extra
+            result["review_sha256"] = digest([binding, extra])
+            if extra["state"] == "rated":
+                ratings = extra["ratings"]
+                before, after = (extra["measurements"][side] for side in ("baseline", "candidate"))
+                additional = set()
+                if ratings["candidate"] < ratings["baseline"]:
+                    additional.add("quality")
+                for field, category in (("duration_seconds", "duration"), ("reported_tokens", "tokens")):
+                    if before[field] is not None and after[field] is not None and after[field] > before[field]:
+                        additional.add(category)
+                result["observed_tradeoffs"] = [t for t in ("quality", "duration", "tokens") if t in set(tradeoffs) | additional]
+    return result
 
 
 def validate_applied_trial_binding(store, proposal):

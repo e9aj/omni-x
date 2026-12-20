@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { WorkforceTrialRatingCorrection } from "./WorkforceTrialRatingCorrection";
 import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
 import { WorkforceTrialResultDifference } from "./WorkforceTrialResultDifference";
+import { WorkforceCorroboration } from "./WorkforceCorroboration";
 
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
@@ -18,7 +19,8 @@ type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, 
 type Tradeoff = "quality" | "duration" | "tokens";
 type Approval = { review: { review_sha256: string; evidence_sha256: string; trial_id: string;
   ratings: Record<Side, number>; observed_tradeoffs: Tradeoff[];
-  measurements: Record<Side, Pick<Measurement, "duration_seconds" | "reported_tokens">> }; results: Record<Side, string> };
+  measurements: Record<Side, Pick<Measurement, "duration_seconds" | "reported_tokens">>;
+  corroboration?: { state: "rated" | "retired"; ratings?: Record<Side, number> } }; results: Record<Side, string> };
 const sides: Side[] = ["baseline", "candidate"];
 const tradeoffs: Tradeoff[] = ["quality", "duration", "tokens"];
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -176,6 +178,9 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
           <td>{approval.review.measurements[s].duration_seconds?.toFixed(2) ?? "Unavailable"} s</td>
           <td>{approval.review.measurements[s].reported_tokens ?? "Unavailable"}</td></tr>)}</tbody></table>
       <p>One case provides an observation. Timing can vary between runs.</p>
+      {approval.review.corroboration && <p>Second case: {approval.review.corroboration.state}
+        {approval.review.corroboration.ratings && ` · source ${approval.review.corroboration.ratings.baseline}/5 · proposed ${approval.review.corroboration.ratings.candidate}/5`}.
+        Review the separate corroboration panel for its evidence.</p>}
       {approval.review.observed_tradeoffs.map(t => <label key={t}><input type="checkbox"
         checked={acknowledged.includes(t)} disabled={busy} onChange={e => setAcknowledged(old =>
           e.target.checked ? [...old, t] : old.filter(item => item !== t))} />
@@ -187,6 +192,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <button type="button" disabled={busy || !approvalConfirmed || !approval.review.observed_tradeoffs.every(t => acknowledged.includes(t))} onClick={() => void run(approve)}>Approve proposal</button>
       <button type="button" disabled={busy} onClick={() => { setApproval(undefined); setApprovalConfirmed(false); setAcknowledged([]); }}>Cancel approval</button>
     </section>}
+    {status?.state === "rated" && <WorkforceCorroboration proposalId={proposalId} />}
     {retirement && <section aria-label="Confirm trial retirement">
       <p>Retire this incomplete or superseded trial? Its results and usage remain recorded. No new requests will start.</p>
       {sides.map(side => <p key={side}>{side} · {retirement.summary.sides?.[side].state} · {retirement.summary.sides?.[side].reported_tokens ?? "unknown"} reported tokens</p>)}

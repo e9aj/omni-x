@@ -213,6 +213,9 @@ def workforce_trial(service, ident, body):
     if not isinstance(body, dict):
         raise ValueError("Invalid trial request")
     action = body.get("action")
+    if isinstance(action, str) and action.startswith("corroboration_"):
+        from .workforce_corroboration import workforce_corroboration
+        return workforce_corroboration(service, ident, body | {"action": action.removeprefix("corroboration_")})
     if action == "preview" and set(body) == {"action", "test_case"}:
         with service.store._lock:
             attempts, active, _ = lineage(service.store, ident)

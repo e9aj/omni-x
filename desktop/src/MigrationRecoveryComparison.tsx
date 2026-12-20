@@ -7,10 +7,12 @@ import { parseLocatedConversation, type MigrationLocatedConversation } from "./m
 import { compareMigrationExcerptRecovery } from "./migration-excerpt-recovery";
 import MigrationRedactedRecovery from "./MigrationRedactedRecovery";
 import MigrationAlternateRecovery, { type MigrationAlternateRecoveryRequest } from "./MigrationAlternateRecovery";
+import type { MigrationSelectionAlternateRequest } from "./migration-selection-alternate-recovery";
 
-export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover }: {
+export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover, onRecoverSelection }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
   onRecover: (request: MigrationAlternateRecoveryRequest) => Promise<boolean>;
+  onRecoverSelection: (request: MigrationSelectionAlternateRequest) => Promise<boolean>;
 }) {
   const [result, setResult] = useState<Comparison>();
   const [busy, setBusy] = useState(false);
@@ -76,6 +78,8 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       <label>Existing Brain note<textarea className="document-preview" readOnly value={result.existing} /></label>
       {!note.excerpt && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}:${selectedId}`}
         context={{ note, existingSha256, sourcePath, sourceSha256, conversationId: selectedId }} disabled={disabled || busy} onRecover={onRecover} />}
+      {note.excerpt && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}`} selectionLabel="selected excerpts"
+        context={{ kind: "excerpt" as const, note, existingSha256, sourcePath, sourceSha256 }} disabled={disabled || busy} onRecover={onRecoverSelection} />}
       <button type="button" onClick={() => { setResult(undefined); setNotice("Comparison cleared from this view."); }}>Clear comparison</button>
     </>}
     {notice && <p role="status">{notice}</p>}

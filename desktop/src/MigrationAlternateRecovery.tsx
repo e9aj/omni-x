@@ -7,9 +7,9 @@ export type MigrationAlternateRecoveryRequest = {
   conversationId: string; destination: string;
 };
 
-export default function MigrationAlternateRecovery({ context, disabled, onRecover }: {
-  context: Omit<MigrationAlternateRecoveryRequest, "destination">; disabled: boolean;
-  onRecover: (request: MigrationAlternateRecoveryRequest) => Promise<boolean>;
+export default function MigrationAlternateRecovery<T extends { note: UnconfirmedMigrationNote }>({ context, disabled, onRecover, selectionLabel = "full conversation" }: {
+  context: T; disabled: boolean; selectionLabel?: string;
+  onRecover: (request: T & { destination: string }) => Promise<boolean>;
 }) {
   const [path, setPath] = useState("");
   const [reviewed, setReviewed] = useState("");
@@ -23,13 +23,13 @@ export default function MigrationAlternateRecovery({ context, disabled, onRecove
       setReviewed(destination); setNotice("Review the destination and original text above before confirming.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Choose a valid new destination."); }
   }
-  return <section className="candidate" aria-label="Recover full conversation to a new note">
+  return <section className="candidate" aria-label={`Recover ${selectionLabel} to a new note`}>
     <h5>Recover to a new Brain note</h5>
-    <p>The existing note and its recovery lock remain unchanged. The exact original reviewed text above can be created at a different, unused path.</p>
+    <p>The existing note and its recovery lock remain unchanged. The exact original reviewed {selectionLabel} above can be created at a different, unused path.</p>
     <label>New Brain note path<input value={path} maxLength={400} disabled={disabled || busy} placeholder="imports/recovered.md"
       onChange={(event) => { setPath(event.target.value); setReviewed(""); setNotice(""); }} /></label>
     {!reviewed ? <button type="button" disabled={disabled || busy || !path.trim()} onClick={review}>Review new destination</button> : <>
-      <p role="status">Create the reviewed full conversation at {reviewed}. No existing note will be overwritten.</p>
+      <p role="status">Create the reviewed {selectionLabel} at {reviewed}. No existing note will be overwritten.</p>
       <button type="button" disabled={disabled || busy} onClick={() => {
         if (disabled || busy || reviewed !== path.trim()) return;
         setBusy(true);

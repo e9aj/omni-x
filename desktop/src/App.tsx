@@ -4436,6 +4436,71 @@ export function App() {
       return false;
     } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
+  async function recoverReviewedMigrationSelectionToNewNote(request: import("./migration-selection-alternate-recovery").MigrationSelectionAlternateRequest): Promise<boolean> {
+    const { note, existingSha256, sourcePath, sourceSha256, destination, kind } = request;
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue ||
+        !migrationSourceVerified || sourcePath !== migrationPath.trim() || sourceSha256 !== migrationSourceHash ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes) ||
+        !migrationUnconfirmedNotes.some((entry) => migrationTools!.migrationRecoveryMatches([entry], [note]))) return false;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let pending: UnconfirmedMigrationNote | undefined;
+    try {
+      const { recoverMigrationSelectionToNewDestination } = await import("./migration-selection-alternate-recovery");
+      const fragments = kind === "fragment" ? await import("./migration-fragment-recovery") : undefined;
+      const record = fragments?.findFragmentRecovery(localStorage, note);
+      const current = () => {
+        const latest = migrationRedactedContext.current;
+        if (!latest.verified || latest.issue || latest.path !== sourcePath || latest.hash !== sourceSha256) return false;
+        try {
+          const durable = migrationTools!.readMigrationRecovery(localStorage);
+          return durable.some((entry) => migrationTools!.migrationRecoveryMatches([entry], [note])) &&
+            (!fragments || JSON.stringify(fragments.findFragmentRecovery(localStorage, note)) === JSON.stringify(record));
+        } catch { return false; }
+      };
+      const size = await recoverMigrationSelectionToNewDestination({ ...request, fragmentRecord: record, isCurrent: current,
+        readList: (path, offset) => invoke("backend_brain_import_conversations", { path, offset }),
+        inspect: (path, id, sha256) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 }),
+        readFragment: (path, id, sha256, index, offset) => invoke("backend_brain_inspect_message_fragment", { path, conversationId: id, sourceSha256: sha256, index, offset }),
+        read: (path) => invoke("backend_brain_note", { path }),
+        journal: (entry, fragment) => {
+          try {
+            if (fragments && fragment) fragments.recordFragmentRecovery(localStorage, entry, fragment, migrationUnconfirmedNotes);
+            journalMigrationNotes([entry]);
+            pending = entry;
+          } catch {
+            if (fragments) { try { fragments.forgetFragmentRecovery(localStorage, entry); } catch { /* The ordinary journal remains authoritative. */ } }
+            setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+            throw new Error("Recovery could not be saved. No create was attempted.");
+          }
+        },
+        create: (id, entry, fragment) => {
+          if (fragment) return invoke("backend_brain_import_message_fragment", { path: sourcePath, conversationId: id,
+            sourceSha256, index: fragment.fragment.index, offset: fragment.fragment.offset, start: fragment.start,
+            end: fragment.end, noteSha256: entry.content_sha256, destination });
+          const ranges = entry.excerpt!.ranges;
+          return invoke("backend_brain_import_conversation_excerpt", { path: sourcePath, conversationId: id, sourceSha256,
+            start: ranges[0].start, end: ranges[0].end, ranges: ranges.length > 1 ? ranges : null,
+            noteSha256: entry.content_sha256, destination });
+        },
+        settle: (entry) => {
+          try { settleMigrationNotes([entry.path], [...migrationUnconfirmedNotes, entry]); }
+          catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("The new note remains locked until recovery can be checked."); }
+          if (fragments) { try { fragments.forgetFragmentRecovery(localStorage, entry); } catch { /* Orphan metadata cannot unlock a note. */ } }
+        },
+      });
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+      setMigrationImportedPath(destination);
+      setMigrationRecoveryReview(undefined);
+      setMigrationStatus(`Created and verified ${destination}. The original note and its recovery lock remain unchanged.`);
+      void refreshBrainGraph().catch(() => undefined);
+      return true;
+    } catch (error) {
+      setMigrationStatus(pending ? `The new create could not be confirmed: ${String(error)} Check its recovery lock before retrying.` : `Recovery was not started: ${String(error)}`);
+      return false;
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     if (!selected || !migrationFullReview || migrationBusy || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationFullReview.source_sha256)) return;
@@ -7821,6 +7886,7 @@ export function App() {
   migrationRecoveryReview,
   keepReviewedDifferentMigrationNote,
   recoverReviewedMigrationToNewNote,
+  recoverReviewedMigrationSelectionToNewNote,
   setMigrationRecoveryReview,
   migrationSelectionPlan,
   migrationPlanIssue,

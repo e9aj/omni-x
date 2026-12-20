@@ -4,10 +4,13 @@ import type { UnconfirmedMigrationNote } from "./migration-recovery";
 import type { MigrationRecoveryComparison } from "./migration-recovery-comparison";
 import { compareFragmentRecovery, discardUnreadableFragmentRecovery, findFragmentRecovery } from "./migration-fragment-recovery";
 import MigrationDifferenceReview from "./MigrationDifferenceReview";
+import MigrationAlternateRecovery from "./MigrationAlternateRecovery";
+import type { MigrationSelectionAlternateRequest } from "./migration-selection-alternate-recovery";
 
-export default function MigrationFragmentRecovery({ note, existingSha256, sourcePath, sourceSha256, disabled, children }: {
+export default function MigrationFragmentRecovery({ note, existingSha256, sourcePath, sourceSha256, disabled, children, onRecover }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string;
   disabled: boolean; children: ReactNode;
+  onRecover: (request: MigrationSelectionAlternateRequest) => Promise<boolean>;
 }) {
   const [result, setResult] = useState<MigrationRecoveryComparison>();
   const [busy, setBusy] = useState(false);
@@ -58,6 +61,8 @@ export default function MigrationFragmentRecovery({ note, existingSha256, source
     {result && <><MigrationDifferenceReview key={result.existingSha256} original={result.expected} existing={result.existing} />
       <label>Original reviewed passage<textarea className="document-preview" readOnly value={result.expected} /></label>
       <label>Existing Brain note<textarea className="document-preview" readOnly value={result.existing} /></label>
+      <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}`} selectionLabel="selected passage"
+        context={{ kind: "fragment" as const, note, existingSha256, sourcePath, sourceSha256 }} disabled={disabled || busy} onRecover={onRecover} />
       <button type="button" onClick={() => { setResult(undefined); setNotice("Comparison cleared."); }}>Clear comparison</button></>}
     {notice && <p role="status">{notice}</p>}
   </section>;

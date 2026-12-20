@@ -34,6 +34,49 @@ def _read_image(path: Path) -> bytes:
     return data
 
 
+def prepare_worker_comparison(bundle: Path, environment: dict[str, str]) -> None:
+    """Use only the owned diagnostic copy, with exact verified PE transformations.
+
+    These images have invalidated signatures and are never product runtimes.
+    The original copied bundle remains unchanged as an independent control.
+    """
+    if (environment.get("GITHUB_ACTIONS") != "true" or environment.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or environment.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") != "1" or not environment.get("RUNNER_TEMP")
+            or bundle.name != "manifest-bundle"):
+        raise ValueError("hosted disposable bundle required")
+    root = bundle.parent
+    identity = root.name.removeprefix("omnix-cpython-experiment-")
+    _root_in_temp(root, Path(environment["RUNNER_TEMP"]), identity)
+    marker = root / ".omnix-owned-experiment"
+    original = root / "bundle" / "_internal"
+    internal = bundle / "_internal"
+    for directory in (root, bundle, internal, original.parent, original):
+        _checked(directory)
+        if directory.resolve(strict=True) != directory:
+            raise ValueError("redirected diagnostic bundle")
+    _checked(marker)
+    with marker.open("rb") as stream:
+        if stream.read(33) != identity.encode("ascii"):
+            raise ValueError("invalid diagnostic ownership marker")
+    for name in ("python313.dll", "_socket.pyd"):
+        _checked(original / name)
+        _checked(internal / name)
+    core = _read_image(original / "python313.dll")
+    socket = _read_image(original / "_socket.pyd")
+    if (_read_image(internal / "python313.dll") != without_manifest_resource(core)
+            or _read_image(internal / "_socket.pyd") != socket
+            or _read_image(internal / "omnix-lpac-socket-control.pyd") != socket
+            or _read_image(internal / "omnix-lpac-socket-no-manifest.pyd") != without_manifest_resource(socket)):
+        raise ValueError("diagnostic image comparison failed")
+    stripped = without_manifest_resource(socket)
+    # Only the independently owned diagnostic copy is replaced.
+    (internal / "_socket.pyd").unlink()
+    with (internal / "_socket.pyd").open("xb") as output:
+        output.write(stripped)
+    if _read_image(internal / "_socket.pyd") != stripped or _read_image(original / "_socket.pyd") != socket:
+        raise ValueError("diagnostic image verification failed")
+
+
 def prepare_disposable_images(bundle: Path, environment: dict[str, str]) -> bool:
     """Prepare only the caller's newly copied diagnostic bundle, never the source."""
     if (environment.get("GITHUB_ACTIONS") != "true" or environment.get("RUNNER_ENVIRONMENT") != "github-hosted"

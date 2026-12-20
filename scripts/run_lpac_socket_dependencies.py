@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -10,12 +11,54 @@ import uuid
 
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
-    from .check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
-    from .check_lpac_socket_manifest import check_socket_manifest
+    from .check_lpac_experimental_core import (check_protected_workers, check_socket_dependencies,
+                                               check_socket_extension, check_worker_matrix)
+    from .check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison
 except ImportError:  # Direct hosted script invocation.
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment, _checked
-    from check_lpac_experimental_core import check_socket_dependencies, check_socket_extension
-    from check_lpac_socket_manifest import check_socket_manifest
+    from check_lpac_experimental_core import (check_protected_workers, check_socket_dependencies,
+                                              check_socket_extension, check_worker_matrix)
+    from check_lpac_socket_manifest import check_socket_manifest, prepare_worker_comparison
+
+
+def check_manifest_free_workers(bundle: Path, environment: dict[str, str]) -> bool:
+    """Run exact synthetic worker checks only after verifying the disposable images."""
+    prepare_worker_comparison(bundle, environment)
+    root = environment.get("SystemRoot") or environment.get("SYSTEMROOT")
+    if not root:
+        raise ValueError("host control unavailable")
+    host_env = {"SystemRoot": root, "WINDIR": root, "PATH": str(Path(root) / "System32")}
+    source = 'password = "synthetic-placeholder"\n'
+    controls = (
+        ("provider", "--provider-worker", {"parent_pid": 0},
+         {"type": "error", "error": "Provider worker parent is unavailable"}, 1),
+        ("guardian", "--guardian-secret-worker", {"version": 1, "kind": "python_secret_candidates", "source": source},
+         {"version": 1, "sha256": hashlib.sha256(source.encode()).hexdigest(), "line_count": 1, "lines": [1]}, 0),
+    )
+    for kind, argument, request, expected, code in controls:
+        result = subprocess.run([str(bundle / "omnix-backend.exe"), argument],
+                                input=json.dumps(request).encode() + b"\n", env=host_env,
+                                capture_output=True, timeout=30, check=False)
+        try:
+            from .check_packaged_lpac_protocol_boundaries import _unique_response_fields
+        except ImportError:
+            from check_packaged_lpac_protocol_boundaries import _unique_response_fields
+        try:
+            valid = (result.returncode == code and len(result.stdout) <= 4096 and len(result.stderr) <= 4096
+                     and json.loads(result.stdout, object_pairs_hook=_unique_response_fields) == expected)
+        except (ValueError, UnicodeError):
+            valid = False
+        if not valid:
+            print(f"LPAC manifest-free host control: kind={kind} result=failed")
+            return False
+        print(f"LPAC manifest-free host control: kind={kind} result=passed")
+    protected = check_protected_workers(bundle, environment)
+    print(f"LPAC manifest-free protected workers: result={protected}")
+    if protected != "passed":
+        return False
+    matrix = check_worker_matrix(bundle, environment)
+    print(f"LPAC manifest-free worker matrix: result={'passed' if matrix else 'failed'}")
+    return matrix
 
 
 def copy_bundle(source: Path, destination: Path) -> None:
@@ -88,7 +131,8 @@ def main() -> int:
         manifest_bundle = root / "manifest-bundle"
         copy_bundle(Path("dist/omnix-backend").absolute(), manifest_bundle)
         manifest = check_socket_manifest(manifest_bundle, environment)
-        success = extension and dependencies and manifest
+        workers = check_manifest_free_workers(manifest_bundle, environment) if manifest else False
+        success = extension and dependencies and manifest and workers
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         print("LPAC dependency experiment: unavailable")
     finally:

@@ -1046,3 +1046,11 @@ Exact 3611c91 passed 1,915 Python tests with 56 skipped, 319 frontend tests, typ
 [Goal outlines](src/omnix/goal_objective_outline.py) provide bounded editable drafts for simple objectives; existing approval and permission checks still govern execution. [Guardian remediation queue](desktop/src/GuardianRemediationQueue.tsx) reviews loaded findings and checks the saved revision before navigation. [Paged migration recovery](desktop/src/MigrationWindowRecovery.tsx) rechecks the original export and saved note.
 
 Exact 7e7d5ce passed 1,951 Python tests with 47 skipped, 33 Rust tests with one ignored, and Clippy using compile-only bundle configuration. A clean frontend run exposed a test loader dependency error, corrected in ec4e6dd with focused tests. The new Guardian queue passed focused tests, type checking and the production build. Hosted packaged acceptance remains unverified.
+
+### 20 December 2026 — Windows differential and model review
+
+[Hosted Windows run 50579458221](https://github.com/e9aj/omni-x/actions/runs/50579458221) at d5a834c recorded the unmodified ctypes control loading on the host and returning access denied in LPAC. Its disposable manifest-free copy loaded in both contexts. Both actual packaged workers and strict smoke failed. This comparison identifies a loader dependency; it does not prove a safe production correction.
+
+The same run measured fresh-profile product/control input medians of 756/510 ms and hidden builder medians of 373/374 ms. Reused-profile medians were 631/470 ms and 337/359 ms respectively. A separate observed builder took 5,362 ms. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.
+
+[Nemotron model review](desktop/src/NemotronModelReview.tsx) links the official model card, licence and trial terms. Account pricing remains unknown and hosted inference stays disabled. Exact 370b610 passed 1,966 Python tests with 47 skipped, frontend tests/typecheck/build, 33 Rust tests with one ignored and Clippy using compile-only bundle configuration. Bandit and npm audit passed; cargo audit reported four existing unmaintained notices.

@@ -594,3 +594,9 @@ Local Bandit scanned 27,245 source lines without medium/high findings; productio
 ### 20 December 2026 — isolation and review status
 
 Production worker isolation remains High risk and restricted execution stays disabled. The fixed _ctypes manifest comparison is hosted-only, uses disposable copies and never distributes modified binaries. It cannot establish production isolation. Packaged worker boundaries and complete Windows acceptance still require exact-head evidence. Guardian queue navigation rechecks saved assessment and finding revisions and performs no security testing or remediation automatically.
+
+### 20 December 2026 — confirmed loader differential
+
+High risk remains open. [Windows run 50579458221](https://github.com/e9aj/omni-x/actions/runs/50579458221) found the original ctypes image denied in LPAC and the disposable manifest-free control loaded. The modified image is not shipped. Actual packaged workers failed, so restricted execution remains disabled. A source-built manifest-preserving comparison and full boundary verification are still required.
+
+NVIDIA trial terms limit use to evaluation and account pricing is unverified. The model review presents the separate model licence and service terms. Hosted inference and Strict Free remain blocked.

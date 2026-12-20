@@ -126,7 +126,6 @@ def main() -> None:
     isolated_copy = copies[1][1]
     verify_archive(isolated_copy / "omnix-isolated-worker.exe")
     host_load_control(args.destination / "_internal" / "python313.dll")
-    backend_ok = check_packaged_backend(args.destination)
     env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(args.destination), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     # Run both even when the legacy full-backend controls fail.
@@ -138,6 +137,7 @@ def main() -> None:
     previous = os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC")
     try:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
+        backend_ok = check_packaged_backend(args.destination)
         isolated_ok = True
         for stage, check in (
             ("candidate", lambda: check_candidate(isolated_copy, packaged=True, winsock_diagnostic=True)),

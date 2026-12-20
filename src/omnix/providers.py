@@ -257,6 +257,16 @@ class ModelClient:
                  any(key in body for key in ("tools", "tool_choice", "functions", "function_call"))))):
             raise ProviderError("Local Nemotron transport requires its approved loopback endpoint without credentials")
 
+    def _refresh_strict_free_gateway(self) -> None:
+        """Recheck the configured gateway's catalogue immediately before inference."""
+        if self.provider.name != "omniroute" or self.settings.mode != "FREE":
+            return
+        from .discovery import selected_free_models
+        try:
+            selected_free_models(self.settings, self.settings.model)
+        except (ValueError, OSError):
+            raise ProviderError("Strict Free gateway model could not be verified; no request was sent") from None
+
     def _require_local_nemotron_model(self) -> None:
         """Check the configured local catalogue before sending conversation content."""
         if self.provider.name == "nemotron-local":
@@ -293,6 +303,7 @@ class ModelClient:
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         self._require_inference_admission()
         self._require_local_nemotron_model()
+        self._refresh_strict_free_gateway()
         result = self._post(url, body, self._auth_headers())
         if self.provider.name in {"nvidia", "nemotron-local"}:
             _nvidia_reject_tool_response(result)
@@ -335,6 +346,7 @@ class ModelClient:
         body.update(_safe_generation_parameters(parameters, provider=self.provider.name, model=self.settings.model))
         self._require_inference_admission()
         self._require_local_nemotron_model()
+        self._refresh_strict_free_gateway()
         self._require_local_nemotron_transport(url, self._auth_headers(), body)
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Accept": "text/event-stream", **self._auth_headers()}, method="POST")
         chunks: list[str] = []

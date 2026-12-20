@@ -23,4 +23,20 @@ def test_direct_strict_free_client_accepts_scoped_gateway_model(monkeypatch):
     client = ModelClient(Settings(provider="omniroute", model="fixture-free", mode="FREE",
                                   free_models=["fixture-free"]), credential_override="synthetic-fixture")
     monkeypatch.setattr(client, "_post", lambda *_: {"choices": []})
+    monkeypatch.setattr("omnix.discovery.selected_free_models", lambda _settings, _model: ["fixture-free"])
     assert client.complete([{"role": "user", "content": "fixture"}]) == {"choices": []}
+
+
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_strict_free_rechecks_gateway_before_sending_content(monkeypatch, method):
+    client = ModelClient(Settings(provider="omniroute", model="formerly-free", mode="FREE",
+                                  free_models=["formerly-free"]), credential_override="synthetic-fixture")
+
+    def changed(_settings, _model):
+        raise ValueError("not advertised as free")
+
+    monkeypatch.setattr("omnix.discovery.selected_free_models", changed)
+    monkeypatch.setattr(client, "_post", lambda *_: pytest.fail("inference sent"))
+    monkeypatch.setattr("urllib.request.build_opener", lambda *_: pytest.fail("stream sent"))
+    with pytest.raises(ProviderError, match="could not be verified"):
+        getattr(client, method)([{"role": "user", "content": "fixture"}])

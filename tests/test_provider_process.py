@@ -330,6 +330,13 @@ def test_cancel_terminates_provider_waiting_on_loopback(after_partial, streaming
     accepted, release, partial = threading.Event(), threading.Event(), threading.Event()
 
     class ProviderHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"data":[{"id":"local-free","free":true}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             accepted.set()
@@ -391,6 +398,13 @@ def test_worker_exits_when_owning_runtime_dies(tmp_path, monkeypatch):
     accepted, disconnected = threading.Event(), threading.Event()
 
     class ProviderHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"data":[{"id":"local-free","free":true}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             self.send_response(200)

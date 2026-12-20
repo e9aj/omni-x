@@ -273,26 +273,8 @@ class TaskService:
             from .goal_check_retry import retry_dispatch_policy
             retry_dispatch_policy(goal, step, settings, policy)
         checkpoint = _goal_dispatch_checkpoint(goal)
-        recovery_instruction = step.get("recovery_instruction")
-        recovery_suffix = ("\n\n" + recovery_instruction
-                           if isinstance(recovery_instruction, str) and recovery_instruction else "")
-        team = None
-        specialist_suffixes = []
-        if goal.get("workforce_id") or goal.get("workforce_revision"):
-            team = self._validated_goal_workforce(goal.get("workforce_id"), goal.get("workforce_revision"))
-            if not team:
-                raise ValueError("Goal Mode Workforce binding is incomplete")
-            context = str(team.get("shared_context", "")).strip()
-            for member in team["tasks"]:
-                suffix = f"\n\nSaved Workforce context (owner-authored):\n{context}" if context else ""
-                suffix += f"\n\nSpecialist role: {member['role']}\nSaved specialist instructions:\n{member['prompt']}"
-                specialist_suffixes.append(suffix)
-        overhead = max((len("Goal milestone:\n") + len(suffix) for suffix in specialist_suffixes), default=0)
-        available = 10000 - len(step["prompt"]) - len(recovery_suffix) - overhead
-        if available < 0:
-            raise ValueError("Goal milestone and Workforce instructions exceed the specialist prompt limit")
-        step_prompt = (step["prompt"] + self.store.goal_prior_evidence_context(goal["id"], index, available)
-                       + recovery_suffix)
+        from .goal_handoff_preview import goal_step_prompt_parts
+        step_prompt, team, specialist_suffixes, _ = goal_step_prompt_parts(self, goal, index)
         if team:
             specialists = []
             for member, suffix in zip(team["tasks"], specialist_suffixes):
@@ -562,6 +544,7 @@ class TaskService:
         settings = self.settings_provider()
         if not isinstance(settings, Settings):
             raise RuntimeError("Current task policy is unavailable")
+        from .goal_handoff_preview import goal_handoff_preview
         return {"goal_id": goal_id, "goal_state": goal["state"], "step_index": index,
                 "step_id": step.get("id") if step else None,
                 "step_state": step.get("state") if step else None,
@@ -571,7 +554,7 @@ class TaskService:
                 "token_allowance": {"limit": token.get("limit_count"), "reserved": token.get("reserved"),
                                     "reported": token.get("reported"), "unreported": token.get("unreported")},
                 "workforce": workforce,
-                "prior_evidence_issue": prior_evidence_issue,
+                "prior_evidence_issue": prior_evidence_issue, "handoff": goal_handoff_preview(self, goal),
                 "runtime_mode": settings.mode,
                 "paid_use_enabled_now": bool(goal.get("paid_authorized") and settings.allow_paid is True
                                              and settings.mode != "FREE"),

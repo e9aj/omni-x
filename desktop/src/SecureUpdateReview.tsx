@@ -3,6 +3,7 @@ import { MAX_UPDATE_ARTIFACT_BYTES, normaliseUpdateFingerprint, verifyLocalUpdat
 import { compareUpdateVersion } from "./update-version-comparison";
 import { compareVerifiedUpdates, type VerifiedUpdateRecord } from "./update-review-comparison";
 import UpdateKeyTransitionReview from "./UpdateKeyTransitionReview";
+import UpdateRollbackReview from "./UpdateRollbackReview";
 
 type FileKind = "manifest" | "signature" | "publicKey" | "artifact";
 const fileLabels: Record<FileKind, { label: string; accept: string }> = {
@@ -111,6 +112,9 @@ export default function SecureUpdateReview() {
           {comparison.conflictingVersion && <p role="alert">The same version precedence has different signed artifact bytes under the same supplied key. Ask the release owner to resolve this discrepancy.</p>}
         </>}
         <p className="muted">Both updates were verified locally. This comparison cannot establish which release is current or whether either key has been revoked.</p>
+        {reference && verifiedFingerprint && <UpdateRollbackReview
+          key={JSON.stringify([reference, result, verifiedFingerprint, installedVersion])}
+          reference={reference} candidate={{ manifest: result, fingerprint: verifiedFingerprint }} installedVersion={installedVersion} />}
       </section>}
     </div>}
     <UpdateKeyTransitionReview />

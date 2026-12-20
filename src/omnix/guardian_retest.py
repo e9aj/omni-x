@@ -53,11 +53,13 @@ def record_retest(store, assessment_id: str, finding_id: str, body: object) -> d
     with store._lock, store.db:
         store.db.execute("BEGIN IMMEDIATE")
         assessment = store.db.execute(
-            "SELECT state,targets_json FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+            "SELECT state,targets_json,authorization_expires,updated FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
         finding = store.db.execute(
             "SELECT state,target,updated FROM security_assessment_findings WHERE assessment_id=? AND id=?",
             (assessment_id, finding_id)).fetchone()
         if (not assessment or assessment["state"] not in {"authorised", "active", "paused"}
+                or not isinstance(assessment["authorization_expires"], (int, float))
+                or not math.isfinite(assessment["authorization_expires"]) or assessment["authorization_expires"] <= time.time()
                 or not finding or finding["state"] != "remediation_approved"
                 or finding["target"] not in json.loads(assessment["targets_json"])):
             raise ValueError("retest requires an open assessment and an approved in-scope finding")
@@ -79,7 +81,15 @@ def record_retest(store, assessment_id: str, finding_id: str, body: object) -> d
             raise ValueError("approved remediation revision changed; refresh before recording the retest")
         approved = json.loads(baseline["detail"])
         current = json.loads(latest["detail"])
+        revisions = store.db.execute(
+            "SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
+            "AND kind='finding_remediation_updated' AND id>? ORDER BY id LIMIT 201",
+            (*params, approval["id"])).fetchall()
+        if len(revisions) > 200:
+            raise ValueError("remediation history exceeds the review limit")
         if (not approved.get("owner") or not approved.get("plan")
+                or any(any(json.loads(revision["detail"]).get(key) != approved.get(key)
+                           for key in ("owner", "due_date", "plan")) for revision in revisions)
                 or any(current.get(key) != approved.get(key) for key in ("owner", "due_date", "plan"))):
             raise ValueError("remediation approval must be renewed before recording the retest")
         count = store.db.execute(
@@ -92,7 +102,7 @@ def record_retest(store, assessment_id: str, finding_id: str, body: object) -> d
             (assessment_id,)).fetchone()[0]
         if assessment_count >= 200:
             raise ValueError("assessment reached its 200 retest record limit")
-        now = max(time.time(), math.nextafter(finding["updated"], math.inf))
+        now = max(time.time(), math.nextafter(finding["updated"], math.inf), math.nextafter(assessment["updated"], math.inf))
         detail = json.dumps({key: clean[key] for key in ("outcome", "method", "reference", "observation")}
                             | {"plan_updated": latest["created"], "provenance": "owner_attested_unverified"},
                             separators=(",", ":"))

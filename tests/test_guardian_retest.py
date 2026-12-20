@@ -36,6 +36,30 @@ def body(finding):
             "observation": "Synthetic issue remains", "owner_acknowledged": True}
 
 
+def test_retest_requires_current_authorisation_and_uninterrupted_plan_approval(tmp_path):
+    store, aid, finding = approved_finding(tmp_path)
+    try:
+        with store.db:
+            store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() - 1, aid))
+        with pytest.raises(ValueError):
+            record_retest(store, aid, finding["id"], body(finding))
+        with store.db:
+            store.db.execute("UPDATE security_assessments SET authorization_expires=? WHERE id=?", (time.time() + 3600, aid))
+            event = store.db.execute("SELECT detail FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
+                "AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (aid, finding["id"])).fetchone()
+            original = json.loads(event["detail"])
+            for plan in ("Changed synthetic plan", original["plan"]):
+                store.db.execute("INSERT INTO security_assessment_events(assessment_id,finding_id,kind,detail,created) "
+                    "VALUES (?,?,'finding_remediation_updated',?,?)", (aid, finding["id"], json.dumps(original | {"plan": plan}), time.time()))
+            stamp = store.db.execute("SELECT created FROM security_assessment_events WHERE assessment_id=? AND finding_id=? "
+                "AND kind='finding_remediation_updated' ORDER BY id DESC LIMIT 1", (aid, finding["id"])).fetchone()[0]
+        with pytest.raises(ValueError, match="approval must be renewed"):
+            record_retest(store, aid, finding["id"], body(finding) | {"expected_plan_updated": stamp})
+        assert not store.security_assessment(aid)["findings"][0].get("latest_retest")
+    finally:
+        store.db.close()
+
+
 def test_retest_invalidates_previous_fix_and_requires_fresh_note(tmp_path):
     store, aid, finding = approved_finding(tmp_path)
     try:

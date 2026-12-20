@@ -12,10 +12,12 @@ const clean = (value: string, max: number) => typeof value === "string" && !!val
 export function guardianRetestSnapshot(assessment: SecurityAssessment, finding: SecurityFinding): string | null {
   const plan = finding.remediation;
   if (!assessment.id || !["authorised", "active", "paused"].includes(assessment.state) ||
+      typeof assessment.authorization_expires !== "number" || !Number.isFinite(assessment.authorization_expires) ||
+      assessment.authorization_expires <= Date.now() / 1000 ||
       finding.assessment_id !== assessment.id || finding.state !== "remediation_approved" ||
-      !assessment.targets.includes(finding.target) || !plan || !plan.owner.trim() || !plan.plan.trim() ||
+      !assessment.targets.includes(finding.target) || !plan || plan.approval_current !== true || !plan.owner.trim() || !plan.plan.trim() ||
       !Number.isFinite(finding.updated) || finding.updated <= 0 || !Number.isFinite(plan.updated) || plan.updated <= 0) return null;
-  return JSON.stringify([assessment.id, assessment.state, assessment.targets, finding.id, finding.updated,
+  return JSON.stringify([assessment.id, assessment.state, assessment.authorization_expires, assessment.targets, finding.id, finding.updated,
     finding.state, finding.target, finding.title, finding.summary, plan.owner, plan.due_date, plan.plan,
     plan.verification_note, plan.verification_current, plan.updated]);
 }

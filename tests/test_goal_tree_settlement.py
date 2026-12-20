@@ -174,3 +174,29 @@ def test_reconciliation_failure_does_not_pause_a_concurrently_advanced_cursor(tm
         assert len(store.jobs()) == 2
     finally:
         service.close(); store.db.close()
+
+
+@pytest.mark.parametrize("queued_elsewhere", [False, True])
+def test_queue_failure_after_verified_successor_pauses_only_if_still_unbound(tmp_path, monkeypatch, queued_elsewhere):
+    store = Store(tmp_path / "successor.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store)
+    monkeypatch.setattr(service, "start", lambda: None)
+    try:
+        goal_id, _, root, child = setup_tree(store, service)
+        assert store.finish_job(root, "completed", result='{"status":"ready"}')
+        assert store.finish_job(child, "completed", result="synthetic")
+        completed = store.advance_goal_after_completed_job(root)
+        queue = service._queue_goal_step
+        def fail(goal):
+            if queued_elsewhere:
+                queue(goal)
+            raise RuntimeError("synthetic queue failure")
+        monkeypatch.setattr(service, "_queue_goal_step", fail)
+        with pytest.raises(RuntimeError):
+            service._queue_goal_cursor_if_ready(completed)
+        goal = store.get_goal(goal_id)
+        assert goal["current_step"] == 1 and goal["steps"][0]["state"] == "accepted"
+        assert goal["state"] == ("active" if queued_elsewhere else "paused")
+        assert len(store.jobs()) == (3 if queued_elsewhere else 2)
+    finally:
+        service.close(); store.db.close()

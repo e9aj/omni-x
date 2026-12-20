@@ -353,6 +353,7 @@ class TaskService:
         from .goal_check_retry import prepare_corrective_retry
         if prepare_corrective_retry(self, goal):
             goal = self.store.get_goal(goal["id"])
+        original_goal = goal
         verified = self.store.auto_verify_goal_result(goal["id"])
         if verified is not None:
             goal = verified
@@ -365,7 +366,24 @@ class TaskService:
         step = steps[index]
         if step.get("state") != "pending" or step.get("job_id") or step.get("task_state"):
             return None
-        return self._queue_goal_step(goal)
+        try:
+            return self._queue_goal_step(goal)
+        except Exception:
+            # Only this call's successful automatic verification proves the
+            # successor. The store checks its exact pending identity again in
+            # the same transaction, so a later cursor or queued job wins.
+            if verified is not None and goal.get("state") == "active":
+                original_index = original_goal.get("current_step")
+                original_steps = original_goal.get("steps") or []
+                if (type(original_index) is int and 0 <= original_index < len(original_steps)
+                        and index == original_index + 1 and index < len(steps)
+                        and steps[original_index].get("id") == original_steps[original_index].get("id")
+                        and steps[original_index].get("job_id") == original_steps[original_index].get("job_id")
+                        and steps[original_index].get("job_id")
+                        and steps[original_index].get("state") == "accepted"
+                        and isinstance(original_steps[original_index].get("automatic_json_check"), dict)):
+                    self.store.pause_blocked_goal_continuation(goal["id"], index, step["id"])
+            raise
 
     def _pause_blocked_goal_cursor(self, goal: dict | None) -> bool:
         if not goal or goal.get("state") != "active":

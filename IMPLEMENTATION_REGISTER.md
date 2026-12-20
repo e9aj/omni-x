@@ -1400,3 +1400,7 @@ The hosted-only native probe now compares the fixed Python DLL load with a separ
 Guardian report receipts now page in bounded snapshots and support same-target, same-format comparisons across pages without opening report content. Goal specialist reconciliation pauses only its exact bound milestone on failure. Workflow-derived skill candidates require three successful runs bound to the current saved revision. AI Migration can export and recover single-page passage plans against the exact source, with fresh review. Goal allowance previews validate charged counters and settled-task totals; adaptive comparisons explain insufficient cohorts and Screen descriptions can copy reviewed plain text.
 
 The combined focused Python run passed 34 tests with one skipped. Passage-plan and Guardian checks and TypeScript passed. The exact 7a0d0fb frontend suite passed 321 checks with a production build and startup and Markdown checks. Hosted validation and the newer full-suite results remain pending. No isolation permissions or production release settings changed.
+
+### 20 December 2026 - Goal successor queue failure
+
+After a successful automatic check, a failed queue attempt pauses only the exact immediate unbound successor. A concurrently queued milestone is preserved. Two additional race cases passed in the 10-test settlement suite.

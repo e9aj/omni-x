@@ -7,6 +7,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 
 from scripts.fixture_stream_provider import Handler
+from omnix.config import Settings
+from omnix.discovery import current_free_model
+from omnix.providers import ModelClient
 
 
 def test_fixture_status_counts_requests_without_exposing_prompt():
@@ -41,3 +44,54 @@ def test_fixture_status_counts_requests_without_exposing_prompt():
         server.shutdown()
         server.server_close()
         thread.join(5)
+
+
+def test_fixture_supports_verified_free_catalogue_and_incremental_stream(monkeypatch):
+    monkeypatch.setattr("omnix.discovery.get_secret", lambda *_: None)
+    monkeypatch.setattr("omnix.providers.get_secret", lambda *_: None)
+    monkeypatch.delenv("OMNIROUTE_API_KEY", raising=False)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    server.mode = "gate-first"
+    server.accepted, server.released, server.waiting = (threading.Event() for _ in range(3))
+    server.request_lock = threading.Lock()
+    server.request_count, server.request_models = 0, []
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    settings = Settings(provider="omniroute", model="fixture-free", mode="FREE", allow_paid=False,
+                        base_url=f"http://127.0.0.1:{server.server_port}/v1", free_models=["fixture-free"])
+    schema = [{"type": "function", "function": {"name": "fixture_echo", "parameters": {"type": "object"}}}]
+    first = threading.Event()
+    chunks, results, errors = [], [], []
+
+    def stream():
+        try:
+            def delta(text):
+                chunks.append(text)
+                if text == "fixture ":
+                    first.set()
+            results.append(ModelClient(settings).stream([{"role": "user", "content": "fixture prompt"}], schema, on_delta=delta))
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=stream, daemon=True)
+    try:
+        assert current_free_model(settings, "fixture-free")["capabilities"]["tool_calling"] is True
+        assert current_free_model(settings, "fixture-free-alt")["free"] is True
+        worker.start()
+        assert first.wait(10), errors
+        assert not results
+        server.released.set()
+        worker.join(10)
+        assert not worker.is_alive() and not errors
+        assert "".join(chunks) == "fixture response"
+        assert results[0]["choices"][0]["message"]["content"] == "fixture response"
+        result = ModelClient(settings).complete([{"role": "user", "content": "__omnix_fixture_tool_call__"}], schema)
+        assert result["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "fixture_echo"
+    finally:
+        server.released.set()
+        if worker.ident is not None:
+            worker.join(10)
+        server.shutdown()
+        server.server_close()
+        serving.join(5)

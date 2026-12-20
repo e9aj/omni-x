@@ -10,6 +10,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
+        if self.path == "/v1/models":
+            # The packaged runtime independently verifies the gateway catalogue
+            # before sending. These two synthetic routes are explicitly free.
+            payload = json.dumps({"data": [{"id": model, "free": True,
+                                            "pricing": {"prompt": "0", "completion": "0"},
+                                            "capabilities": {"tool_calling": True}}
+                                           for model in ("fixture-free", "fixture-free-alt")]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path != "/status":
             self.send_error(404)
             return
@@ -49,6 +62,36 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(model, str) and len(model) <= 200 and len(self.server.request_models) < 16:
                 self.server.request_models.append(model)
         self.server.accepted.set()
+        # A fixed synthetic tool is available only for an exact test sentinel.
+        # Ordinary fixture prompts always receive the harmless text response.
+        messages = payload.get("messages")
+        tools = payload.get("tools")
+        fixture_tool = (isinstance(messages, list) and messages and isinstance(messages[-1], dict)
+                        and messages[-1].get("role") == "user"
+                        and messages[-1].get("content") == "__omnix_fixture_tool_call__"
+                        and isinstance(tools, list) and any(isinstance(tool, dict)
+                            and isinstance(tool.get("function"), dict)
+                            and tool["function"].get("name") == "fixture_echo" for tool in tools))
+        if fixture_tool:
+            call = {"id": "fixture-call", "type": "function",
+                    "function": {"name": "fixture_echo", "arguments": "{}"}}
+            if payload.get("stream"):
+                event = {"model": model, "choices": [{"index": 0, "delta": {
+                    "tool_calls": [{"index": 0, **call}]}, "finish_reason": "tool_calls"}]}
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\ndata: [DONE]\n\n")
+            else:
+                result = {"model": model, "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": None, "tool_calls": [call]}, "finish_reason": "tool_calls"}]}
+                data = json.dumps(result).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            return
         if not payload.get("stream"):
             response = {
                 "id": "chatcmpl-omnix-fixture",

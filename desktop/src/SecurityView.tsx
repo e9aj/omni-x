@@ -6,6 +6,7 @@ import type { SecurityClosureReview } from "./security-closure-review";
 import { securityAuditSummary } from "./security-audit-summary";
 import { SavedAssessmentSarifExport } from "./SavedAssessmentSarifExport";
 import { GuardianSelectedReport } from "./GuardianSelectedReport";
+import { GuardianBrainReportRecovery } from "./GuardianBrainReportRecovery";
 import { GuardianBanditImport } from "./GuardianBanditImport";
 import { SecurityFixReview } from "./SecurityFixReview";
 import { SecurityPlanReview } from "./SecurityPlanReview";
@@ -273,6 +274,7 @@ export default function SecurityView({
             </form>
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
+              <GuardianBrainReportRecovery disabled={!status.connected || securityBusy} />
               <GuardianRiskQueue assessments={securityAssessments} selectedId={securityAssessmentId}
                 disabled={!status.connected || securityBusy} onRefresh={() => refreshSecurityAssessments()}
                 onFocus={focusSecurityFinding} onSelect={(id) => {

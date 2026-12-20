@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
 import { REPORT_FIELDS, selectedGuardianReport, selectedGuardianReportStillCurrent, type ReportField, type SelectedReport } from "./guardian-selected-report";
+import { GUARDIAN_REPORT_JOURNAL_EVENT, guardianReportPath, saveGuardianReportToBrain } from "./guardian-brain-report";
 
 const FIELD_LABELS: Record<ReportField, string> = {
   title: "Finding titles",
@@ -19,6 +20,9 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
   const [acknowledged, setAcknowledged] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [brainPath, setBrainPath] = useState("");
+  const [reviewedPath, setReviewedPath] = useState("");
+  const [brainAcknowledged, setBrainAcknowledged] = useState(false);
   const mounted = useRef(true);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
@@ -37,7 +41,7 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
     return selected;
   }
   function reset() {
-    setPreview(undefined); setAcknowledged(false); setNotice("");
+    setPreview(undefined); setAcknowledged(false); setNotice(""); setReviewedPath(""); setBrainAcknowledged(false);
   }
   function toggleFinding(id: string) {
     reset();
@@ -83,6 +87,24 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
       if (mounted.current) { setPreview(undefined); setAcknowledged(false); setNotice("The report could not be revalidated or downloaded. Review again."); }
     } finally { if (mounted.current) setBusy(false); }
   }
+  async function saveToBrain() {
+    if (disabled || busy || !preview || !reviewedPath || !brainAcknowledged) return;
+    setBusy(true); setNotice("");
+    try {
+      await saveGuardianReportToBrain({
+        report: preview, path: reviewedPath, store: localStorage, assessment: current,
+        read: (path) => invoke("backend_brain_note", { path }),
+        create: (path, content) => invoke("backend_brain_create", { path, content }),
+        isCurrent: () => mounted.current && !disabledRef.current,
+      });
+      if (mounted.current) setNotice("Created and verified the reviewed local Brain note.");
+    } catch {
+      if (mounted.current) setNotice("The report could not be confirmed. Check local report recovery before retrying. No existing note was overwritten.");
+    } finally {
+      window.dispatchEvent(new Event(GUARDIAN_REPORT_JOURNAL_EVENT));
+      if (mounted.current) { setBusy(false); setReviewedPath(""); setBrainAcknowledged(false); }
+    }
+  }
   const pageSize = 20;
   const pageCount = Math.max(1, Math.ceil(assessment.findings.length / pageSize));
   return <section className="candidate" aria-label="Export selected Guardian findings">
@@ -108,6 +130,22 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
         <label>Exact selected report<textarea className="document-preview" readOnly rows={14} value={preview.text} /></label>
         <label><input type="checkbox" checked={acknowledged} disabled={disabled || busy} onChange={(event) => setAcknowledged(event.target.checked)} />I have reviewed the exact text and its disclosures.</label>
         <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void download()}>Download reviewed selected report</button>
+        <fieldset disabled={disabled || busy}>
+          <legend>Create a local Brain note</legend>
+          <p>The selected report will be stored as local Markdown. Choose a new relative path using letters, numbers, underscores or hyphens.</p>
+          <label>New Brain path<input value={brainPath} placeholder="guardian/review.md" onChange={(event) => {
+            setBrainPath(event.target.value); setReviewedPath(""); setBrainAcknowledged(false);
+          }} /></label>
+          <button type="button" disabled={!brainPath.trim()} onClick={() => {
+            try { setReviewedPath(guardianReportPath(brainPath)); setBrainAcknowledged(false); setNotice("Review the exact report and destination before creating."); }
+            catch { setReviewedPath(""); setBrainAcknowledged(false); setNotice("Choose a safe relative Markdown path."); }
+          }}>Review Brain destination</button>
+          {reviewedPath && <>
+            <p>Destination: <strong>{reviewedPath}</strong></p>
+            <label><input type="checkbox" checked={brainAcknowledged} onChange={(event) => setBrainAcknowledged(event.target.checked)} />I approve creating this exact report at the displayed local destination.</label>
+            <button type="button" disabled={!brainAcknowledged} onClick={() => void saveToBrain()}>Create reviewed Brain note</button>
+          </>}
+        </fieldset>
         <button type="button" disabled={busy} onClick={reset}>Clear report preview</button>
       </>}
     </>}

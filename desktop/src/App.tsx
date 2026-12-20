@@ -57,8 +57,7 @@ import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type Mar
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
 import type { ImprovementInboxPage } from "./workforce-improvement-inbox";
-import { goalLegacyResultCanBeLinked, goalPreviewEvidenceIssueMatches } from "./goal-preview-integrity";
-import { goalDependencyRemovalReceiptMatches, goalPrerequisiteReceiptMatches, goalPrerequisiteTargets, goalRemovableDependencies } from "./goal-prerequisite-review";
+
 import type { ReviewedDescriptionDraft } from "./workflow-description-review";
 import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
@@ -862,6 +861,18 @@ export function App() {
   const [newNotePath, setNewNotePath] = useState("note.md");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [goals, setGoals] = useState<GoalItem[]>([]);
+  const [goalTools, setGoalTools] = useState<typeof import("./goal-workspace-tools") | null>(null);
+  const [goalToolsError, setGoalToolsError] = useState(false);
+  const [goalToolsRetry, setGoalToolsRetry] = useState(0);
+  useEffect(() => {
+    if (section !== "Tasks" || goalTools) return;
+    let active = true;
+    setGoalToolsError(false);
+    void import("./goal-workspace-tools").then((tools) => {
+      if (active) setGoalTools(tools);
+    }).catch(() => { if (active) setGoalToolsError(true); });
+    return () => { active = false; };
+  }, [section, goalTools, goalToolsRetry]);
   const [goalObjective, setGoalObjective] = useState("");
   const [goalCriteriaText, setGoalCriteriaText] = useState("");
   const goalObjectiveRef = useRef(goalObjective);
@@ -5142,7 +5153,7 @@ export function App() {
     finally { setGoalBusy(false); }
   }
   async function loadGoalExecutionPreview(goal: GoalItem) {
-    if (!status.connected || goalPreviewBusy || goalBusy) return;
+    if (!goalTools || !status.connected || goalPreviewBusy || goalBusy) return;
     setGoalPreviewBusy(goal.id); setGoalExecutionPreview(null); setGoalPreviewNotice(null);
     try {
       const response = await invoke<{ preview: GoalExecutionPreview }>("backend_goal_execution_preview", { id: goal.id });
@@ -5159,7 +5170,7 @@ export function App() {
           preview.token_allowance?.unreported !== goal.token_budget?.unreported ||
           !goalPreviewWorkforceMatches(preview, goal) ||
           (preview.workforce !== null && (!Number.isSafeInteger(preview.workforce?.specialist_count) || preview.workforce.specialist_count < 1 || preview.workforce.specialist_count > 3 || !Array.isArray(preview.workforce.requested_tools) || preview.workforce.requested_tools.length > 4 || !preview.workforce.requested_tools.every((tool) => ["read_file", "list_directory", "search_text", "write_file"].includes(tool)))) ||
-          !goalPreviewEvidenceIssueMatches(preview.prior_evidence_issue, goal, preview.next_action) ||
+          !goalTools.goalPreviewEvidenceIssueMatches(preview.prior_evidence_issue, goal, preview.next_action) ||
           !["finished", "review_checkpoint", "revise_milestone", "review_failed_task", "review_result", "wait_for_task", "review_exhausted_allowance", "review_and_start", "review_and_resume", "await_queue", "review_workforce_binding"].includes(preview.next_action) ||
           !["FREE", "SMART", "PERFORMANCE"].includes(preview.runtime_mode) ||
           typeof preview.paid_use_enabled_now !== "boolean" ||
@@ -5250,18 +5261,20 @@ export function App() {
     finally { setGoalBusy(false); }
   }
   function startGoalPrerequisiteReview(goal: GoalItem) {
-    const targets = goalPrerequisiteTargets(goal);
+    if (!goalTools) return;
+    const targets = goalTools.goalPrerequisiteTargets(goal);
     if (!targets.length) return;
     setGoalPrerequisiteNotice(null);
     setGoalPrerequisiteReview({ goalId: goal.id, currentStep: goal.current_step,
       expectedStepIds: goal.steps.map((step) => step.id), beforeStepId: targets[0], criterion: "" });
   }
   async function saveGoalPrerequisite(goal: GoalItem) {
+    if (!goalTools) return;
     const review = goalPrerequisiteReview;
     const criterion = review?.criterion.trim() ?? "";
     if (goalBusy || !review || review.goalId !== goal.id || goal.state !== "paused" ||
         review.currentStep !== goal.current_step || review.expectedStepIds.join(":") !== goal.steps.map((step) => step.id).join(":") ||
-        !goalPrerequisiteTargets(goal).includes(review.beforeStepId) || !criterion || criterion.length > 500) return;
+        !goalTools.goalPrerequisiteTargets(goal).includes(review.beforeStepId) || !criterion || criterion.length > 500) return;
     setGoalBusy(true); setGoalPrerequisiteNotice(null);
     try {
       const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_insert_prerequisite", {
@@ -5269,7 +5282,7 @@ export function App() {
         beforeStepId: review.beforeStepId, revisedCriterion: criterion,
       });
       if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
-          !goalPrerequisiteReceiptMatches(goal, result.goal, review.beforeStepId, criterion) ||
+          !goalTools.goalPrerequisiteReceiptMatches(goal, result.goal, review.beforeStepId, criterion) ||
           result.goal.request_budget?.limit_count !== goal.request_budget?.limit_count ||
           result.goal.request_budget?.used !== goal.request_budget?.used ||
           result.goal.token_budget?.limit_count !== goal.token_budget?.limit_count ||
@@ -5285,7 +5298,8 @@ export function App() {
     } finally { setGoalBusy(false); }
   }
   async function removeGoalDependency(goal: GoalItem, target: GoalStep, dependencyId: string) {
-    const dependencies = goalRemovableDependencies(goal, target.id);
+    if (!goalTools) return;
+    const dependencies = goalTools.goalRemovableDependencies(goal, target.id);
     const dependency = goal.steps.find((step) => step.id === dependencyId);
     if (goalBusy || !dependency || !dependencies.includes(dependencyId) ||
         !window.confirm(`Remove the requirement for ${dependency.title} before ${target.title}? All milestones and evidence remain saved. No work will start.`)) return;
@@ -5296,7 +5310,7 @@ export function App() {
         beforeStepId: target.id, expectedDependencies: target.depends_on ?? [], dependencyId,
       });
       if (!result?.goal || result.goal.id !== goal.id || result.task_id !== null || result.continued !== false ||
-          !goalDependencyRemovalReceiptMatches(goal, result.goal, target.id, dependencyId) ||
+          !goalTools.goalDependencyRemovalReceiptMatches(goal, result.goal, target.id, dependencyId) ||
           result.goal.request_budget?.limit_count !== goal.request_budget?.limit_count ||
           result.goal.request_budget?.used !== goal.request_budget?.used ||
           result.goal.token_budget?.limit_count !== goal.token_budget?.limit_count ||
@@ -7925,7 +7939,8 @@ export function App() {
                 : "Queue and cancel background work."}
             </p>
             {section === "Agents" && navigationSelection === "Mission Control" && !booting && status.connected && <FeatureLoadBoundary feature="Local assistance"><Suspense fallback={<p role="status">Loading local assistance...</p>}><ProactiveAssistance onOpen={() => navigateTo("Agents", "Mission Control")} onStage={stageCustomInstructions} /></Suspense></FeatureLoadBoundary>}
-            {section === "Tasks" && <section className="schedule-manager" aria-label="Goal Mode">
+            {section === "Tasks" && !goalTools && <p role="status">{goalToolsError ? "Goal Mode tools could not be loaded." : "Loading Goal Mode tools…"} {goalToolsError && <button type="button" onClick={() => setGoalToolsRetry((value) => value + 1)}>Retry loading Goal Mode</button>}</p>}
+            {section === "Tasks" && goalTools && <section className="schedule-manager" aria-label="Goal Mode">
               <h3>Goal Mode</h3>
               {goalRecoveryNotice && <p role="status">{goalRecoveryNotice}</p>}
               {goalOrderNotice && <p role="status">{goalOrderNotice}</p>}
@@ -7956,7 +7971,7 @@ export function App() {
                 const tokenAllowanceExhausted = Boolean(goal.token_budget && Number.isFinite(goal.token_budget.reserved) && Number.isFinite(goal.token_budget.limit_count) && goal.token_budget.reserved >= goal.token_budget.limit_count);
                 const pendingMilestoneBlockedByAllowance = step?.state === "pending" && !step.job_id && (requestAllowanceExhausted || tokenAllowanceExhausted);
                 const futureSteps = goal.steps.slice(goal.current_step + 1);
-                const prerequisiteTargets = goalPrerequisiteTargets(goal);
+                const prerequisiteTargets = goalTools.goalPrerequisiteTargets(goal);
                 const exactPrerequisiteReview = goalPrerequisiteReview?.goalId === goal.id && goalPrerequisiteReview.currentStep === goal.current_step && goalPrerequisiteReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") && prerequisiteTargets.includes(goalPrerequisiteReview.beforeStepId) ? goalPrerequisiteReview : null;
                 const futureOrderAvailable = (goal.state === "active" || goal.state === "paused") && futureSteps.length >= 2 && futureSteps.every((item) => item.state === "pending" && !item.job_id && !item.attempts && !item.prior_job_ids?.length && !item.recovery_review);
                 const exactOrderReview = goalOrderReview?.goalId === goal.id && goalOrderReview.currentStep === goal.current_step && goalOrderReview.expectedStepIds.join(":") === goal.steps.map((item) => item.id).join(":") ? goalOrderReview : null;
@@ -8023,7 +8038,7 @@ export function App() {
                             onSaved={(saved) => setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current))} />
                         </Suspense></FeatureLoadBoundary>}
                       {Boolean(item.depends_on?.length) && <p className="muted" role="note">Requires accepted evidence for {item.depends_on?.map((id) => { const dependencyIndex = goal.steps.findIndex((step) => step.id === id); return dependencyIndex < 0 ? "an unavailable milestone" : `milestone ${dependencyIndex + 1}: ${goal.steps[dependencyIndex].title}`; }).join(" · ")}.</p>}
-                      {goalRemovableDependencies(goal, item.id).map((id) => <button type="button" key={id} disabled={!status.connected || goalBusy} onClick={() => void removeGoalDependency(goal, item, id)}>Review removal of {goal.steps.find((step) => step.id === id)?.title} dependency</button>)}
+                      {goalTools.goalRemovableDependencies(goal, item.id).map((id) => <button type="button" key={id} disabled={!status.connected || goalBusy} onClick={() => void removeGoalDependency(goal, item, id)}>Review removal of {goal.steps.find((step) => step.id === id)?.title} dependency</button>)}
                       {item.recovery_instruction && <p className="muted" role="note">Next owner-approved retry will use this recovery guidance: {item.recovery_instruction}</p>}
                       {item.result_preview && <div><strong>Task result preview</strong><pre>{item.result_preview}</pre></div>}
                       {item.task_error && <p role="alert">{item.task_error}</p>}
@@ -8053,7 +8068,7 @@ export function App() {
                       {item.evidence && <p>Owner evidence: {item.evidence}</p>}
                       {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalBindingReview.bindings[index]?.status === "upstream_review_required" && item.job_id && (goal.state === "paused" || goal.state === "completed") && <FeatureLoadBoundary feature="Goal dependency impact"><Suspense fallback={<p role="status">Loading impact review...</p>}><GoalEvidenceImpactReview key={item.id} goalId={goal.id} stepId={item.id} jobId={item.job_id} index={index} disabled={!status.connected || goalBusy} onSaved={(saved) => { setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current)); setGoalBindingReview(null); setGoalResultReview(null); }} /></Suspense></FeatureLoadBoundary>}
                       {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalBindingReview.bindings[index]?.status === "changed_or_missing" && item.state === "accepted" && item.job_id && (goal.state === "paused" || goal.state === "completed") && <FeatureLoadBoundary feature="Goal evidence re-review"><Suspense fallback={<p role="status">Loading evidence review...</p>}><GoalEvidenceRepair key={item.id} goalId={goal.id} stepId={item.id} jobId={item.job_id} index={index} disabled={!status.connected || goalBusy} onSaved={(saved) => { setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current)); setGoalBindingReview(null); setGoalResultReview(null); }} /></Suspense></FeatureLoadBoundary>}
-                      {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalLegacyResultCanBeLinked(goal, index, goalBindingReview.bindings[index]?.status ?? "") && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
+                      {goalBindingReview?.goalId === goal.id && goalBindingReview.bindings[index]?.step_id === item.id && goalTools.goalLegacyResultCanBeLinked(goal, index, goalBindingReview.bindings[index]?.status ?? "") && <div className="candidate" role="group" aria-label={`Link historical milestone ${index + 1}`}>
                         <p role="alert">This owner acceptance has no exact saved-result link. Review and link its original completed task result before relying on the {goal.state === "completed" ? "historical completion" : "goal continuation"}.</p>
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalResult(goal, item)}>Load historical task result</button>
                         {goalResultReview?.goalId === goal.id && goalResultReview.stepId === item.id && goalResultReview.jobId === item.job_id && <div>{goalResultPageControls(goal, item)}<textarea aria-label={`Historical task result for milestone ${index + 1}`} readOnly rows={10} value={goalResultReview.result} /><label>Literal historical result excerpt<input aria-label={`Historical result excerpt for milestone ${index + 1}`} minLength={8} maxLength={500} value={goalResultExcerpt} onChange={(event) => setGoalResultExcerpt(event.target.value)} /></label><button type="button" disabled={goalBusy || goalResultExcerpt.trim().length < 8 || !goalResultReview.result.includes(goalResultExcerpt.trim())} onClick={() => void linkHistoricalGoalResult(goal, item, index)}>Link saved evidence to reviewed result</button></div>}

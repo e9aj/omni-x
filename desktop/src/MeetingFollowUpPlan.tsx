@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FOLLOW_UP_STATES, prepareMeetingFollowUpPlan, type FollowUpState, type FollowUpStatus } from "./meeting-follow-up-plan";
 import type { MeetingAction } from "./meeting-action-register";
+import { MeetingFollowUpFile } from "./MeetingFollowUpFile";
 
 function localDate(): string {
   const date = new Date();
@@ -47,6 +48,8 @@ export function MeetingFollowUpPlan({ items, source, transcript, onStudio }: {
   return <details className="candidate">
     <summary>Prepare a local follow-up plan</summary>
     <p>Mark the current status of each reviewed action and choose a review date. The plan groups actions by due date and owner-reported status. Nothing is sent or scheduled.</p>
+    <MeetingFollowUpFile items={items} source={source} transcript={transcript} statuses={statuses} asOf={asOf}
+      onRestore={(restored, date) => { setChoices({ key: actionKey, statuses: restored }); setAsOf(date); clear(); setNotice("Follow-up choices restored. Preview the plan before staging."); }} />
     {!fresh && <p role="alert">The transcript changed. Review the current actions first.</p>}
     <fieldset disabled={!fresh || !selected.length}>
       <legend>Follow-up triage</legend>

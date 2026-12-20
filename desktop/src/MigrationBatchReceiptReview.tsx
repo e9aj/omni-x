@@ -4,6 +4,7 @@ import type { MigrationBatchReceipt, MigrationBatchAudit } from "./migration-bat
 import { auditRestoredMigrationBatch, decodeMigrationBatchReceipt, encodeMigrationBatchReceipt,
   MIGRATION_BATCH_RECEIPT_LIMIT, type MigrationBatchReceiptPlan } from "./migration-batch-receipt-plan";
 import { prepareMigrationBatchRepair } from "./migration-batch-repair";
+import { saveReviewedJson } from "./save-reviewed-json";
 
 const LABELS: Record<MigrationBatchAudit["state"], string> = {
   exact: "Exact reviewed text", different: "Saved note differs", missing: "Saved note missing",
@@ -23,6 +24,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   const [plan, setPlan] = useState<MigrationBatchReceiptPlan>();
   const [results, setResults] = useState<MigrationBatchAudit[]>();
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setBusy(false); setNotice("");
@@ -40,14 +42,16 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
     } catch { if (current(ticket)) setNotice("The batch receipt could not be prepared."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
-  function download() {
-    if (disabled || busy || !consent || !exportText || live.current.context !== context) return;
-    const url = URL.createObjectURL(new Blob([exportText], { type: "application/json;charset=utf-8" }));
+  async function save() {
+    if (disabled || busy || saving || !consent || !exportText || live.current.context !== context) return;
+    const ticket = ++generation.current;
+    setSaving(true); setConsent(false); setNotice("");
     try {
-      const link = document.createElement("a");
-      link.href = url; link.download = "omnix-migration-batch-receipt.json"; link.click();
-    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-    setNotice("Reviewed receipt download requested.");
+      const saved = await saveReviewedJson("migration-batch-receipt", exportText);
+      if (current(ticket)) setNotice(saved ? "Reviewed receipt saved as a new local file." : "Receipt save cancelled.");
+    } catch {
+      if (current(ticket)) setNotice("Receipt save could not be confirmed. Check the selected location before retrying.");
+    } finally { setSaving(false); }
   }
   async function open(file?: File) {
     if (disabled || busy || !file) return;
@@ -96,13 +100,13 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   return <details className="candidate">
     <summary>Save or reopen batch verification receipts</summary>
     <p className="muted">Receipts contain source and note fingerprints, export positions and Brain destination paths. They exclude conversation text, titles, IDs and source paths. Paths and fingerprints may reveal private information. Checksums detect changes and do not authenticate the sender.</p>
-    <fieldset disabled={disabled || busy}><legend>Portable batch receipt</legend>
+    <fieldset disabled={disabled || busy || saving}><legend>Portable batch receipt</legend>
       {!!receipts?.length && <>
         <button type="button" onClick={() => void prepare()}>Prepare current batch receipt</button>
         {exportText && <>
           <label>Exact receipt JSON<textarea className="document-preview" readOnly value={exportText} /></label>
           <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I reviewed the paths and fingerprints.</label>
-          <button type="button" disabled={!consent} onClick={download}>Download reviewed receipt</button>
+          <button type="button" disabled={!consent} onClick={() => void save()}>Save reviewed receipt</button>
           <button type="button" onClick={() => { setExportText(""); setConsent(false); }}>Discard receipt preview</button>
         </>}
       </>}

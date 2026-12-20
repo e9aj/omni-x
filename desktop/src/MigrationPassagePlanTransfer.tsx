@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { saveReviewedJson } from "./save-reviewed-json";
 import { decodeMigrationPassagePlan, encodeMigrationPassagePlan, MIGRATION_PASSAGE_PLAN_LIMIT, restoreMigrationPassagePlan } from "./migration-passage-plan";
 import type { MultiWindowDraft } from "./migration-multi-window";
 import type { MigrationMessageWindow } from "./migration-message-window";
@@ -11,6 +12,7 @@ export default function MigrationPassagePlanTransfer({ path, id, sha, draft, rev
   const [consent, setConsent] = useState(false);
   const [restorePreview, setRestorePreview] = useState<{ context: string; draft: MultiWindowDraft }>();
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
   const context = JSON.stringify([path, id, sha]);
@@ -35,14 +37,19 @@ export default function MigrationPassagePlanTransfer({ path, id, sha, draft, rev
     } catch { if (ticket === generation.current) setNotice("The passage plan could not be prepared."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
-  function download() {
-    if (disabled || busy || !reviewed || !draft || !exportText || !consent ||
+  async function save() {
+    if (disabled || busy || saving || !reviewed || !draft || !exportText || !consent ||
         latest.current.context !== context || latest.current.draft !== draft) return;
-    const url = URL.createObjectURL(new Blob([exportText], { type: "application/json;charset=utf-8" }));
+    const ticket = ++generation.current;
+    const current = () => ticket === generation.current && latest.current.context === context &&
+      latest.current.draft === draft && latest.current.reviewed && !latest.current.disabled;
+    setSaving(true); setConsent(false); setNotice("");
     try {
-      const link = document.createElement("a"); link.href = url; link.download = "omnix-migration-passage-plan.json"; link.click();
-      setNotice("Local download requested. Check your chosen download location.");
-    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); setConsent(false); }
+      const saved = await saveReviewedJson("migration-passage-plan", exportText);
+      if (current()) setNotice(saved ? "Reviewed passage plan saved as a new local file." : "Passage plan save cancelled.");
+    } catch {
+      if (current()) setNotice("Passage plan save could not be confirmed. Check the selected location before retrying.");
+    } finally { setSaving(false); }
   }
   async function importFile(file?: File) {
     if (disabled || busy || !file) return;
@@ -61,11 +68,11 @@ export default function MigrationPassagePlanTransfer({ path, id, sha, draft, rev
   return <details className="candidate">
     <summary>Export or recover a cross-page passage plan</summary>
     <p className="muted">The unencrypted plan contains export and draft fingerprints, conversation position and selected ranges. It excludes text, titles, paths and conversation IDs. Fingerprints can link identical material. Recovery requires the exact original export and a new text review. Checksums do not authenticate the sender.</p>
-    <fieldset disabled={disabled || busy}><legend>Local passage plan</legend>
+    <fieldset disabled={disabled || busy || saving}><legend>Local passage plan</legend>
       <button type="button" disabled={!draft || !reviewed} onClick={() => void prepare()}>Prepare reviewed passage plan</button>
       {exportText && <><label>Exact plan JSON<textarea className="document-preview" readOnly value={exportText} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I reviewed this unencrypted metadata.</label>
-        <button type="button" disabled={!consent} onClick={download}>Download reviewed passage plan</button>
+        <button type="button" disabled={!consent} onClick={() => void save()}>Save reviewed passage plan</button>
         <button type="button" onClick={() => { setExportPreview(undefined); setConsent(false); }}>Discard export preview</button></>}
       <label>Choose a local passage plan<input type="file" accept=".json,application/json" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ""; void importFile(file);

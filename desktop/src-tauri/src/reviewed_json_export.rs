@@ -10,6 +10,10 @@ pub enum ReviewKind {
     ScreenCheckpoint,
     BackupPlan,
     MigrationPlan,
+    MigrationBatchReceipt,
+    MigrationPassagePlan,
+    ScreenPngReceipt,
+    ScreenRegionReceipt,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +48,32 @@ enum Document {
         plan: MigrationPlan,
         sha256: String,
     },
+    #[serde(rename = "omnix-migration-batch-receipt")]
+    MigrationBatch {
+        version: u8,
+        plan: MigrationBatchPlan,
+        sha256: String,
+    },
+    #[serde(rename = "omnix-migration-passage-plan")]
+    MigrationPassage {
+        version: u8,
+        plan: MigrationPassagePlan,
+        sha256: String,
+    },
+    #[serde(rename = "omnix-screen-png-receipt")]
+    ScreenPng {
+        version: u8,
+        sha256: String,
+        bytes: u64,
+        width: u32,
+        height: u32,
+    },
+    #[serde(rename = "omnix-screen-png-region-review")]
+    ScreenRegions {
+        version: u8,
+        png: ScreenPng,
+        regions: Vec<ScreenRegion>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -68,10 +98,90 @@ struct MigrationPlan {
     positions: Vec<u32>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrationBatchPlan {
+    source_sha256: String,
+    entries: Vec<MigrationBatchEntry>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrationBatchEntry {
+    path: String,
+    position: u32,
+    content_sha256: String,
+    message_count: u32,
+    #[serde(rename = "import_truncated")]
+    _import_truncated: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrationPassagePlan {
+    source_sha256: String,
+    position: u32,
+    note_sha256: String,
+    pages: Vec<PassagePage>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PassagePage {
+    offset: u32,
+    passages: Vec<Passage>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Passage {
+    index: u32,
+    start: u32,
+    end: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenPng {
+    format: String,
+    version: u8,
+    sha256: String,
+    bytes: u64,
+    width: u32,
+    height: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenRegion {
+    region: PixelRegion,
+    black: u64,
+    total: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PixelRegion {
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+}
+
 fn digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn runtime_version(s: &str) -> bool {
+    let (core, suffix) = s
+        .find(['-', '+'])
+        .map_or((s, None), |index| (&s[..index], Some(&s[index + 1..])));
+    let parts: Vec<_> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| (1..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_digit()))
+        && suffix.is_none_or(|part| {
+            (1..=32).contains(&part.len())
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        })
 }
 
 fn text(s: &str, limit: usize, multiline: bool) -> bool {
@@ -154,12 +264,126 @@ fn folder(s: &str) -> bool {
         })
 }
 
+fn migration_note_path(s: &str) -> bool {
+    relative_path(s)
+        && !credential_marker(s)
+        && s.to_lowercase().ends_with(".md")
+        && !s
+            .split('/')
+            .next()
+            .is_some_and(|part| matches!(part.to_lowercase().as_str(), "attachments" | ".history"))
+        && s.split('/').all(|part| {
+            let stem = part.split('.').next().unwrap_or("").to_uppercase();
+            !matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            ) && !["COM", "LPT"].iter().any(|prefix| {
+                stem.strip_prefix(prefix).is_some_and(|n| {
+                    matches!(
+                        n,
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            })
+        })
+}
+
+fn valid_batch(plan: &MigrationBatchPlan) -> bool {
+    digest(&plan.source_sha256)
+        && (1..=10).contains(&plan.entries.len())
+        && plan.entries.iter().all(|entry| {
+            migration_note_path(&entry.path)
+                && entry.position < 10_000
+                && digest(&entry.content_sha256)
+                && (1..=100).contains(&entry.message_count)
+        })
+        && plan
+            .entries
+            .windows(2)
+            .all(|pair| pair[0].position < pair[1].position)
+        && plan
+            .entries
+            .iter()
+            .map(|entry| entry.path.to_lowercase())
+            .collect::<HashSet<_>>()
+            .len()
+            == plan.entries.len()
+}
+
+fn valid_passage(plan: &MigrationPassagePlan) -> bool {
+    if !digest(&plan.source_sha256)
+        || !digest(&plan.note_sha256)
+        || plan.position >= 10_000
+        || !(2..=3).contains(&plan.pages.len())
+        || !plan
+            .pages
+            .windows(2)
+            .all(|pair| pair[0].offset < pair[1].offset)
+    {
+        return false;
+    }
+    let mut total = 0u64;
+    for page in &plan.pages {
+        if page.offset > 100_000
+            || page.offset % 4 != 0
+            || !(1..=4).contains(&page.passages.len())
+            || !page
+                .passages
+                .windows(2)
+                .all(|pair| pair[0].index < pair[1].index)
+        {
+            return false;
+        }
+        for part in &page.passages {
+            if part.index >= 4 || part.end <= part.start || part.end > 40_000 {
+                return false;
+            }
+            total += u64::from(part.end - part.start);
+        }
+    }
+    total <= 8_000
+}
+
+fn valid_png_fields(sha256: &str, bytes: u64, width: u32, height: u32) -> bool {
+    digest(sha256)
+        && (45..=12_000_000).contains(&bytes)
+        && width > 0
+        && height > 0
+        && u64::from(width) * u64::from(height) <= 2_000_000
+}
+
+fn valid_regions(png: &ScreenPng, regions: &[ScreenRegion]) -> bool {
+    if png.format != "omnix-screen-png-receipt"
+        || png.version != 1
+        || !valid_png_fields(&png.sha256, png.bytes, png.width, png.height)
+        || !(1..=8).contains(&regions.len())
+    {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    regions.iter().all(|item| {
+        let r = &item.region;
+        r.width > 0
+            && r.height > 0
+            && u64::from(r.left) + u64::from(r.width) <= u64::from(png.width)
+            && u64::from(r.top) + u64::from(r.height) <= u64::from(png.height)
+            && item.total == u64::from(r.width) * u64::from(r.height)
+            && item.black <= item.total
+            && seen.insert((r.left, r.top, r.width, r.height))
+    })
+}
+
 fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str), String> {
     let limit = match kind {
         ReviewKind::GoalOutline => 64 * 1024,
         ReviewKind::ScreenCheckpoint => 100_000,
         ReviewKind::BackupPlan => 16_384,
-        ReviewKind::Diagnostics | ReviewKind::MigrationPlan => 4096,
+        ReviewKind::MigrationBatchReceipt => 32_768,
+        ReviewKind::ScreenPngReceipt => 2_048,
+        ReviewKind::ScreenRegionReceipt => 8_192,
+        ReviewKind::Diagnostics | ReviewKind::MigrationPlan | ReviewKind::MigrationPassagePlan => {
+            4096
+        }
     };
     if raw.is_empty() || raw.len() > limit {
         return Err("The reviewed JSON exceeds its local limit.".into());
@@ -211,11 +435,7 @@ fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str),
             queue_items_needing_review.is_some(),
         ]
         .contains(&true)
-            && version.as_ref().is_none_or(|v| {
-                text(v, 64, false)
-                    && v.bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
-            })
+            && version.as_ref().is_none_or(|v| runtime_version(v))
             && database_check
                 .as_ref()
                 .is_none_or(|v| matches!(v.as_str(), "passed" | "failed" | "unavailable"))
@@ -292,6 +512,52 @@ fn validate(kind: ReviewKind, raw: &str) -> Result<(&'static str, &'static str),
                 "omnix-migration-selection.json",
             )
         }
+        (
+            ReviewKind::MigrationBatchReceipt,
+            Document::MigrationBatch {
+                version: 1,
+                plan,
+                sha256,
+            },
+        ) if digest(&sha256) && valid_batch(&plan) => (
+            "Save reviewed migration batch receipt as a new JSON",
+            "omnix-migration-batch-receipt.json",
+        ),
+        (
+            ReviewKind::MigrationPassagePlan,
+            Document::MigrationPassage {
+                version: 1,
+                plan,
+                sha256,
+            },
+        ) if digest(&sha256) && valid_passage(&plan) => (
+            "Save reviewed migration passage plan as a new JSON",
+            "omnix-migration-passage-plan.json",
+        ),
+        (
+            ReviewKind::ScreenPngReceipt,
+            Document::ScreenPng {
+                version: 1,
+                sha256,
+                bytes,
+                width,
+                height,
+            },
+        ) if valid_png_fields(&sha256, bytes, width, height) => (
+            "Save reviewed PNG receipt as a new JSON",
+            "omnix-screen-png-receipt.json",
+        ),
+        (
+            ReviewKind::ScreenRegionReceipt,
+            Document::ScreenRegions {
+                version: 1,
+                png,
+                regions,
+            },
+        ) if valid_regions(&png, &regions) => (
+            "Save reviewed PNG region receipt as a new JSON",
+            "omnix-screen-png-region-review.json",
+        ),
         _ => return Err("Unsupported reviewed JSON fields.".into()),
     };
     Ok(result)
@@ -355,6 +621,22 @@ mod tests {
                 "migration-plan",
                 json!({"format":"omnix-migration-selection","version":1,"plan":{"version":1,"source_sha256":"a".repeat(64),"folder":"review","positions":[0,2]},"sha256":"b".repeat(64)}),
             ),
+            (
+                "migration-batch-receipt",
+                json!({"format":"omnix-migration-batch-receipt","version":1,"plan":{"source_sha256":"a".repeat(64),"entries":[{"path":"review/note.md","position":2,"content_sha256":"b".repeat(64),"message_count":4,"import_truncated":false}]},"sha256":"c".repeat(64)}),
+            ),
+            (
+                "migration-passage-plan",
+                json!({"format":"omnix-migration-passage-plan","version":1,"plan":{"source_sha256":"a".repeat(64),"position":3,"note_sha256":"b".repeat(64),"pages":[{"offset":0,"passages":[{"index":0,"start":0,"end":20}]},{"offset":4,"passages":[{"index":2,"start":1,"end":30}]}]},"sha256":"c".repeat(64)}),
+            ),
+            (
+                "screen-png-receipt",
+                json!({"format":"omnix-screen-png-receipt","version":1,"sha256":"a".repeat(64),"bytes":45,"width":10,"height":20}),
+            ),
+            (
+                "screen-region-receipt",
+                json!({"format":"omnix-screen-png-region-review","version":1,"png":{"format":"omnix-screen-png-receipt","version":1,"sha256":"a".repeat(64),"bytes":45,"width":10,"height":20},"regions":[{"region":{"left":1,"top":2,"width":3,"height":4},"black":5,"total":12}]}),
+            ),
         ];
         for (kind, value) in cases {
             let parse_kind = || serde_json::from_value::<ReviewKind>(json!(kind)).unwrap();
@@ -382,5 +664,82 @@ mod tests {
         assert!(!folder("a/../b"));
         let plan = json!({"format":"omnix-migration-selection","version":1,"plan":{"version":1,"source_sha256":"a".repeat(64),"folder":"review","positions":[2,1]},"sha256":"b".repeat(64)});
         assert!(validate(ReviewKind::MigrationPlan, &plan.to_string()).is_err());
+        assert!(validate(
+            ReviewKind::Diagnostics,
+            r#"{"format":"omnix-diagnostics-v2","version":"arbitrary-text"}"#
+        )
+        .is_err());
+        assert!(runtime_version("1.2.3-rc.1"));
+        assert!(!runtime_version("1.2.3+secret=example"));
+    }
+
+    #[test]
+    fn rejects_invalid_nested_receipt_fields_and_bounds() {
+        let batch = json!({"format":"omnix-migration-batch-receipt","version":1,"plan":{
+            "source_sha256":"a".repeat(64),"entries":[
+                {"path":"review/a.md","position":0,"content_sha256":"b".repeat(64),"message_count":1,"import_truncated":false},
+                {"path":"review/b.md","position":1,"content_sha256":"b".repeat(64),"message_count":100,"import_truncated":true}
+            ]},"sha256":"c".repeat(64)});
+        for (pointer, value) in [
+            ("/plan/entries/0/path", json!("../outside.md")),
+            ("/plan/entries/0/path", json!("CON.md")),
+            ("/plan/entries/0/path", json!("attachments/a.md")),
+            ("/plan/entries/1/path", json!("REVIEW/A.MD")),
+            ("/plan/entries/1/position", json!(0)),
+            ("/plan/entries/0/message_count", json!(101)),
+            ("/plan/entries/0/content_sha256", json!("bad")),
+            ("/plan/entries/0/import_truncated", json!("false")),
+        ] {
+            let mut invalid = batch.clone();
+            *invalid.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                validate(ReviewKind::MigrationBatchReceipt, &invalid.to_string()).is_err(),
+                "{pointer}"
+            );
+        }
+        let passage = json!({"format":"omnix-migration-passage-plan","version":1,"plan":{
+            "source_sha256":"a".repeat(64),"position":0,"note_sha256":"b".repeat(64),
+            "pages":[{"offset":0,"passages":[{"index":0,"start":0,"end":4000}]},
+                {"offset":4,"passages":[{"index":1,"start":0,"end":4000}]}]},"sha256":"c".repeat(64)});
+        assert!(validate(ReviewKind::MigrationPassagePlan, &passage.to_string()).is_ok());
+        for (pointer, value) in [
+            ("/plan/position", json!(10_000)),
+            ("/plan/pages/1/offset", json!(3)),
+            ("/plan/pages/1/offset", json!(0)),
+            ("/plan/pages/0/passages/0/index", json!(4)),
+            ("/plan/pages/0/passages/0/end", json!(4001)),
+            ("/plan/pages/0/passages/0/start", json!(4000)),
+        ] {
+            let mut invalid = passage.clone();
+            *invalid.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                validate(ReviewKind::MigrationPassagePlan, &invalid.to_string()).is_err(),
+                "{pointer}"
+            );
+        }
+        let png = json!({"format":"omnix-screen-png-receipt","version":1,"sha256":"a".repeat(64),"bytes":45,"width":10,"height":20});
+        let region = json!({"format":"omnix-screen-png-region-review","version":1,"png":png,
+            "regions":[{"region":{"left":1,"top":2,"width":3,"height":4},"black":5,"total":12}]});
+        for (pointer, value) in [
+            ("/png/width", json!(2_000_001)),
+            ("/png/bytes", json!(12_000_001)),
+            ("/regions/0/region/left", json!(10)),
+            ("/regions/0/black", json!(13)),
+            ("/regions/0/total", json!(11)),
+        ] {
+            let mut invalid = region.clone();
+            *invalid.pointer_mut(pointer).unwrap() = value;
+            assert!(
+                validate(ReviewKind::ScreenRegionReceipt, &invalid.to_string()).is_err(),
+                "{pointer}"
+            );
+        }
+        let mut duplicate = region.clone();
+        let first = duplicate["regions"][0].clone();
+        duplicate["regions"].as_array_mut().unwrap().push(first);
+        assert!(validate(ReviewKind::ScreenRegionReceipt, &duplicate.to_string()).is_err());
+        let mut extra = batch.clone();
+        extra["plan"]["entries"][0]["text"] = json!("unreviewed");
+        assert!(validate(ReviewKind::MigrationBatchReceipt, &extra.to_string()).is_err());
     }
 }

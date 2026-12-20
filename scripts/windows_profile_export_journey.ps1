@@ -40,16 +40,7 @@ function Save-DesktopWorkspaceProfile([string]$controlName, [string]$path) {
   if ($dialogHandle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
     throw 'The profile save dialog does not own foreground'
   }
-  $filename = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-    [System.Windows.Automation.AndCondition]::new(
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'File name:'),
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-  if (-not $filename) { throw 'Profile save filename field is unavailable' }
-  $value = $filename.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-  $value.SetValue($fullPath)
-  if ($value.Current.Value -cne $fullPath -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
-    throw 'Profile save filename or foreground changed'
-  }
+  Set-OmnixOwnedDialogFilename $WindowHandle $dialogHandle 'Save reviewed workspace profile as a new JSON' $fullPath
   $save = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Save'),

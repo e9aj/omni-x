@@ -84,6 +84,21 @@ def test_profile_dialog_requires_exact_native_owner_and_foreground():
     assert "Set-VerifiedDesktopText 'Acceptance criteria · one per line' $goalCriteria" in journey
 
 
+def test_file_picker_uses_owned_dialog_and_scoped_writable_filename():
+    journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
+    helper = (ROOT / "scripts/windows_profile_export_diagnostic.ps1").read_text(encoding="utf-8")
+    profile = (ROOT / "scripts/windows_profile_export_journey.ps1").read_text(encoding="utf-8")
+    upload = journey[journey.index("function Upload-DesktopFile"):journey.index("if (-not $ChatGPTOnly)", journey.index("function Upload-DesktopFile"))]
+    assert "FindOwnedDialog($WindowHandle, $title)" in upload
+    assert "Set-OmnixOwnedDialogFilename $WindowHandle $dialogHandle $dialogTitle $fullPath" in upload
+    assert "SendUnicodeText" not in upload and "RootElement" not in upload
+    assert "Set-OmnixOwnedDialogFilename $WindowHandle $dialogHandle" in profile
+    assert "'1152'" in helper and "'1148'" in helper
+    assert "$candidates.Count -ne 1" in helper and "$value.Current.IsReadOnly" in helper
+    assert "FindOwnedDialog($owner, $title) -ne $handle" in helper
+    assert "$value.Current.Value -cne $path" in helper
+
+
 def test_responsive_region_diagnostics_preserve_geometry_requirements():
     workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
     start = workflow.index("$regions = @()")

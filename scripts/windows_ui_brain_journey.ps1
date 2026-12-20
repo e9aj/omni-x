@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows_workspace_apply_diagnostic.ps1')
 . (Join-Path $PSScriptRoot 'windows_pointer_occlusion.ps1')
 Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -2216,41 +2217,32 @@ function Upload-DesktopFile([string]$controlName, [string]$path) {
     [void][OmnixUiNativeWindow]::SetCursorPos([int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))
     if (-not [OmnixUiNativeWindow]::ClickVerifiedWindow($WindowHandle)) { throw 'Packaged pointer target lost foreground or window ownership' }
   }
-  $root = [System.Windows.Automation.AutomationElement]::RootElement
-  $dialog = $null
+  $dialogHandle = [IntPtr]::Zero
+  $dialogTitle = ''
   for ($attempt = 0; $attempt -lt 100; $attempt++) {
-    $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children,
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window))
-    foreach ($candidate in $windows) {
-      if ($candidate.Current.Name -match '^(Open|Select File|Choose File)$') { $dialog = $candidate; break }
+    foreach ($title in @('Open', 'Select File', 'Choose File')) {
+      $handle = [OmnixUiNativeWindow]::FindOwnedDialog($WindowHandle, $title)
+      if ($handle -ne [IntPtr]::Zero) {
+        if ($dialogHandle -ne [IntPtr]::Zero) { throw 'Multiple owned file pickers are unavailable for automation' }
+        $dialogHandle = $handle; $dialogTitle = $title
+      }
     }
-    if ($dialog) { break }
+    if ($dialogHandle -ne [IntPtr]::Zero) { break }
     Start-Sleep -Milliseconds 100
   }
-  if (-not $dialog) { throw "Native file picker did not open for $controlName" }
-  $editCondition = [System.Windows.Automation.AndCondition]::new(
-    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'File name:'),
-    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
-  $filename = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
-  if (-not $filename) { throw 'Native file picker filename field is unavailable' }
-  try { $filename.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($fullPath) } catch {
-    $filename.SetFocus()
-    $dialogHandle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
-    if ($dialogHandle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) {
-      throw 'Native file picker did not own foreground for synthetic path input'
-    }
-    if (-not [OmnixUiNativeWindow]::SendSelectAll($dialogHandle) -or -not [OmnixUiNativeWindow]::SendUnicodeText($fullPath, $dialogHandle)) { throw 'Could not enter the synthetic file path in the native picker' }
-  }
+  if ($dialogHandle -eq [IntPtr]::Zero) { throw "Owned native file picker did not open for $controlName" }
+  Set-OmnixOwnedDialogFilename $WindowHandle $dialogHandle $dialogTitle $fullPath
+  $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
   $openButton = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.AndCondition]::new(
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Open'),
       [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-  if (-not $openButton) { throw 'Native file picker Open button is unavailable' }
+  if (-not $openButton -or -not $openButton.Current.IsEnabled -or
+      [OmnixUiNativeWindow]::FindOwnedDialog($WindowHandle, $dialogTitle) -ne $dialogHandle -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $dialogHandle) { throw 'Owned native file picker Open button is unavailable' }
   $openButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   for ($attempt = 0; $attempt -lt 50; $attempt++) {
-    $remaining = $root.FindFirst([System.Windows.Automation.TreeScope]::Children,
-      [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $dialog.Current.Name))
-    if (-not $remaining) { return }
+    if ([OmnixUiNativeWindow]::FindOwnedDialog($WindowHandle, $dialogTitle) -ne $dialogHandle) { return }
     Start-Sleep -Milliseconds 100
   }
   throw 'Native file picker did not close after selecting the synthetic report'

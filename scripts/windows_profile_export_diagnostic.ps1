@@ -12,3 +12,63 @@ function Get-OmnixProfileExportNoticeCategory {
   if ($Names -ccontains 'Opening the local profile save dialog…') { return 'opening' }
   return 'completion_not_observed'
 }
+
+function Get-OmnixDialogFilenameControl($dialog) {
+  # Explorer-style common dialogs document edt1 (1152) and cmb13 (1148).
+  # Some UI Automation providers expose the label on the combo, not its edit.
+  $scope = [System.Windows.Automation.TreeScope]::Descendants
+  $idProperty = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+  $typeProperty = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+  $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
+  $editType = [System.Windows.Automation.ControlType]::Edit
+  $comboType = [System.Windows.Automation.ControlType]::ComboBox
+  $candidates = @{}
+  function Add-FilenameEdit($element) {
+    try {
+      $current = $element.Current
+      if (-not $current.IsEnabled -or $current.IsOffscreen -or $current.ControlType -ne $editType) { return }
+      $value = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+      if ($value.Current.IsReadOnly) { return }
+      $key = $element.GetRuntimeId() -join ','
+      if ($key) { $candidates[$key] = $element }
+    } catch { }
+  }
+  $direct = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($idProperty, '1152'),
+    [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType))
+  foreach ($edit in $dialog.FindAll($scope, $direct)) { Add-FilenameEdit $edit }
+  $comboById = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($idProperty, '1148'),
+    [System.Windows.Automation.PropertyCondition]::new($typeProperty, $comboType))
+  $comboByName = [System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'File name:'),
+    [System.Windows.Automation.PropertyCondition]::new($typeProperty, $comboType))
+  $editCondition = [System.Windows.Automation.PropertyCondition]::new($typeProperty, $editType)
+  foreach ($condition in @($comboById, $comboByName)) {
+    foreach ($combo in $dialog.FindAll($scope, $condition)) {
+      foreach ($edit in $combo.FindAll($scope, $editCondition)) { Add-FilenameEdit $edit }
+    }
+  }
+  if ($candidates.Count -eq 0) {
+    $named = [System.Windows.Automation.AndCondition]::new(
+      [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'File name:'), $editCondition)
+    foreach ($edit in $dialog.FindAll($scope, $named)) { Add-FilenameEdit $edit }
+  }
+  if ($candidates.Count -ne 1) { throw 'The owned dialog filename control is unavailable or ambiguous' }
+  return @($candidates.Values)[0]
+}
+
+function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$title, [string]$path) {
+  if ($handle -eq [IntPtr]::Zero -or [OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) { throw 'The owned file dialog does not have foreground' }
+  $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  if (-not $dialog -or [IntPtr]::new([int]$dialog.Current.NativeWindowHandle) -ne $handle) { throw 'The owned file dialog is unavailable' }
+  $edit = Get-OmnixDialogFilenameControl $dialog
+  $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+  if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+      [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) { throw 'The owned file dialog changed' }
+  $value.SetValue($path)
+  if ($value.Current.Value -cne $path -or [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
+    throw 'The owned file dialog filename or foreground changed'
+  }
+}

@@ -243,12 +243,18 @@ class TaskService:
             criteria = clauses
             method = "explicit_clauses"
         else:
-            criteria = [
-                "Define the deliverable, scope and verifiable evidence for this objective.",
-                "Complete the agreed deliverable within the current permissions and budget.",
-                "Check the delivered result against the objective and record evidence for owner review.",
-            ]
-            method = "review_template"
+            from .goal_objective_outline import objective_outline
+            outline = objective_outline(source)
+            if outline:
+                criteria = outline
+                method = "objective_outline"
+            else:
+                criteria = [
+                    "Define the deliverable, scope and verifiable evidence for this objective.",
+                    "Complete the agreed deliverable within the current permissions and budget.",
+                    "Check the delivered result against the objective and record evidence for owner review.",
+                ]
+                method = "review_template"
         return {"source_objective": source, "acceptance_criteria": criteria, "method": method,
                 "disclosure": "Local deterministic suggestion only. Nothing was saved, executed or sent to a provider. Review and edit every criterion before creating a goal; starting the saved goal is a separate action."}
 

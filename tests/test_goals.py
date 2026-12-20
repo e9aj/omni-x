@@ -3235,7 +3235,7 @@ def test_goal_milestone_suggestion_is_bounded_editable_and_inert(tmp_path):
         assert store.goals() == [] and store.jobs(10) == []
 
         template = service.suggest_goal_milestones("Produce a local evidence summary")
-        assert template["method"] == "review_template"
+        assert template["method"] == "objective_outline"
         assert len(template["acceptance_criteria"]) == 3
         assert all(0 < len(item) <= 500 for item in template["acceptance_criteria"])
         assert template["source_objective"] == "Produce a local evidence summary"

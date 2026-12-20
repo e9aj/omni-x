@@ -5169,15 +5169,15 @@ export function App() {
     setGoalDraftBusy(true);
     setGoalDraftNotice("Preparing an editable local milestone draft…");
     try {
-      const result = await invoke<{ draft: { source_objective: string; acceptance_criteria: string[]; method: "explicit_clauses" | "structured_criteria" | "review_template"; disclosure: string } }>("backend_goal_suggest_milestones", { objective });
+      const result = await invoke<{ draft: { source_objective: string; acceptance_criteria: string[]; method: "explicit_clauses" | "structured_criteria" | "objective_outline" | "review_template"; disclosure: string } }>("backend_goal_suggest_milestones", { objective });
       const draft = result?.draft;
-      if (!draft || draft.source_objective !== objective || !Array.isArray(draft.acceptance_criteria) || draft.acceptance_criteria.length < 1 || draft.acceptance_criteria.length > 10 || !draft.acceptance_criteria.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 500) || !["explicit_clauses", "structured_criteria", "review_template"].includes(draft.method) || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Goal milestone suggestion was invalid.");
+      if (!draft || draft.source_objective !== objective || !Array.isArray(draft.acceptance_criteria) || draft.acceptance_criteria.length < 1 || draft.acceptance_criteria.length > 10 || !draft.acceptance_criteria.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 500) || !["explicit_clauses", "structured_criteria", "objective_outline", "review_template"].includes(draft.method) || typeof draft.disclosure !== "string" || draft.disclosure.length > 1000) throw new Error("Goal milestone suggestion was invalid.");
       if (goalObjectiveRef.current.trim() !== objective || goalCriteriaRef.current !== originalCriteria) {
         setGoalDraftNotice("The objective or criteria changed while drafting. Nothing was replaced; request a fresh draft if needed.");
         return;
       }
       setGoalCriteriaText(draft.acceptance_criteria.join("\n"));
-      setGoalDraftNotice(`${draft.method === "structured_criteria" ? "Read the labelled criteria" : draft.method === "explicit_clauses" ? "Split explicit clauses" : "Prepared a review template"}: ${draft.acceptance_criteria.length} editable milestone${draft.acceptance_criteria.length === 1 ? "" : "s"}. ${draft.disclosure} Nothing was saved, started or sent to a provider. Review each criterion before creating the goal plan.`);
+      setGoalDraftNotice(`${draft.method === "structured_criteria" ? "Read the labelled criteria" : draft.method === "explicit_clauses" ? "Split explicit clauses" : draft.method === "objective_outline" ? "Prepared an outline from the objective" : "Prepared a review template"}: ${draft.acceptance_criteria.length} editable milestone${draft.acceptance_criteria.length === 1 ? "" : "s"}. ${draft.disclosure} Nothing was saved, started or sent to a provider. Review each criterion before creating the goal plan.`);
     } catch (error) { setGoalDraftNotice(`Could not prepare a milestone draft: ${String(error)}`); }
     finally { setGoalDraftBusy(false); }
   }

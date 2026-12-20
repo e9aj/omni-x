@@ -408,6 +408,10 @@ class LpacWorker:
                     raise exc from None
                 raise ImmutableRuntimeError(phase) from None
             if product_runtime and isinstance(exc, Exception):
+                # Preserve only fixed diagnostic categories from the preflight.
+                # Native messages and paths remain suppressed.
+                if isinstance(exc, ImmutableRuntimeError):
+                    raise exc from None
                 raise LpacUnavailable("protected product runtime could not be verified") from None
             raise
 

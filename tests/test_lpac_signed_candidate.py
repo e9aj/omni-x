@@ -94,3 +94,26 @@ def test_signed_cases_bind_rejections_to_fixed_inputs():
     extra = cases["guardian-extra-authority"]
     assert json.loads(extra[1])["path"] == "synthetic"
     assert extra[3] == 1
+
+def test_signed_candidate_reports_only_fixed_preflight_categories(monkeypatch, tmp_path, capsys):
+    import scripts.check_lpac_signed_candidate as candidate
+    import omnix.process_identity as identity
+    from omnix.windows_lpac_worker import ImmutableRuntimeError
+
+    bundle = tmp_path.resolve() / "isolated-worker"
+    bundle.mkdir()
+    environment = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+                   "OMNIX_LPAC_CPYTHON_EXPERIMENT": "1", "OMNIX_LPAC_NO_DLL_MANIFEST": "1",
+                   "RUNNER_TEMP": str(tmp_path.resolve())}
+    monkeypatch.setattr(candidate, "os", SimpleNamespace(name="nt", environ=environment))
+    monkeypatch.setattr(candidate, "_write_synthetic_attestation", lambda _: "a" * 64)
+    monkeypatch.setattr(identity, "current_windows_creation_time", lambda: 123)
+
+    def fail(*_args, **_kwargs):
+        raise ImmutableRuntimeError("credential_boundary")
+
+    monkeypatch.setattr(candidate, "_run_case", fail)
+    assert candidate.check_signed_candidate(bundle) is False
+    output = capsys.readouterr().out
+    assert output.count("reason=preflight_credential_boundary") == 4
+    assert str(bundle) not in output

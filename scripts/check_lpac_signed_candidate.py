@@ -106,6 +106,11 @@ def check_signed_candidate(bundle: Path) -> bool:
                 else:
                     reason = "response" if response_category(output, wanted) != "expected" else "passed"
                 passed = reason == "passed"
+            except windows_lpac_worker.ImmutableRuntimeError as error:
+                passed = False
+                reason = ("preflight_" + error.category
+                          if error.category in windows_lpac_worker.ImmutableRuntimeError.CATEGORIES
+                          else "launcher_unavailable")
             except (TimeoutError, subprocess.TimeoutExpired):
                 passed, reason = False, "timeout"
             except (OSError, ValueError, RuntimeError):

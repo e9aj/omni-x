@@ -91,4 +91,3 @@ def synthetic_dpapi_denial(process_handle: int) -> bool:
             kernel.CloseHandle(token)
         if encrypted.data:
             kernel.LocalFree(encrypted.data)
-

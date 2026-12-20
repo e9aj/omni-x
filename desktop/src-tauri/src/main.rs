@@ -2841,11 +2841,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_skill_revision_history(name: String) state {
+    backend_skill_revision_history(name: String, before: Option<i64>) state {
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
             return Err("skill name is invalid".into());
         }
-        request(&state, "GET", &format!("/v1/skills/{}/revision-history", encode_query(&name)), None)
+        if before.is_some_and(|cursor| cursor < 1 || cursor > 9007199254740991) {
+            return Err("skill history cursor is invalid".into());
+        }
+        let suffix = before.map(|cursor| format!("?before={cursor}")).unwrap_or_default();
+        request(&state, "GET", &format!("/v1/skills/{}/revision-history{suffix}", encode_query(&name)), None)
     }
 }
 

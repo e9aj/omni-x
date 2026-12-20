@@ -22,15 +22,16 @@ def revision_detail(source: str, source_digest: str, revision_digest: str) -> st
                       separators=(",", ":"))
 
 
-def skill_revision_history(store, name: str) -> dict:
+def skill_revision_history(store, name: str, before: int | None = None) -> dict:
     if not valid_skill_name(name):
         raise ValueError("skill name is invalid")
-    rows = store.skill_revision_events(name, 21)
+    rows = store.skill_revision_events(name, 21, before)
     entries = []
     for row in rows[:20]:
         try:
             detail = json.loads(row["detail"])
-            if (set(detail) != {"source_name", "source_sha256", "revision_sha256"}
+            if (type(row["id"]) is not int or not 1 <= row["id"] <= 9007199254740991
+                    or set(detail) != {"source_name", "source_sha256", "revision_sha256"}
                     or not valid_skill_name(row["skill"]) or type(row["created"]) not in (int, float)
                     or not math.isfinite(row["created"])
                     or row["created"] <= 0 or row["created"] > 253402300799
@@ -39,5 +40,6 @@ def skill_revision_history(store, name: str) -> dict:
                 raise ValueError
         except (TypeError, KeyError, ValueError, json.JSONDecodeError) as exc:
             raise ValueError("skill revision history is invalid") from exc
-        entries.append({"name": row["skill"], "created": row["created"], **detail})
-    return {"name": name, "entries": entries, "more": len(rows) > 20}
+        entries.append({"id": row["id"], "name": row["skill"], "created": row["created"], **detail})
+    return {"name": name, "before": before, "entries": entries, "more": len(rows) > 20,
+            "next_before": entries[-1]["id"] if len(rows) > 20 else None}

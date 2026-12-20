@@ -5128,15 +5128,24 @@ class Store:
         return [dict(row) for row in rows]
 
     @_locked
-    def skill_revision_events(self, name: str, limit: int = 21) -> list[dict]:
+    def skill_revision_events(self, name: str, limit: int = 21, before: int | None = None) -> list[dict]:
         from .skill_revision_history import valid_skill_name
-        if not valid_skill_name(name) or type(limit) is not int or not 1 <= limit <= 21:
+        if (not valid_skill_name(name) or type(limit) is not int or not 1 <= limit <= 21
+                or (before is not None and (type(before) is not int or not 1 <= before <= 9007199254740991))):
             raise ValueError("skill revision history request is invalid")
         prefix = json.dumps({"source_name": name}, separators=(",", ":"))[:-1] + ","
+        if before is not None:
+            cursor = self.db.execute(
+                """SELECT id FROM skill_events WHERE id=? AND event='revision-staged'
+                   AND (skill=? OR substr(detail,1,?)=?)""",
+                (before, name, len(prefix), prefix),
+            ).fetchone()
+            if not cursor:
+                raise ValueError("skill revision history cursor is unavailable")
         rows = self.db.execute(
-            """SELECT skill,detail,created FROM skill_events WHERE event='revision-staged'
-               AND (skill=? OR substr(detail,1,?)=?) ORDER BY id DESC LIMIT ?""",
-            (name, len(prefix), prefix, limit),
+            """SELECT id,skill,detail,created FROM skill_events WHERE event='revision-staged'
+               AND (skill=? OR substr(detail,1,?)=?) AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?""",
+            (name, len(prefix), prefix, before, before, limit),
         ).fetchall()
         return [dict(row) for row in rows]
 

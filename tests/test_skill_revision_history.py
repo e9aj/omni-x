@@ -91,3 +91,32 @@ def test_authenticated_revision_records_exact_digest_without_enabling(tmp_path, 
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+def test_revision_history_pages_are_stable_scoped_and_fail_closed(tmp_path):
+    store = Store(tmp_path / "paged-history.sqlite3")
+    try:
+        detail = revision_detail("original", "a" * 64, "b" * 64)
+        for number in range(45):
+            store.record_skill_event(f"revision-{number}", "revision-staged", detail)
+        store.record_skill_event("unrelated", "revision-staged", revision_detail("other", "c" * 64, "d" * 64))
+        first = skill_revision_history(store, "original")
+        assert first["more"] and len(first["entries"]) == 20
+        cursor = first["next_before"]
+        store.record_skill_event("new-revision", "revision-staged", detail)
+        second = skill_revision_history(store, "original", cursor)
+        third = skill_revision_history(store, "original", second["next_before"])
+        assert second["before"] == cursor and second["more"]
+        assert len(third["entries"]) == 5 and not third["more"] and third["next_before"] is None
+        names = [entry["name"] for page in (first, second, third) for entry in page["entries"]]
+        assert names == [f"revision-{number}" for number in reversed(range(45))]
+        assert len(set(names)) == 45
+        other_cursor = store.db.execute("SELECT id FROM skill_events WHERE skill='unrelated'").fetchone()[0]
+        for invalid in (0, -1, True, 2**53, other_cursor, 999999):
+            with pytest.raises(ValueError):
+                skill_revision_history(store, "original", invalid)
+        store.db.execute("DELETE FROM skill_events WHERE id=?", (cursor,))
+        store.db.commit()
+        with pytest.raises(ValueError):
+            skill_revision_history(store, "original", cursor)
+    finally:
+        store.db.close()

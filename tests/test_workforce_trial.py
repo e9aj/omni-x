@@ -30,7 +30,7 @@ def trial_fixture(tmp_path, monkeypatch):
         job = store.create_job("Fixture assignment", parent_job_id=parent, delegation_role="Reviewer",
             policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": ident,
                     "workforce_revision": team["revision"], "specialist_tools": [],
-                    "specialist_model": None, "specialist_connection_id": None})
+                    "specialist_model": None, "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
         assert store.claim_job(job)
         assert store.finish_job(job, "failed")
     store.generate_workforce_improvement_proposals()

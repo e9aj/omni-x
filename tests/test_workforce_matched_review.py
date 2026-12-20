@@ -23,7 +23,7 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
             child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
                 "agent_id": version["tasks"][0]["agent_id"], "workforce_id": team_id,
                 "workforce_revision": version["revision"], "specialist_tools": ["read_file"],
-                "specialist_model": "fixture-requested", "specialist_connection_id": None})
+                "specialist_model": "fixture-requested", "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
             assert store.claim_job(child)
             assert store.finish_job(child, state, result="Private result")
             store.record_usage(child, "local-fixture", model, tokens, 0)
@@ -60,6 +60,7 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
             return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                              separators=(",", ":")).encode()).hexdigest()
         assert all(p["scope"] == {"tools": ["read_file"], "assignment_match": "exact_saved_assignment", "route_sha256": fingerprint(["local-fixture", "fixture"]),
+                                  "endpoint_scope_sha256": fingerprint(["fixture", "a" * 64]),
                                   "requested_model_sha256": fingerprint("fixture-requested")} for p in first["pairs"])
         assert "fixture-requested" not in json.dumps(first) and "local-fixture" not in json.dumps(first)
         assert first["left_revision"] == source["revision"] and first["right_revision"] == applied["revision"]
@@ -68,6 +69,17 @@ def test_matched_pages_bind_exact_observations_and_rollback_lineage(tmp_path):
             matched_review_page(store, ident, "applied", 1, matched["review_sha256"])
         with pytest.raises(ValueError, match="changed"):
             matched_review_page(store, ident, "applied", 0, "0" * 64)
+        # A changed saved gateway invalidates an already reviewed page even
+        # when the provider/model labels and task outcomes are unchanged.
+        changed_id = first["pairs"][0]["right"]["id"]
+        with store.db:
+            store.db.execute("UPDATE jobs SET policy_json=json_set(policy_json,'$.settings_binding.endpoint_sha256',?) WHERE id=?",
+                             ("b" * 64, changed_id))
+        with pytest.raises(ValueError, match="changed"):
+            matched_review_page(store, ident, "applied", 0, matched["review_sha256"])
+        with store.db:
+            store.db.execute("UPDATE jobs SET policy_json=json_set(policy_json,'$.settings_binding.endpoint_sha256',?) WHERE id=?",
+                             ("a" * 64, changed_id))
         restored = service.restore_workforce(team_id, source["revision"], applied["revision"])
         for _ in range(3):
             record(restored, "completed", tokens=12)

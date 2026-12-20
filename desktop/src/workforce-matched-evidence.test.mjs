@@ -17,7 +17,7 @@ const page = { proposal_id: id, comparison: "applied", left_revision: hash, righ
     right: { unusable_metadata: 0, no_matching_scope: 1, surplus_in_scope: 0 } },
   provenance: "exact_matched_observation_metadata_no_task_content",
   pairs: ["d", "f", "1"].map((c, i) => ({ scope_sha256: hash,
-    scope: { tools: ["read_file"], route_sha256: hash, requested_model_sha256: null, assignment_match: "exact_saved_assignment" },
+    scope: { tools: ["read_file"], route_sha256: hash, endpoint_scope_sha256: hash, requested_model_sha256: null, assignment_match: "exact_saved_assignment" },
     left: observation(c), right: observation(String(i + 4)) })) };
 assert.equal(requireMatchedPage(page, expected), page);
 assert.equal(requireMatchedPage({ ...page, comparison: "candidate" }, { ...expected, comparison: "candidate" }).comparison, "candidate");
@@ -28,6 +28,7 @@ for (const changed of [{ review_sha256: "e".repeat(64) }, { right_revision: hash
   { pairs: [page.pairs[0], page.pairs[0], page.pairs[2]] },
   { pairs: [{ ...page.pairs[0], scope: { ...page.pairs[0].scope, tools: ["run_command"] } }, ...page.pairs.slice(1)] },
   { pairs: [{ ...page.pairs[0], scope: { ...page.pairs[0].scope, requested_model_sha256: "invalid" } }, ...page.pairs.slice(1)] },
+  { pairs: [{ ...page.pairs[0], scope: { ...page.pairs[0].scope, endpoint_scope_sha256: "invalid" } }, ...page.pairs.slice(1)] },
   { pairs: [{ ...page.pairs[0], scope: { ...page.pairs[0].scope, assignment_match: "unverified" } }, ...page.pairs.slice(1)] },
   { pairs: [{ ...page.pairs[0], scope: { ...page.pairs[0].scope, tools: [] } }, ...page.pairs.slice(1)] },
   { pairs: [{ ...page.pairs[0], left: { ...page.pairs[0].left, tokens: -1 } }, ...page.pairs.slice(1)] }]) {

@@ -26,12 +26,12 @@ export function WorkforceMatchedEvidence({ proposalId, comparison, leftRevision,
   const right = comparison === "candidate" ? "Historical candidate" : "Later revision";
   return <section aria-label={`Matched ${comparison} evidence`}>
     <h5>Inspect matched {comparison} evidence</h5>
-    <p className="muted">Only recorded metadata is shown. Rows share an exact verified assignment, provider/model and specialist scope. Prompt formats that cannot be verified are excluded. Fingerprints identify routes without exposing their names. Pairing follows recorded order and does not establish equivalent outcomes.</p>
+    <p className="muted">Only recorded metadata is shown. Rows share an exact verified assignment, provider/model, saved endpoint binding and specialist scope. Unverified assignments and unbound endpoints are excluded. Fingerprints identify routes without exposing their names. Pairing follows recorded order and does not establish equivalent outcomes.</p>
     {!page && <button type="button" disabled={busy} onClick={() => void load(0)}>Load matched observations</button>}
     {page && <>
       <p role="status">Showing {page.offset + 1}–{page.offset + page.pairs.length} of {page.pair_count} matched pairs.</p>
       <details><summary>Why observations were excluded</summary>
-        <p className="muted">Unusable metadata includes missing or incomplete provider usage, invalid specialist policy and unverified assignments. A missing matching scope means the other revision has no eligible observation with the same assignment, recorded route, tools and requested model. Surplus observations exceed the other revision’s count within a shared scope.</p>
+        <p className="muted">Unusable metadata includes missing or incomplete provider usage, invalid specialist policy, unbound endpoints and unverified assignments. A missing matching scope means the other revision has no eligible observation with the same assignment, recorded route, endpoint binding, tools and requested model. Surplus observations exceed the other revision’s count within a shared scope.</p>
         <ul>{(["left", "right"] as const).map((side) => <li key={side}>
           {side === "left" ? left : right} · {page.coverage[side].unusable_metadata} unusable metadata · {page.coverage[side].no_matching_scope} no matching scope · {page.coverage[side].surplus_in_scope} surplus in shared scope
         </li>)}</ul>
@@ -41,6 +41,7 @@ export function WorkforceMatchedEvidence({ proposalId, comparison, leftRevision,
         <div>Specialist tools · {pair.scope.tools.length ? pair.scope.tools.join(", ") : "none"}</div>
         <div>Assignment · exact saved assignment verified</div>
         <div>Recorded provider/model route fingerprint · <code>{pair.scope.route_sha256}</code></div>
+        <div>Saved endpoint scope fingerprint · <code>{pair.scope.endpoint_scope_sha256}</code></div>
         <div>Requested model · {pair.scope.requested_model_sha256
           ? <>explicit <code>{pair.scope.requested_model_sha256}</code></> : "default"}</div>
         <div>{left} · {label(pair.left)}</div><div>{right} · {label(pair.right)}</div>

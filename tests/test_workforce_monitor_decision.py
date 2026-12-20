@@ -22,7 +22,7 @@ def applied_fixture(tmp_path):
         child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
             "agent_id": version["tasks"][0]["agent_id"], "workforce_id": ident,
             "workforce_revision": version["revision"], "specialist_tools": [],
-            "specialist_model": None, "specialist_connection_id": None})
+            "specialist_model": None, "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
         assert store.claim_job(child)
         assert store.finish_job(child, state, result="Private result")
         store.record_usage(child, "local-fixture", "fixture", 10, 0)

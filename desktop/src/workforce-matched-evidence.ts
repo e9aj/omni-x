@@ -2,7 +2,7 @@ import type { AppliedMonitor } from "./workforce-applied-monitor";
 
 export type Matched = NonNullable<AppliedMonitor["matched"]>;
 export type Observation = { id: string; failed: boolean; duration: number | null; rating: number | null; tokens: number };
-type Scope = { tools: string[]; route_sha256: string; requested_model_sha256: string | null; assignment_match: "exact_saved_assignment" };
+type Scope = { tools: string[]; route_sha256: string; endpoint_scope_sha256: string; requested_model_sha256: string | null; assignment_match: "exact_saved_assignment" };
 type Pair = { scope_sha256: string; scope: Scope; left: Observation; right: Observation };
 type CoverageSide = { unusable_metadata: number; no_matching_scope: number; surplus_in_scope: number };
 export type Page = { proposal_id: string; comparison: "candidate" | "applied" | "restored"; left_revision: string; right_revision: string;
@@ -21,8 +21,8 @@ export function requireMatchedPage(value: unknown, expected: {
     (v.rating === null || number(v.rating, 5) && Number.isInteger(v.rating) && v.rating >= 1) &&
     number(v.tokens, 1e12) && Number.isSafeInteger(v.tokens) && v.tokens > 0;
   const tools = ["list_directory", "read_file", "search_text", "write_file"];
-  const scope = (v: Scope) => !!v && Object.keys(v).sort().join(",") === "assignment_match,requested_model_sha256,route_sha256,tools" &&
-    v.assignment_match === "exact_saved_assignment" && hash(v.route_sha256) && (v.requested_model_sha256 === null || hash(v.requested_model_sha256)) &&
+  const scope = (v: Scope) => !!v && Object.keys(v).sort().join(",") === "assignment_match,endpoint_scope_sha256,requested_model_sha256,route_sha256,tools" &&
+    v.assignment_match === "exact_saved_assignment" && hash(v.route_sha256) && hash(v.endpoint_scope_sha256) && (v.requested_model_sha256 === null || hash(v.requested_model_sha256)) &&
     Array.isArray(v.tools) && v.tools.length <= tools.length && v.tools.every((tool, index) =>
       tools.includes(tool) && (index === 0 || v.tools[index - 1] < tool));
   const coverage = (v: CoverageSide, excluded: number) => !!v &&

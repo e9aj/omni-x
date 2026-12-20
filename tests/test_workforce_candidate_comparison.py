@@ -18,7 +18,7 @@ def add_outcomes(store, team, states, rating, seconds, tokens, model="fixture-mo
         child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer",
             policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team["id"],
                     "workforce_name": team["name"], "workforce_revision": team["revision"],
-                    "specialist_tools": [], "specialist_model": None, "specialist_connection_id": None})
+                    "specialist_tools": [], "specialist_model": None, "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
         assert store.claim_job(child)
         assert store.finish_job(child, state, result="Private result")
         with store.db:

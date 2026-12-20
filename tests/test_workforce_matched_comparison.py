@@ -24,7 +24,7 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
                 child = store.create_job(assignment, parent_job_id=parent, delegation_role="Reviewer", policy={
                     "agent_id": version["tasks"][0]["agent_id"], "workforce_id": team_id,
                     "workforce_revision": version["revision"], "specialist_tools": tools,
-                    "specialist_model": None, "specialist_connection_id": None})
+                    "specialist_model": None, "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
                 assert store.claim_job(child)
                 assert store.finish_job(child, state, result="Private result")
                 if tokens:
@@ -54,6 +54,21 @@ def test_matches_real_route_and_recorded_scope_without_copying_task_content(tmp_
         assert len(result["sample_sha256"]) == 64
         assert "Private" not in json.dumps(result)
         assert store.workforce_improvement_comparison(proposal["id"])["outcome_review"]["candidate_comparison"]["matched"] == result
+        # Identical provider/model labels can refer to different gateways.
+        # Neither a changed endpoint nor an unbound legacy job is comparable.
+        for binding in ({"version": 1, "provider": "fixture", "endpoint_sha256": "b" * 64},
+                        {"version": 1, "provider": "other", "endpoint_sha256": "a" * 64},
+                        {"version": 1, "provider": "fixture", "endpoint_sha256": "invalid"}, None):
+            with store.db:
+                store.db.execute("UPDATE jobs SET policy_json=json_set(policy_json,'$.settings_binding',json(?)) "
+                                 "WHERE json_extract(policy_json,'$.workforce_revision')=?",
+                                 (json.dumps(binding), candidate["revision"]))
+            different = matched_candidate_comparison(store.db, proposal, candidate["revision"])
+            assert different["status"] == "insufficient" and different["matched_per_side"] == 0
+        with store.db:
+            store.db.execute("UPDATE jobs SET policy_json=json_set(policy_json,'$.settings_binding',json(?)) "
+                             "WHERE json_extract(policy_json,'$.workforce_revision')=?",
+                             (json.dumps({"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}), candidate["revision"]))
         # A changed assignment or an unverified instruction suffix cannot count
         # as evidence of comparable work, even with the same route and usage.
         with store.db:

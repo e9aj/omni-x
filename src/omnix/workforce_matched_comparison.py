@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import defaultdict
 from .usage_evidence import unreported_usage_tasks
 from .workforce_assignment_evidence import assignment_fingerprint
@@ -45,6 +46,13 @@ def _groups(db, rows):
             tools = policy["specialist_tools"]
             model = policy["specialist_model"]
             connection = policy["specialist_connection_id"]
+            binding = policy["settings_binding"]
+            if (not isinstance(binding, dict) or type(binding.get("version")) is not int or binding["version"] != 1
+                    or not isinstance(binding.get("provider"), str) or not 0 < len(binding["provider"]) <= 200
+                    or re.search(r"[\x00-\x1f\x7f]", binding["provider"])
+                    or not isinstance(binding.get("endpoint_sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", binding["endpoint_sha256"])):
+                continue
             if (not isinstance(tools, list) or any(not isinstance(t, str) or t not in _TOOLS for t in tools)
                     or len(set(tools)) != len(tools) or len(tools) > 4
                     or (model is not None and (not isinstance(model, str) or not model or len(model) > 200))
@@ -70,7 +78,8 @@ def _groups(db, rows):
             rating = ratings.get(row["id"])
             if not isinstance(rating, int) or not 1 <= rating <= 5:
                 rating = None
-            key = (next(iter(routes)), tuple(sorted(tools)), model, assignment)
+            key = (next(iter(routes)), tuple(sorted(tools)), model, assignment,
+                   (binding["provider"], binding["endpoint_sha256"]))
             groups[key].append({"id": row["id"], "failed": row["state"] == "failed",
                                 "duration": duration, "rating": rating, "tokens": tokens})
         except (KeyError, TypeError, ValueError, OverflowError):

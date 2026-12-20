@@ -21,7 +21,7 @@ def case(tmp_path):
         child = store.create_job("Private task", parent_job_id=parent, delegation_role="Reviewer", policy={
             "agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
             "workforce_revision": team["revision"], "specialist_tools": [],
-            "specialist_model": None, "specialist_connection_id": None})
+            "specialist_model": None, "specialist_connection_id": None, "settings_binding": {"version": 1, "provider": "fixture", "endpoint_sha256": "a" * 64}})
         assert store.claim_job(child)
         assert store.finish_job(child, state, result="Private result")
         return child

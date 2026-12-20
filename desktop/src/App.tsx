@@ -7910,7 +7910,8 @@ export function App() {
                   {goalPrerequisiteNotice?.goalId === goal.id && <p role="status">{goalPrerequisiteNotice.text}</p>}
                   <FeatureLoadBoundary key={`future-milestones:${goal.id}`} feature="Goal future milestones"><Suspense fallback={<p role="status">Loading future milestone review…</p>}>
                     <GoalFutureMilestones goalId={goal.id} state={goal.state} cursor={goal.current_step} steps={goal.steps} connected={status.connected && !goalBusy}
-                      onSaved={(saved) => setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current))} />
+                      onSaved={(saved) => setGoals((items) => items.map((current) => current.id === goal.id ? saved as GoalItem : current))}
+                      onCreated={(saved) => setGoals((items) => [saved as GoalItem, ...items.filter((current) => current.id !== saved.id)])} />
                   </Suspense></FeatureLoadBoundary>
                   {goal.steps.map((item, index) => {
                     const reviewKey = `${goal.id}:${index}`;

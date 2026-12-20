@@ -2035,7 +2035,16 @@ class Handler(BaseHTTPRequestHandler):
                 if len(ident) != 36 or any(char not in "0123456789abcdef-" for char in ident):
                     raise ValueError("goal identifier is invalid")
                 action = body.get("action")
-                if action == "modify":
+                if action in {"preview_successor", "create_successor"}:
+                    required = {"action", "request_limit", "token_limit", "owner_note"}
+                    if action == "create_successor":
+                        required.add("proposal_sha256")
+                    if set(body) != required:
+                        raise ValueError("goal successor fields are invalid")
+                    result = self.server.tasks.goal_action(ident, action, request_limit=body["request_limit"],
+                        token_limit=body["token_limit"], owner_note=body["owner_note"],
+                        proposal_sha256=body.get("proposal_sha256"))
+                elif action == "modify":
                     if set(body) != {"action", "objective", "acceptance_criteria", "priority", "request_limit", "token_limit", "paid_authorized", "workforce_id", "workforce_revision"}:
                         raise ValueError("goal modification fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, objective=body["objective"], acceptance_criteria=body["acceptance_criteria"], priority=body["priority"], request_limit=body["request_limit"], token_limit=body["token_limit"], paid_authorized=body["paid_authorized"], workforce_id=body["workforce_id"], workforce_revision=body["workforce_revision"])

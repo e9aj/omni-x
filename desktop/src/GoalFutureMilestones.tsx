@@ -5,14 +5,17 @@ import { GoalFailedCheckReview } from "./GoalFailedCheckReview";
 import { GoalDependencyImpact } from "./GoalDependencyImpact";
 import { GoalFutureRevision } from "./GoalFutureRevision";
 import { GoalHandoffReview } from "./GoalHandoffReview";
+import { GoalSuccessorDraft } from "./GoalSuccessorDraft";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number; depends_on?: string[];
+  task_state?: string | null;
   automatic_json_check?: object;
   automatic_tree_review?: string;
   removed_milestones?: Array<{ step: { id: string; title: string }; criterion: { text: string }; reason: string; restored_at?: number }> };
 
-export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, cursor, steps, connected, onSaved }: {
+export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, cursor, steps, connected, onSaved, onCreated }: {
   goalId: string; state: string; cursor: number; steps: Step[]; connected: boolean; onSaved: (goal: T) => void;
+  onCreated?: (goal: T) => void;
 }) {
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -55,6 +58,9 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
   return <>{treeReview}{checkReview}{handoffReview}<section className="candidate" aria-label="Review future milestones">
     <h4>Review future milestones</h4>
     <p className="muted">Only untouched, unreferenced future work can be archived while paused. Completed evidence and budgets remain unchanged.</p>
+    {state === "paused" && current?.job_id && ["failed", "cancelled"].includes(current.task_state ?? "") && onCreated &&
+      <GoalSuccessorDraft key={`${goalId}:${current.id}:${current.job_id}`} goalId={goalId} connected={connected}
+        onCreated={(draft) => onCreated(draft as unknown as T)} />}
     {state === "paused" && <GoalDependencyImpact steps={steps} />}
     {state === "paused" && <GoalFutureRevision goalId={goalId} cursor={cursor} steps={steps} connected={connected} onSaved={onSaved} />}
     <GoalDependencyAddition goalId={goalId} state={state} cursor={cursor} steps={steps} connected={connected} onSaved={onSaved} />

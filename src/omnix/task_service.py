@@ -581,6 +581,9 @@ class TaskService:
         goal = self.store.get_goal(goal_id)
         if not goal:
             raise KeyError("goal not found")
+        if action in {"preview_successor", "create_successor"}:
+            from .goal_successor import successor_request
+            return successor_request(self, goal_id, action, request_limit, token_limit, owner_note, proposal_sha256)
         if action == "modify":
             self._validated_goal_workforce(workforce_id, workforce_revision)
             updated = self.store.modify_goal_draft(goal_id, objective or "", acceptance_criteria or [], priority, request_limit, token_limit, paid_authorized, workforce_id, workforce_revision)

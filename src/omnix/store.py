@@ -330,7 +330,7 @@ class Store:
         return value
 
     @_locked
-    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None) -> dict:
+    def create_goal(self, objective: str, acceptance_criteria: list[str], priority: str = "normal", request_limit: int = 20, token_limit: int = 100000, paid_authorized: bool = False, workforce_id: str | None = None, workforce_revision: str | None = None, *, _successor=None) -> dict:
         """Persist a bounded objective with deterministic criterion-to-step decomposition."""
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 3000:
             raise ValueError("goal objective must contain 1 to 3000 characters")
@@ -369,11 +369,26 @@ class Store:
         ident, now = str(uuid.uuid4()), time.time()
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            successor_review = None
+            if _successor is not None:
+                from .goal_successor import prepare_successor_locked
+                if (paid_authorized or workforce_id or workforce_revision or priority != "normal"
+                        or request_limit != _successor["request_limit"] or token_limit != _successor["token_limit"]):
+                    raise ValueError("A successor must use the default unpaid, unassigned policy.")
+                successor_review = prepare_successor_locked(self, _successor, objective, [c["text"] for c in criteria])
+                mapped = {old["step_id"]: new["id"] for old, new in zip(successor_review["remaining"], steps)}
+                for old, new in zip(successor_review["remaining"], steps):
+                    dependencies = [mapped[d] for d in old["depends_on"] if d in mapped]
+                    if dependencies:
+                        new["depends_on"] = dependencies
             self.db.execute("INSERT INTO request_budgets(id,limit_count,used,created) VALUES (?,?,0,?)", (ident, request_limit, now))
             self.db.execute("INSERT INTO token_budgets(id,limit_count,created) VALUES (?,?,?)", (ident, token_limit, now))
             self.db.execute("INSERT INTO goals(id,objective,acceptance_json,steps_json,priority,paid_authorized,workforce_id,workforce_revision,state,current_step,created,updated) VALUES (?,?,?,?,?,?,?,?,'draft',0,?,?)",
                             (ident, objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), workforce_id, workforce_revision, now, now))
             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_created','Draft created',?)", (ident, now))
+            if successor_review is not None:
+                from .goal_successor import record_successor_locked
+                record_successor_locked(self, successor_review, ident, now)
         return self.get_goal(ident)
 
     @_locked

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createScreenTextCheckpoint, readScreenTextCheckpoint, renderRecoveredScreenText, requirePrivatePatternFreeScreenText, SCREEN_CHECKPOINT_MAX_BYTES, type ScreenTextCheckpoint } from "./screen-text-checkpoint";
+import ScreenCheckpointComparison from "./ScreenCheckpointComparison";
 
 export default function ScreenTextCheckpointReview({ text, disabled, onStage }: {
   text: string; disabled: boolean; onStage: (content: string, title: string) => boolean;
@@ -83,6 +84,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
           try { if (onStage(renderRecoveredScreenText(edited), "Recovered screenshot text")) { setRestoreConsent(false); setNotice("Recovered text staged as an unsaved Studio draft. Nothing was sent or saved."); } }
           catch (error) { setNotice(error instanceof Error ? error.message : "Recovered text could not be staged."); }
         }}>Open reviewed recovery in Studio</button>
+        <ScreenCheckpointComparison baseline={edited} current={text} disabled={disabled || busy} onStage={onStage} />
         <button type="button" onClick={() => { setRecovered(null); setEdited(""); setRestoreConsent(false); setNotice("Recovered text cleared from this view."); }}>Clear recovered text</button>
       </>}
     </fieldset>

@@ -50,6 +50,14 @@ jobs:
         run: npm audit --audit-level=high --omit=dev
       - working-directory: desktop
         run: npm run typecheck
+      - name: Run all frontend regression tests
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem src,tests -Recurse -Filter '*.test.mjs' | Select-Object -ExpandProperty FullName)
+          if ($tests.Count -eq 0) { throw 'No frontend regression tests found' }
+          node --test $tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - working-directory: desktop
         run: npm run build
   rust-audit:

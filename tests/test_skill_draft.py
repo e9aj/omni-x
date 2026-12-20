@@ -194,6 +194,7 @@ def test_completed_workflow_stages_review_only_skill_candidate(tmp_path, monkeyp
         assert store.finish_workflow_run(run_id, "completed", {"read": "private synthetic result"})
     preview = service.skill_draft_from_workflow(workflow_id)
     assert preview["completed_runs"] == 3 and "Read the selected local fixture" in preview["instructions"]
+    assert preview["duration_samples"] == 3 and preview["average_duration_seconds"] >= 0
     assert len(preview["source_outcome_sha256"]) == 64
     assert "private synthetic result" not in json.dumps(preview)
     assert "approval" in preview["disclosure"] and not (tmp_path / ".omnix").exists()

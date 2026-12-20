@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import MigrationLongPlanTransfer from "./MigrationLongPlanTransfer";
 import { checkedLongMessageFragment, MESSAGE_FRAGMENT_SIZE, previewLongMessageDraft, recheckLongMessageDraft,
   type LongMessageDraft, type MigrationMessageFragment } from "./migration-long-message";
 
@@ -121,6 +122,11 @@ export default function MigrationLongMessageReview({ path, id, sha, index, role,
         <button type="button" onClick={() => { setDraft(undefined); setReviewed(false); }}>Discard preview</button>
       </>}
       {fragment && <button type="button" onClick={() => { setFragment(undefined); setDraft(undefined); setReviewed(false); setNotice(""); }}>Clear local message review</button>}
+      <MigrationLongPlanTransfer id={id} sha={sha} index={index} draft={draft} reviewed={reviewed} disabled={disabled || busy} read={read}
+        restore={result => {
+          setFragment(result.fragment); setStart(result.start); setEnd(result.end); setPageNumber(String(result.fragment.offset / MESSAGE_FRAGMENT_SIZE + 1));
+          setDraft(result); setReviewed(false); setConfirming(false); setNotice("Passage restored. Review the exact draft again.");
+        }} />
     </fieldset>
     {notice && <p role="status">{notice}</p>}
   </details>;

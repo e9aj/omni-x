@@ -1290,7 +1290,10 @@ class TaskService:
                 "instructions": instructions, "source_workflow_sha256": source["sha256"],
                 "source_outcome_sha256": source["outcome_sha256"],
                 "completed_runs": source["completed_runs"],
-                "disclosure": "Local run states only; no independent quality validation. Draft remains disabled and requires separate creation and enable approvals."}
+                "duration_samples": source["duration_samples"], "average_duration_seconds": source["average_duration_seconds"],
+                "disclosure": f"Three revision-bound local runs completed. Duration available for {source['duration_samples']} of 3 runs"
+                + (f" (average {source['average_duration_seconds']} seconds)" if source['average_duration_seconds'] is not None else "")
+                + ". Runtime duration does not establish quality. Draft remains disabled and requires separate creation and enable approvals."}
 
     def verify_workflow_skill_candidate(self, workflow_id: str, source_sha256: str, outcome_sha256: str,
                                         name: str, description: str, instructions: str) -> None:

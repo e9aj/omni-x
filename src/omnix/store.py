@@ -3750,7 +3750,7 @@ class Store:
         row = self.db.execute("SELECT name,definition_json,updated FROM workflows WHERE id=?", (workflow_id,)).fetchone()
         if not row:
             raise ValueError("workflow was not found")
-        runs = self.db.execute("SELECT id,state,finished FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC,id DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
+        runs = self.db.execute("SELECT id,state,created,finished FROM workflow_runs WHERE workflow_id=? AND created>=? ORDER BY created DESC,rowid DESC LIMIT 3", (workflow_id, row["updated"])).fetchall()
         if len(runs) != 3 or any(run["state"] != "completed" for run in runs):
             raise ValueError("skill candidate requires three consecutive completed runs since the latest workflow edit")
         from .workflow_proactive import workflow_revision
@@ -3764,8 +3764,13 @@ class Store:
                     raise ValueError
             except (TypeError, ValueError):
                 raise ValueError("skill candidate requires three consecutive runs bound to the current workflow revision") from None
-        return {"name": row["name"], "definition": json.loads(row["definition_json"]),
+        import math
+        durations = [run["finished"] - run["created"] for run in runs
+                     if type(run["finished"]) in (int, float) and type(run["created"]) in (int, float)
+                     and math.isfinite(run["finished"] - run["created"]) and run["finished"] >= run["created"]]
+        return {"name": row["name"], "definition": definition,
                 "sha256": hashlib.sha256(row["definition_json"].encode()).hexdigest(), "completed_runs": 3,
+                "duration_samples": len(durations), "average_duration_seconds": round(sum(durations) / len(durations), 2) if durations else None,
                 "outcome_sha256": hashlib.sha256(json.dumps([expected_binding, [dict(run) for run in runs]],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
 

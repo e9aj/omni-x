@@ -1410,3 +1410,9 @@ After a successful automatic check, a failed queue attempt pauses only the exact
 [7448729 Windows](https://github.com/e9aj/omni-x/actions/runs/50686915057) confirmed that native Python loading and resource-2 activation-context creation succeed on the host and return access denied under LPAC. The packaged worker gates and profile dialog journey failed. The native filename helper now reports fixed failure categories after retaining all ownership and foreground checks. Local PowerShell parsing, C# compilation and synthetic rejection checks passed. Hosted verification is pending.
 
 The same run measured 9625 ms accessible input and 9011 ms hidden builder for a slow sample. Desktop UI thread CPU was 46 ms during the builder interval. Paired fresh-profile product/control medians were 899/724 ms input and 474/500 ms builder. The control ran later, so these figures cannot establish the cause of the outlier. [CI](https://github.com/e9aj/omni-x/actions/runs/50686915066) and [Security](https://github.com/e9aj/omni-x/actions/runs/50686915078) passed.
+
+### 20 December 2026 - Queue policy and portable passage review
+
+Queued-message approval now binds the content preference and child and parent orchestration timeouts to the existing policy digest. A change requires fresh review before execution. Workflow skill drafts disclose measured duration samples for their revision-bound runs and retain the quality limitation. Long-message migration can export and restore a local metadata-only passage plan against the exact original source, with a fresh text review.
+
+The focused queue and skill suites passed 27 tests with one skipped. Long-plan tests and TypeScript passed. The exact ae33d17 frontend suite passed 322 tests, typecheck, production build, startup-bundle and Markdown checks. Rust passed 50 tests with one ignored and Clippy passed at ae33d17. Its full Python suite remains in progress.

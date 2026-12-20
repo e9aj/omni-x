@@ -87,7 +87,7 @@ jobs:
           $pythonRuntime = python -c "import pathlib,sys; print(pathlib.Path(sys.base_prefix) / ('python%d%d.dll' % sys.version_info[:2]))"
           if ($LASTEXITCODE -ne 0) { throw 'Python runtime source could not be identified' }
           ./scripts/verify_packaged_python_runtime.ps1 -SourceRuntime $pythonRuntime -PackagedRuntime 'desktop/src-tauri/binaries/_internal/python313.dll'
-          pyinstaller --clean --noconfirm --noupx --onedir --name omnix-isolated-worker --paths src src/omnix_isolated_entry.py
+          pyinstaller --clean --noconfirm --noupx --onedir --name omnix-isolated-worker --paths src --exclude-module socket --exclude-module _socket --exclude-module socketserver --exclude-module ssl --exclude-module _ssl --exclude-module http.client --exclude-module urllib.request src/omnix_isolated_entry.py
           if ($LASTEXITCODE -ne 0) { throw 'Isolated worker build failed' }
           ./scripts/verify_packaged_python_runtime.ps1 -SourceRuntime $pythonRuntime -PackagedRuntime 'dist/omnix-isolated-worker/_internal/python313.dll'
           python scripts/verify_packaged_isolated_worker.py dist/omnix-isolated-worker
@@ -97,6 +97,10 @@ jobs:
           Copy-Item -LiteralPath dist/omnix-isolated-worker -Destination $workerDestination -Recurse
           python scripts/verify_packaged_isolated_worker.py $workerDestination
           if ($LASTEXITCODE -ne 0) { throw 'Staged isolated worker archive verification failed' }
+          if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+            python scripts/check_packaged_isolated_worker_host.py $workerDestination
+            if ($LASTEXITCODE -ne 0) { throw 'Staged isolated worker host protocol controls failed' }
+          }
       - name: Compare backend packaging startup
         shell: pwsh
         run: |

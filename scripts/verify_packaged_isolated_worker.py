@@ -6,11 +6,42 @@ import hashlib
 import os
 from pathlib import Path
 import stat
+import zipfile
 
+NETWORK_EXCLUDES = ("socket", "_socket", "socketserver", "ssl", "_ssl", "http.client", "urllib.request")
 _FORBIDDEN = {"omnix.desktop_server", "omnix.providers", "omnix.provider_worker",
               "omnix.provider_process", "omnix.runtime", "omnix.runtime_factory",
-              "omnix.lpac_provider_broker"}
+              "omnix.lpac_provider_broker", *NETWORK_EXCLUDES}
 _REQUIRED = {"omnix.lpac_provider_worker", "omnix.guardian_isolated_worker", "omnix.worker_parent_watch"}
+
+_NETWORK_FILES = {"socket", "socketserver", "ssl", "_socket", "_ssl", "http/client", "urllib/request"}
+
+
+def verify_network_bundle(bundle: Path) -> None:
+    """Reject network modules in the onedir runtime, including the base archive.
+
+    This packaging check reduces available modules. OS isolation remains a
+    separate, mandatory boundary for any future restricted execution.
+    """
+    internal = bundle / "_internal"
+    base = internal / "base_library.zip"
+    if not base.is_file() or not 0 < base.stat().st_size <= 100_000_000:
+        raise ValueError("worker base library unavailable")
+    with zipfile.ZipFile(base) as archive:
+        entries = archive.infolist()
+        if len(entries) > 10_000:
+            raise ValueError("worker base library exceeds entry limit")
+        for entry in entries:
+            name = entry.filename.replace("\\", "/").lower()
+            stem = name.removesuffix(".pyc").removesuffix(".py")
+            if stem in _NETWORK_FILES:
+                raise ValueError("network module present in worker base library")
+    for index, entry in enumerate(internal.iterdir()):
+        if index >= 10_000:
+            raise ValueError("worker runtime exceeds entry limit")
+        # Windows extension names may include an ABI suffix.
+        if entry.name.lower().split(".", 1)[0] in {"_socket", "_ssl"}:
+            raise ValueError("network extension present in worker runtime")
 
 
 def bundle_fingerprints(root: Path) -> dict[str, tuple[int, str]]:
@@ -111,6 +142,7 @@ def main() -> None:
         verify_installed_signed(bundle)
         print("Installed isolated worker: product-pinned attestation verified")
     verify_archive(executable)
+    verify_network_bundle(bundle)
     print("Packaged isolated worker: narrow module graph verified")
 
 

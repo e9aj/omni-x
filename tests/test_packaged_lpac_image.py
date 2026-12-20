@@ -55,7 +55,11 @@ def test_packaging_and_selection_share_the_fixed_resource_path():
     config = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     assert config["bundle"]["resources"]["binaries/isolated-worker/"] == "isolated-worker/"
     workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
-    assert "--name omnix-isolated-worker --paths src src/omnix_isolated_entry.py" in workflow
+    from scripts.verify_packaged_isolated_worker import NETWORK_EXCLUDES
+    command = next(line for line in workflow.splitlines() if "--name omnix-isolated-worker --paths src" in line)
+    assert all(f"--exclude-module {module}" in command for module in NETWORK_EXCLUDES)
+    assert command.endswith("src/omnix_isolated_entry.py")
+    assert "check_packaged_isolated_worker_host.py $workerDestination" in workflow
     assert "verify_packaged_isolated_worker.py (Join-Path $installDir 'isolated-worker')" in workflow
 
 

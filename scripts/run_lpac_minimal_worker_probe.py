@@ -19,13 +19,13 @@ try:
     from .check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from .check_packaged_lpac_immutable import check_native_access, failure_category
     from .check_packaged_worker_boundaries import _host_environment
-    from .verify_packaged_isolated_worker import verify_archive, _REQUIRED
+    from .verify_packaged_isolated_worker import verify_archive, _REQUIRED, NETWORK_EXCLUDES
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from check_packaged_lpac_immutable import check_native_access, failure_category
     from check_packaged_worker_boundaries import _host_environment
-    from verify_packaged_isolated_worker import verify_archive, _REQUIRED
+    from verify_packaged_isolated_worker import verify_archive, _REQUIRED, NETWORK_EXCLUDES
 
 from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
 from omnix.windows_lpac_diagnostics import classify_lpac_boot
@@ -166,7 +166,8 @@ def main() -> int:
         else:
             env = dict(os.environ, PYTHONNOUSERSITE="1", PYINSTALLER_CONFIG_DIR=str(root / "cache"))
             env.pop("PYTHONPATH", None)
-            result = subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--noupx",
+            excludes = [part for module in NETWORK_EXCLUDES for part in ("--exclude-module", module)]
+            result = subprocess.run([sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--noupx", *excludes,
                 "--onedir", "--name", "omnix-backend", "--paths", str(repo / "src"), "--distpath", str(root / "dist"),
                 "--workpath", str(root / "work"), "--specpath", str(root / "spec"), str(repo / "src" / "omnix_isolated_entry.py")],
                 cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=420, check=False)

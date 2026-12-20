@@ -35,9 +35,10 @@ def _last_review(store, proposal):
         return None
     try:
         review = json.loads(row["detail"])
-        if (not isinstance(review, dict) or set(review) != {"proposal_id", "workforce_id", "source_revision",
+        fields = {"proposal_id", "workforce_id", "source_revision",
                 "applied_revision", "original_evidence_sha256", "previous_evidence", "previous_evidence_sha256", "previous_event_id",
                 "current_evidence", "current_evidence_sha256", "signal_still_qualifies", "review_sha256"}
+        if (not isinstance(review, dict) or set(review) not in (fields, fields | {"restored_revision"})
                 or review["proposal_id"] != proposal["id"] or review["workforce_id"] != proposal["workforce_id"]
                 or review["source_revision"] != proposal["source_revision"]
                 or review["applied_revision"] != proposal["applied_revision"]
@@ -50,6 +51,11 @@ def _last_review(store, proposal):
                 or not _rating_only(proposal["evidence"], review["current_evidence"])
                 or review["review_sha256"] != _sha({k: v for k, v in review.items() if k != "review_sha256"})):
             raise ValueError
+        if "restored_revision" in review:
+            from .workforce_restored_monitor import recorded_restored_revision
+            if (not review["restored_revision"]
+                    or review["restored_revision"] != recorded_restored_revision(store.db, proposal)):
+                raise ValueError
     except (ValueError, TypeError, KeyError):
         raise ValueError("The saved monitoring rebaseline is invalid.") from None
     return {"event_id": row["id"], "review": review}
@@ -91,14 +97,20 @@ def monitor_rebaseline(store, ident, body=None):
         db.execute("BEGIN IMMEDIATE" if body is not None else "BEGIN")
         try:
             proposal = store.workforce_improvement_proposal(ident)
-            if not proposal or proposal["state"] != "applied":
-                raise ValueError("An applied proposal is required.")
+            if not proposal or proposal["state"] not in {"applied", "rolled_back"}:
+                raise ValueError("An applied or rolled-back proposal is required.")
             team = db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
-            if not team or store._workforce_revision(team["name"], team["definition_json"]) != proposal["applied_revision"]:
-                raise ValueError("The applied Workforce revision is no longer current.")
             monitor = applied_monitor_comparison(db, proposal, True)
             if not monitor or monitor["status"] != "observational":
                 raise ValueError("The exact applied definition could not be verified.")
+            restored = None
+            if proposal["state"] == "rolled_back":
+                from .workforce_restored_monitor import recorded_restored_revision
+                restored = recorded_restored_revision(db, proposal)
+                if not restored:
+                    raise ValueError("The recorded restored definition could not be verified.")
+            if not team or store._workforce_revision(team["name"], team["definition_json"]) != (restored or proposal["applied_revision"]):
+                raise ValueError("The monitored Workforce revision is no longer current.")
             latest = _last_review(store, proposal)
             previous = latest["review"]["current_evidence"] if latest else proposal["evidence"]
             current = store._exact_improvement_evidence(proposal, require_signal=False)
@@ -111,6 +123,8 @@ def monitor_rebaseline(store, ident, body=None):
                       "previous_event_id": latest["event_id"] if latest else None,
                       "current_evidence": current, "current_evidence_sha256": _sha(current),
                       "signal_still_qualifies": store._exact_improvement_evidence(proposal) is not None}
+            if restored:
+                review["restored_revision"] = restored
             review["review_sha256"] = _sha(review)
             if body is not None:
                 if body["review_sha256"] != review["review_sha256"]:

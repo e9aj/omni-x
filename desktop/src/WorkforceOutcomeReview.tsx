@@ -95,9 +95,9 @@ export function WorkforceOutcomeReviewView({ review, sourceRevision, canReconsid
       {review.monitor_rebaseline.current ? " current" : " superseded by newer evidence"}. Original approval evidence remains preserved.
       {!review.monitor_rebaseline.signal_still_qualifies && " The original signal no longer qualifies."}</p>}
     {canReconsider && <WorkforceReconsideration proposalId={review.proposal_id} onReopened={onReopened} />}
-    {review.applied_monitor?.status === "unverifiable" && !review.restored_monitor && review.applied_revision &&
+    {review.applied_monitor?.status === "unverifiable" && review.applied_revision &&
       <WorkforceMonitorRebaseline proposalId={review.proposal_id} sourceRevision={sourceRevision}
-        appliedRevision={review.applied_revision} onSaved={onReopened} />}
+        appliedRevision={review.applied_revision} rolledBack={!!review.restored_monitor} onSaved={onReopened} />}
     {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} proposalId={review.proposal_id} />}
     {review.applied_monitor?.status === "observational" && review.applied_monitor.matched?.status === "matched" &&
       review.applied_monitor.source_revision && review.applied_monitor.revision && <WorkforceMatchedEvidence

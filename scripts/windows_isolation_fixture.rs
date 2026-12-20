@@ -104,7 +104,6 @@ extern "system" {
     fn GetLastError() -> u32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn SetCurrentDirectoryW(path: *const u16) -> i32;
-    fn SetDllDirectoryW(path: *const u16) -> i32;
     fn CreateActCtxW(context: *const ActCtx) -> *mut c_void;
     fn ReleaseActCtx(context: *mut c_void);
 }
@@ -298,35 +297,6 @@ fn diagnostic_load_error(error: u32) -> i32 {
     }
 }
 
-// Hosted diagnostic only. Match PyInstaller 6.22.3's process-local staged
-// directory and single LOAD_WITH_ALTERED_SEARCH_PATH call. No Python exports
-// are invoked. The fixed target is adjacent to this disposable fixture.
-fn probe_pyinstaller_core() -> i32 {
-    let Some(internal) = staged_internal() else { return 93; };
-    let core = internal.join("python313.dll");
-    let directory: Vec<u16> = internal.as_os_str().encode_wide().chain(Some(0)).collect();
-    let image: Vec<u16> = core.as_os_str().encode_wide().chain(Some(0)).collect();
-    unsafe {
-        if SetDllDirectoryW(directory.as_ptr()) == 0 { return 99; }
-        let module = LoadLibraryExW(image.as_ptr(), ptr::null_mut(), 0x0008);
-        if module.is_null() { return diagnostic_load_error(GetLastError()); }
-        // Reject an unexpected already-loaded image rather than treating it as
-        // a successful load of the exact staged Python DLL.
-        let mut actual = vec![0u16; 32768];
-        let length = GetModuleFileNameW(module, actual.as_mut_ptr(), actual.len() as u32) as usize;
-        let result = if length == 0 || length >= actual.len() { 98 } else {
-            use std::os::windows::ffi::OsStringExt;
-            let loaded = std::path::PathBuf::from(std::ffi::OsString::from_wide(&actual[..length]));
-            match (fs::canonicalize(core), fs::canonicalize(loaded)) {
-                (Ok(expected), Ok(found)) if expected == found => 0,
-                (Ok(_), Ok(_)) => 97,
-                _ => 98,
-            }
-        };
-        FreeLibrary(module);
-        result
-    }
-}
 
 // Fixed synthetic fixture only. Obtain handles to test access rights without
 // changing, deleting or writing any file, including when the policy is wrong.
@@ -362,7 +332,6 @@ fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
-        "runtime-load-pyinstaller-core" if args[2] == "python313.dll" => probe_pyinstaller_core(),
         "runtime-winsock-startup" if args[2] == "v11" => winsock_startup_only(0x0101),
         "runtime-winsock-startup" if args[2] == "v22" => winsock_startup_only(0x0202),
         "runtime-immutable-control" if args[2] == "synthetic" => immutable_runtime_access(false),

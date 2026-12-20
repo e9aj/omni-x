@@ -26,6 +26,7 @@ def test_fixed_native_probe_compares_host_and_immutable_lpac(tmp_path, monkeypat
     monkeypatch.setattr(probe, "os", SimpleNamespace(environ={"SystemRoot": str(tmp_path / "windows")}))
     monkeypatch.setattr(probe.shutil, "which", lambda _: "rustc")
     monkeypatch.setattr(probe, "verify_archive", lambda path: calls.append(("verify", path)))
+    monkeypatch.setattr(probe, "verify_probe_imports", lambda path: calls.append(("imports", path)))
 
     def copy(source, destination, *, executable_name):
         assert source == probe.BUNDLE and executable_name == "omnix-isolated-worker.exe"
@@ -56,18 +57,33 @@ def test_fixed_native_probe_compares_host_and_immutable_lpac(tmp_path, monkeypat
     monkeypatch.setattr(probe, "LpacWorker", Worker)
     probe.run()
     worker = next(call for call in calls if call[0] == "worker")
-    assert worker[2:] == (("runtime-load-pyinstaller-core", "python313.dll"),
-                          {"stage_bundle": True, "immutable_runtime": True})
-    assert calls[-2][1][1:] == probe.ARGUMENTS
+    assert worker[2:] == ((), {"stage_bundle": True, "immutable_runtime": True})
+    assert len(calls[-2][1]) == 1
+    assert any(call[0] == "imports" for call in calls)
     assert "host=loaded" in capsys.readouterr().out
     assert list(tmp_path.iterdir()) == []
 
 
 def test_native_fixture_uses_fixed_target_and_single_upstream_load():
     source = probe.SOURCE.read_text(encoding="utf-8")
-    body = source.split("fn probe_pyinstaller_core()", 1)[1].split("\n}\n", 1)[0]
-    assert 'internal.join("python313.dll")' in body
-    assert "SetDllDirectoryW(directory.as_ptr())" in body
-    assert "LoadLibraryExW(image.as_ptr(), ptr::null_mut(), 0x0008)" in body
+    body = source.split("unsafe fn probe()", 1)[1].split("\n}\n", 1)[0]
+    assert 'b"\\\\python313.dll"' in body
+    assert "SetDllDirectoryW(target)" in body
+    assert "LoadLibraryExW(target, ptr::null_mut(), 0x0008)" in body
     assert body.count("LoadLibraryExW(") == 1
-    assert '"runtime-load-pyinstaller-core" if args[2] == "python313.dll"' in source
+    assert "#![no_std]" in source and "#![no_main]" in source
+    assert '#[link(name = "kernel32")]' in source
+
+
+@pytest.mark.parametrize("imports,delay,accepted", [
+    (["KERNEL32.dll"], [], True), (["kernel32.dll", "ws2_32.dll"], [], False),
+    (["kernel32.dll"], ["ws2_32.dll"], False), ([], [], False),
+])
+def test_import_check_rejects_extra_or_delayed_dependencies(monkeypatch, tmp_path, imports, delay, accepted):
+    monkeypatch.setattr(probe, "inspect_python_pe", lambda *_args, **_kwargs: {
+        "imports": imports, "delay_imports": delay})
+    if accepted:
+        probe.verify_probe_imports(tmp_path / "probe.exe")
+    else:
+        with pytest.raises(ValueError, match="imports are unverified"):
+            probe.verify_probe_imports(tmp_path / "probe.exe")

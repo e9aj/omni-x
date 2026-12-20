@@ -15,22 +15,30 @@ import tempfile
 from omnix.windows_lpac_worker import LpacWorker
 
 if __package__:
+    from .check_lpac_python_pe import inspect_python_pe
     from .run_lpac_socket_dependencies import copy_bundle
     from .verify_packaged_isolated_worker import verify_archive
 else:
+    from check_lpac_python_pe import inspect_python_pe
     from run_lpac_socket_dependencies import copy_bundle
     from verify_packaged_isolated_worker import verify_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "desktop/src-tauri/binaries/isolated-worker"
-SOURCE = ROOT / "scripts/windows_isolation_fixture.rs"
-ARGUMENTS = ("runtime-load-pyinstaller-core", "python313.dll")
+SOURCE = ROOT / "scripts/lpac_pyinstaller_native_probe.rs"
 RESULTS = {
     0: "loaded", 80: "access_denied", 81: "module_missing", 82: "initialisation_failed",
     83: "other_loader_error", 84: "activation_error", 85: "image_format_error",
     86: "invalid_parameter", 87: "signature_error", 93: "stage_unavailable",
     97: "unexpected_image", 98: "identity_unverified", 99: "directory_setup_failed",
 }
+
+
+def verify_probe_imports(executable: Path) -> None:
+    """Reject preloaded runtime or networking dependencies before either run."""
+    metadata = inspect_python_pe(executable, include_imports=True)
+    if [name.lower() for name in metadata["imports"]] != ["kernel32.dll"] or metadata["delay_imports"]:
+        raise ValueError("native probe imports are unverified")
 
 
 def require_hosted() -> Path:
@@ -59,17 +67,20 @@ def run() -> None:
         probe = bundle / "omnix-lpac-native-load-probe.exe"
         if probe.exists():
             raise ValueError("unexpected probe identity")
-        compiled = subprocess.run([compiler, "-O", "--edition=2021", str(SOURCE), "-o", str(probe)],
+        compiled = subprocess.run([compiler, "-O", "--edition=2021", "-C", "panic=abort", "-C",
+                                   "default-linker-libraries=no", "-C", "link-arg=/ENTRY:mainCRTStartup",
+                                   "-C", "link-arg=/SUBSYSTEM:CONSOLE", str(SOURCE), "-o", str(probe)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
         if compiled.returncode != 0 or not probe.is_file():
             raise ValueError("native probe compilation failed")
+        verify_probe_imports(probe)
         host_env = {"SystemRoot": system, "WINDIR": system, "PATH": str(Path(system) / "System32")}
-        host = subprocess.run([str(probe), *ARGUMENTS], env=host_env, stdout=subprocess.DEVNULL,
+        host = subprocess.run([str(probe)], env=host_env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=15, check=False)
         if host.returncode != 0:
             raise ValueError("native host positive control failed")
         print("LPAC native Python load: host=loaded")
-        with LpacWorker(probe, ARGUMENTS, stage_bundle=True, immutable_runtime=True) as worker:
+        with LpacWorker(probe, (), stage_bundle=True, immutable_runtime=True) as worker:
             code = worker.wait(15_000)
         if code not in RESULTS:
             raise ValueError("native LPAC result unavailable")

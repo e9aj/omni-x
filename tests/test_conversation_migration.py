@@ -158,6 +158,33 @@ def test_import_excludes_ambiguous_private_channel_and_hidden_metadata(tmp_path)
     assert "Synthetic private sentinel" not in (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
 
 
+def test_hidden_message_and_content_flags_never_enter_review_or_note(tmp_path):
+    payload = export_payload()
+    mapping = payload[0]["mapping"]
+    for index, field in enumerate(("is_hidden", "is_visually_hidden_from_conversation")):
+        mapping[f"message-hidden-{index}"] = {"message": {
+            "author": {"role": "assistant"}, "content": {"parts": [f"Private message sentinel {index}"]},
+            "create_time": 30 + index, "metadata": {}, "recipient": "all", field: True}}
+        mapping[f"content-hidden-{index}"] = {"message": {
+            "author": {"role": "assistant"},
+            "content": {"parts": [f"Private content sentinel {index}"], field: "true"},
+            "create_time": 40 + index, "metadata": {}, "recipient": "all"}}
+    source = tmp_path / "conversations.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    extractor = DocumentExtractor(tmp_path)
+    preview = inspect_export(extractor, source.name)
+    selected = preview["conversations"][0]
+    assert selected["message_count"] == 2
+    assert "Private" not in selected["preview"]
+    reviewed = inspect_conversation(extractor, source.name, selected["id"], preview["source_sha256"])
+    assert "Private message sentinel" not in reviewed["content"]
+    assert "Private content sentinel" not in reviewed["content"]
+    saved = import_conversation(extractor, MarkdownVault(tmp_path / "vault"), source.name,
+                                selected["id"], preview["source_sha256"], "visible-only.md")
+    note = (tmp_path / "vault" / saved["path"]).read_text(encoding="utf-8")
+    assert "Private message sentinel" not in note and "Private content sentinel" not in note
+
+
 def test_chatgpt_preview_limit_and_actual_import_limit_are_disclosed_separately(tmp_path):
     payload = export_payload()
     payload[0]["mapping"]["a"]["message"]["content"]["parts"] = ["Visible " + "x" * 500]

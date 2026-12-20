@@ -169,13 +169,17 @@ def _parse_conversation(item: object, index: int, *, contains_visible: str | Non
             continue
         if recipient is not None and (not isinstance(recipient, str) or recipient not in {"all", ""}):
             continue
-        if (source_name == "ChatGPT" and message.get("is_hidden", False) is False
-                and message.get("is_visually_hidden_from_conversation", False) is False):
-            content = message.get("content")
-            if (isinstance(content, dict) and content.get("is_hidden", False) is False
-                    and content.get("is_visually_hidden_from_conversation", False) is False):
-                parts = content.get("parts")
-                omitted_media_blocks += recognised_media_blocks(parts if isinstance(parts, list) else [content])
+        content = message.get("content")
+        # Hidden flags may appear on the message or its content, not only in
+        # metadata. An ambiguous value is not evidence that text was visible.
+        if (message.get("is_hidden", False) is not False
+                or message.get("is_visually_hidden_from_conversation", False) is not False
+                or isinstance(content, dict) and (content.get("is_hidden", False) is not False
+                    or content.get("is_visually_hidden_from_conversation", False) is not False)):
+            continue
+        if source_name == "ChatGPT":
+            parts = content.get("parts") if isinstance(content, dict) else None
+            omitted_media_blocks += recognised_media_blocks(parts if isinstance(parts, list) else [content])
         text, message_truncated = _message_text(message)
         if not text:
             continue

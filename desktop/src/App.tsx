@@ -8,7 +8,7 @@ import type { ProfilePreferences } from "./profile-settings-types";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
 import { scheduleWorkspaceFrame } from "./startup-frame";
-import { loadMigrationRecovery, loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
+import { loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
 import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
 import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
@@ -45,12 +45,9 @@ import { prepareStoppedTaskFollowUp, requireExactQueuedDraft } from "./queue-dra
 import { matchesPlainQueueHead, planPlainQueueBatch, samePlainQueuePlan } from "./queue-dispatch-plan";
 import { isQueuedTextFile, matchesQueuedTextFiles, readQueuedNoteDraft, sameQueuedAttachment, queuedNoteReferences, type QueuedAttachment, type SelectedQueueTextFile } from "./queued-note-attachment";
 import { readQueueAttachmentSource } from "./queue-attachment-source";
-import { MigrationBatchItem, MigrationReviewReceipt, markMigrationConversationReviewed, noteDigest, planMigrationBatch, reviewedMigrationImports, reviewedMigrationSelectionCount, updateMigrationBatchSelection, verifyImportedMigrationNote } from "./migration-batch";
-import { migrationExcerptMatches, type MigrationExcerpt as ReviewedMigrationExcerpt } from "./migration-excerpt";
+import type { MigrationBatchItem, MigrationReviewReceipt } from "./migration-batch";
+import type { MigrationExcerpt as ReviewedMigrationExcerpt } from "./migration-excerpt";
 import type { RedactedMigrationDraft } from "./migration-redacted-draft";
-import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
-import { requireMissingMigrationDestinations } from "./migration-destination-preflight";
-import { migrationPreflightTargets } from "./migration-import-preflight";
 import type { WorkspaceProfileImportReview } from "./workspace-profile-import";
 import { exportableWorkspaceProfile } from "./workspace-profile-export";
 import { persistWorkspaceProfiles, prepareWorkspaceProfileList, requireCompleteWorkspaceProfiles, WORKSPACE_PROFILES_KEY } from "./workspace-profile-persistence";
@@ -58,9 +55,9 @@ import { confirmWorkspacePreferenceUndo, prepareWorkspaceNote, prepareWorkspaceP
 import type { WorkspacePreferences } from "./workspace-profile-update";
 import type { LocalSkillFileReview } from "./skill-file-review";
 import type { MigrationTitleSearch } from "./migration-search";
-import { makeMigrationSelectionPlan, readMigrationSelectionPlan, restoreMigrationSelectionPlan, writeMigrationSelectionPlan, MIGRATION_SELECTION_PLAN_KEY, type MigrationSelectionPlan } from "./migration-selection-plan";
+import type { MigrationSelectionPlan } from "./migration-selection-plan";
 import type { UnconfirmedMigrationNote, MigrationRecoveryCheck } from "./migration-recovery";
-import { exactMarkdownNoteReadback, markdownDestinationAvailable, markdownRecoveryMatches, readMarkdownRecovery, writeMarkdownRecovery, MARKDOWN_RECOVERY_KEY, UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
+import type { UnconfirmedMarkdownNote } from "./markdown-migration-recovery";
 import { markdownImportConfirmation, matchesMarkdownImportConfirmation, type MarkdownImportConfirmation } from "./markdown-import-confirmation";
 import type { SelectedMarkdown } from "./MarkdownPageSelection";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
@@ -1100,7 +1097,7 @@ export function App() {
   // can open without synchronously reading unrelated local recovery data.
   const recoveryLoadedRef = useRef({ screen: false, studio: false, migration: false });
   const [recoveryLoaded, setRecoveryLoaded] = useState({ screen: false, studio: false, migration: false });
-  const [migrationTools, setMigrationTools] = useState<typeof import("./migration-recovery") | null>(null);
+  const [migrationTools, setMigrationTools] = useState<typeof import("./migration-feature-tools") | null>(null);
   const [migrationToolsError, setMigrationToolsError] = useState(false);
   const [migrationToolsRetry, setMigrationToolsRetry] = useState(0);
   const activeRecoveryFeature = recoveryFeature(section, navigationSelection);
@@ -1125,9 +1122,9 @@ export function App() {
     if (activeRecoveryFeature !== "migration" || loaded.migration) return;
     let active = true;
     setMigrationToolsError(false);
-    void import("./migration-recovery").then((tools) => {
+    void import("./migration-feature-tools").then((tools) => {
       if (!active) return;
-      const result = loadMigrationRecovery(() => localStorage, tools.readMigrationRecovery);
+      const result = tools.loadMigrationRecovery(() => localStorage);
       setMigrationTools(tools);
       setMigrationSelectionPlan(result.plan.value);
       setMigrationPlanIssue(result.plan.issue);
@@ -4205,49 +4202,49 @@ export function App() {
   }
   function renderMigrationFullReviewPages(label: string) {
     if (!migrationFullReview) return null;
-    const page = migrationFullReviewPage(migrationFullReview.content, migrationFullReviewPageIndex);
+    const page = migrationTools!.migrationFullReviewPage(migrationFullReview.content, migrationFullReviewPageIndex);
     return <>
       <p className="muted" role="status" aria-live="polite">Exact note characters {page.from.toLocaleString()}–{page.to.toLocaleString()} of {page.total.toLocaleString()} · page {page.page + 1} of {page.pages}. The source footer is included on the final page.</p>
       <textarea className="document-preview" aria-label={label} readOnly rows={14} value={page.text} />
       {page.pages > 1 && <div className="migration-pages" role="group" aria-label="Full conversation note review pages"><button type="button" disabled={page.page === 0} onClick={() => setMigrationFullReviewPageIndex(page.page - 1)}>Previous note page</button><button type="button" disabled={page.page + 1 >= page.pages} onClick={() => { setMigrationFullReviewPageIndex(page.page + 1); setMigrationHighestReviewPageShown((shown) => Math.max(shown, page.page + 1)); }}>Next note page</button></div>}
-      <p className="muted">{migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown) ? "All bounded pages have been displayed. Mark reviewed only after checking the exact text." : "Display every page before marking this exact note reviewed. No note has been created."}</p>
+      <p className="muted">{migrationTools!.migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown) ? "All bounded pages have been displayed. Mark reviewed only after checking the exact text." : "Display every page before marking this exact note reviewed. No note has been created."}</p>
     </>;
   }
   function plannedBatchConversations() {
-    return planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected);
+    return migrationTools ? migrationTools.planMigrationBatch(migrationBatchFolder, migrationSourceHash, migrationBatchSelected) : [];
   }
   function saveMigrationSelectionPlan() {
     if (!migrationSourceVerified || migrationBusy || migrationPlanIssue || !plannedBatchConversations().length) return;
     try {
-      const durable = readMigrationSelectionPlan(localStorage);
+      const durable = migrationTools!.readMigrationSelectionPlan(localStorage);
       if (JSON.stringify(durable) !== JSON.stringify(migrationSelectionPlan)) throw new Error("The saved plan changed in another window. Restart OMNI-X to reload it.");
-      const plan = makeMigrationSelectionPlan(migrationSourceHash, migrationBatchFolder, migrationBatchSelected);
+      const plan = migrationTools!.makeMigrationSelectionPlan(migrationSourceHash, migrationBatchFolder, migrationBatchSelected);
       if (durable && !window.confirm("Replace the saved local selection plan? No Brain notes will change.")) return;
-      writeMigrationSelectionPlan(localStorage, plan);
+      migrationTools!.writeMigrationSelectionPlan(localStorage, plan);
       setMigrationSelectionPlan(plan);
       setMigrationPlanNotice("Selection positions and destination folder saved locally. Review marks and conversation text were not saved.");
     } catch (error) { setMigrationPlanNotice(`Selection plan could not be saved: ${String(error)}`); }
   }
   function clearMigrationSelectionPlan() {
-    if (migrationBusy || !window.confirm("Clear the saved local selection plan? Source exports and Brain notes will remain unchanged.")) return;
+    if (!migrationTools || migrationBusy || !window.confirm("Clear the saved local selection plan? Source exports and Brain notes will remain unchanged.")) return;
     try {
-      if (!migrationPlanIssue && JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) {
+      if (!migrationPlanIssue && JSON.stringify(migrationTools!.readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) {
         throw new Error("The saved plan changed in another window. Restart OMNI-X to reload it.");
       }
       if (migrationPlanIssue) {
         let readable = false;
-        try { readMigrationSelectionPlan(localStorage); readable = true; } catch { /* Only clear an unreadable plan. */ }
+        try { migrationTools!.readMigrationSelectionPlan(localStorage); readable = true; } catch { /* Only clear an unreadable plan. */ }
         if (readable) throw new Error("The saved plan changed. Restart OMNI-X to reload it.");
       }
-      localStorage.removeItem(MIGRATION_SELECTION_PLAN_KEY);
+      localStorage.removeItem(migrationTools!.MIGRATION_SELECTION_PLAN_KEY);
       setMigrationSelectionPlan(null); setMigrationPlanIssue(""); setMigrationPlanNotice("Saved selection plan cleared. No notes were changed.");
     } catch (error) { setMigrationPlanNotice(`Selection plan could not be cleared: ${String(error)}`); }
   }
   function importMigrationSelectionPlan(plan: MigrationSelectionPlan): boolean {
     if (migrationBusy || migrationPlanIssue || migrationImportInFlightRef.current) return false;
     try {
-      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) return false;
-      writeMigrationSelectionPlan(localStorage, plan);
+      if (JSON.stringify(migrationTools!.readMigrationSelectionPlan(localStorage)) !== JSON.stringify(migrationSelectionPlan)) return false;
+      migrationTools!.writeMigrationSelectionPlan(localStorage, plan);
       setMigrationSelectionPlan(plan);
       setMigrationPlanNotice("Reviewed selection plan saved locally. Inspect the exact export before restoring it.");
       return true;
@@ -4260,10 +4257,10 @@ export function App() {
     if (migrationBatchSelected.length && !window.confirm("Replace the current unsaved batch selection and review marks with the saved selection? All restored notes must be reviewed again.")) return;
     setMigrationBusy(true);
     try {
-      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed in another window.");
-      const selected = await restoreMigrationSelectionPlan(plan, source, (offset) =>
+      if (JSON.stringify(migrationTools!.readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed in another window.");
+      const selected = await migrationTools!.restoreMigrationSelectionPlan(plan, source, (offset) =>
         invoke<unknown>("backend_brain_import_conversations", { path, offset }));
-      if (JSON.stringify(readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed while reading the export.");
+      if (JSON.stringify(migrationTools!.readMigrationSelectionPlan(localStorage)) !== JSON.stringify(plan)) throw new Error("The saved plan changed while reading the export.");
       setMigrationBatchSelected(selected); setMigrationBatchFolder(plan.folder); setMigrationBatchReviewed([]);
       setMigrationBatchConfirming(false); setMigrationFullReview(undefined); setMigrationBatchImportedPaths([]);
       setMigrationBatchStatus(""); setMigrationPlanNotice("Selection restored from the exact local export. Review every full note again before importing. No notes were created.");
@@ -4413,10 +4410,10 @@ export function App() {
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     if (!selected || !migrationFullReview || migrationBusy || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationFullReview.source_sha256)) return;
-    if (!migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)) { setMigrationStatus("Display every bounded full-note page before marking it reviewed. No note was created."); return; }
+    if (!migrationTools!.migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)) { setMigrationStatus("Display every bounded full-note page before marking it reviewed. No note was created."); return; }
     setMigrationBusy(true);
     try {
-      const receipt = (await markMigrationConversationReviewed([], { ...selected, source_sha256: migrationSourceHash }, migrationFullReview))[0];
+      const receipt = (await migrationTools!.markMigrationConversationReviewed([], { ...selected, source_sha256: migrationSourceHash }, migrationFullReview))[0];
       setMigrationSingleReviewed(receipt);
       setMigrationFullReview(undefined);
       setMigrationConfirming(false);
@@ -4426,10 +4423,10 @@ export function App() {
   }
   async function markBatchConversationReviewed(item: MigrationBatchItem) {
     if (!migrationFullReview || migrationBusy || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, item.source_sha256) || !migrationBatchSelected.some((selected) => selected.id === item.id && selected.source_sha256 === migrationSourceHash)) return;
-    if (!migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)) { setMigrationBatchStatus("Display every bounded full-note page before marking it reviewed. No note was created."); return; }
+    if (!migrationTools!.migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)) { setMigrationBatchStatus("Display every bounded full-note page before marking it reviewed. No note was created."); return; }
     setMigrationBusy(true);
     try {
-      setMigrationBatchReviewed(await markMigrationConversationReviewed(migrationBatchReviewed, item, migrationFullReview));
+      setMigrationBatchReviewed(await migrationTools!.markMigrationConversationReviewed(migrationBatchReviewed, item, migrationFullReview));
       setMigrationFullReview(undefined);
       setMigrationBatchConfirming(false);
       setMigrationBatchStatus(`Marked the exact bounded note for “${item.title}” reviewed in this window. No note, task or provider request was made.`);
@@ -4441,7 +4438,7 @@ export function App() {
     if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || planned.length < 1 || planned.length > 10) return;
     if (migrationUnconfirmedNotes.length + planned.length > 20) { setMigrationBatchStatus("The recovery list is full. Check exact Brain notes before importing more."); return; }
     if (!migrationTools!.migrationDestinationsAvailable(planned.map((item) => item.destination), migrationUnconfirmedNotes)) { setMigrationBatchConfirming(false); setMigrationBatchStatus("An intended destination has an unconfirmed earlier create. Check its exact Brain note before importing this batch."); return; }
-    if (reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== planned.length || planned.length !== migrationBatchSelected.length) { setMigrationBatchConfirming(false); setMigrationBatchStatus("Review and mark the exact full note text for every selected conversation before batch import. Nothing was created."); return; }
+    if (migrationTools!.reviewedMigrationSelectionCount(migrationBatchSelected, migrationBatchReviewed, migrationSourceHash) !== planned.length || planned.length !== migrationBatchSelected.length) { setMigrationBatchConfirming(false); setMigrationBatchStatus("Review and mark the exact full note text for every selected conversation before batch import. Nothing was created."); return; }
     if (!confirm) { setMigrationBatchConfirming(true); setMigrationBatchStatus(`Review the exact ${planned.length} local destination${planned.length === 1 ? "" : "s"} below. Only checked conversations will be imported; private analysis is excluded. Existing Brain notes cannot be overwritten. No provider request or agent-memory update will occur.`); return; }
     setMigrationBatchConfirming(false);
     migrationImportInFlightRef.current = true;
@@ -4450,8 +4447,8 @@ export function App() {
     setMigrationBatchStatus("Importing the reviewed selections from the unchanged export…");
     let writeStarted = false;
     try {
-      const reviewedSelections = reviewedMigrationImports(planned, migrationBatchSelected, migrationBatchReviewed, migrationSourceHash);
-      await requireMissingMigrationDestinations(reviewedSelections.map((item) => item.destination),
+      const reviewedSelections = migrationTools!.reviewedMigrationImports(planned, migrationBatchSelected, migrationBatchReviewed, migrationSourceHash);
+      await migrationTools!.requireMissingMigrationDestinations(reviewedSelections.map((item) => item.destination),
         (path) => invoke<unknown>("backend_brain_note", { path }));
       const pending = reviewedSelections.map((item) => ({ path: item.destination, conversation_id: item.conversation_id,
         source_sha256: migrationSourceHash, content_sha256: item.reviewed_sha256 }));
@@ -4464,7 +4461,7 @@ export function App() {
       for (const entry of result.imported) {
         const receipt = migrationBatchReviewed.find((item) => item.conversation_id === entry.conversation_id && item.source_sha256 === migrationSourceHash);
         if (!receipt) throw new Error("The reviewed note receipt is unavailable. Inspect Brain before retrying.");
-        await verifyImportedMigrationNote(receipt, await invoke<{ content: string }>("backend_brain_note", { path: entry.path }), entry.size);
+        await migrationTools!.verifyImportedMigrationNote(receipt, await invoke<{ content: string }>("backend_brain_note", { path: entry.path }), entry.size);
       }
       try { settleMigrationNotes(result.imported.map((item) => item.path), [...migrationUnconfirmedNotes, ...pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("Confirmed notes remain locked because recovery cleanup failed."); }
@@ -4493,7 +4490,7 @@ export function App() {
     if (!selected || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationSourceHash) || !destination || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue) return;
     if (migrationUnconfirmedNotes.length >= 20) { setMigrationStatus("The recovery list is full. Check exact Brain notes before importing more."); return; }
     if (!migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) { setMigrationConfirming(false); setMigrationStatus("This destination has an unconfirmed earlier create. Check its exact Brain note before another import."); return; }
-    if (reviewedMigrationSelectionCount([{ ...selected, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) !== 1) {
+    if (migrationTools!.reviewedMigrationSelectionCount([{ ...selected, source_sha256: migrationSourceHash }], migrationSingleReviewed ? [migrationSingleReviewed] : [], migrationSourceHash) !== 1) {
       setMigrationConfirming(false); setMigrationStatus("Review and mark the exact full note text before importing this conversation. Nothing was created."); return;
     }
     if (!confirmed) {
@@ -4509,7 +4506,7 @@ export function App() {
     let writeStarted = false;
     try {
       if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. No import was attempted.");
-      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      await migrationTools!.requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       const pending = { path: destination, conversation_id: migrationSingleReviewed.conversation_id,
         source_sha256: migrationSingleReviewed.source_sha256, content_sha256: migrationSingleReviewed.content_sha256 };
       try { journalMigrationNotes([pending]); }
@@ -4518,7 +4515,7 @@ export function App() {
       const result = await invoke<{ path: string; title: string; message_count: number; source_sha256: string; size: number }>("backend_brain_import_conversation", { path: migrationPath.trim(), conversationId: selected.id, sourceSha256: migrationSourceHash, destination, reviewedSha256: migrationSingleReviewed.content_sha256 });
       if (!result || typeof result.path !== "string" || result.path !== destination || result.title !== selected.title || result.message_count !== selected.message_count || result.source_sha256 !== migrationSourceHash || !Number.isInteger(result.size) || result.size < 1 || result.size > 5_000_000) throw new Error("Conversation import confirmation was invalid.");
       if (!migrationSingleReviewed) throw new Error("The reviewed note receipt is unavailable. Inspect Brain before retrying.");
-      await verifyImportedMigrationNote(migrationSingleReviewed, await invoke<{ content: string }>("backend_brain_note", { path: result.path }), result.size);
+      await migrationTools!.verifyImportedMigrationNote(migrationSingleReviewed, await invoke<{ content: string }>("backend_brain_note", { path: result.path }), result.size);
       try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
       setMigrationImportedPath(result.path);
@@ -4539,15 +4536,15 @@ export function App() {
     if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue || !full ||
         !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, full.source_sha256) ||
         migrationUnconfirmedNotes.length >= 20 || !migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes) ||
-        !migrationExcerptMatches(preview, { ...full, content: full.content.replace(/\r\n?/g, "\n") }, preview.start, preview.end)) {
+        !migrationTools!.migrationExcerptMatches(preview, { ...full, content: full.content.replace(/\r\n?/g, "\n") }, preview.start, preview.end)) {
       setMigrationStatus("The excerpt or destination is no longer available for import. Review it again."); return;
     }
     migrationImportInFlightRef.current = true;
     setMigrationBusy(true);
     let writeStarted = false;
     try {
-      const digest = await noteDigest(preview.note);
-      await requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
+      const digest = await migrationTools!.noteDigest(preview.note);
+      await migrationTools!.requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
       const pending = { path: destination, conversation_id: full.conversation_id,
         source_sha256: full.source_sha256, content_sha256: digest, excerpt: migrationTools!.migrationExcerptRecoveryMetadata(preview) };
       try { journalMigrationNotes([pending]); }
@@ -4597,8 +4594,8 @@ export function App() {
       const { recordMultiWindowRecovery, forgetMultiWindowRecovery } = await import("./migration-multi-window-recovery");
       const checked = previewMultiWindowDraft(draft.pages);
       if (checked.note !== draft.note || checked.title !== draft.title) throw new Error("The reviewed passages changed.");
-      const digest = await noteDigest(checked.note);
-      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      const digest = await migrationTools!.noteDigest(checked.note);
+      await migrationTools!.requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: first.conversation_id,
         source_sha256: first.source_sha256, content_sha256: digest };
@@ -4651,8 +4648,8 @@ export function App() {
     try {
       const { recheckLongMessageDraft } = await import("./migration-long-message");
       const checked = recheckLongMessageDraft(draft, draft.fragment);
-      const digest = await noteDigest(checked.note);
-      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      const digest = await migrationTools!.noteDigest(checked.note);
+      await migrationTools!.requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: checked.fragment.conversation_id,
         source_sha256: checked.fragment.source_sha256, content_sha256: digest };
@@ -4705,8 +4702,8 @@ export function App() {
       const { recheckWindowDraft } = await import("./migration-message-window");
       const { recordWindowRecovery, forgetWindowRecovery } = await import("./migration-window-recovery");
       const checked = recheckWindowDraft(draft, draft.window);
-      const digest = await noteDigest(checked.note);
-      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      const digest = await migrationTools!.noteDigest(checked.note);
+      await migrationTools!.requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: checked.window.conversation_id,
         source_sha256: checked.window.source_sha256, content_sha256: digest };
@@ -4759,7 +4756,7 @@ export function App() {
       const { verifyRedactedMigrationImport } = await import("./migration-redacted-import");
       const checked = await verifyRedactedMigrationImport(preview,
         (conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path: context.path, conversationId, sourceSha256 }), current);
-      await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
+      await migrationTools!.requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The source or review changed. Review the redactions again.");
       const pending: UnconfirmedMigrationNote = { path: destination, conversation_id: preview.source.conversation_id,
         source_sha256: preview.source.source_sha256, content_sha256: checked.sha256, redacted: true,
@@ -4824,7 +4821,7 @@ export function App() {
     const path = markdownMigrationPath.trim();
     const destination = markdownMigrationDestination.trim();
     if (!preview || !path || !destination || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue) return;
-    if (!markdownDestinationAvailable(destination, markdownMigrationUnconfirmed) || markdownMigrationUnconfirmed.length >= 10) { setMarkdownMigrationStatus("An intended destination is locked or the recovery list is full. Check its exact Brain note before importing again."); return; }
+    if (!migrationTools!.markdownDestinationAvailable(destination, markdownMigrationUnconfirmed) || markdownMigrationUnconfirmed.length >= 10) { setMarkdownMigrationStatus("An intended destination is locked or the recovery list is full. Check its exact Brain note before importing again."); return; }
     if (!confirm) {
       setMarkdownMigrationConfirming(markdownImportConfirmation(path, destination, preview));
       setMarkdownMigrationStatus("Review the exact source, destination and complete-file size below before confirming. Nothing has been imported.");
@@ -4842,13 +4839,13 @@ export function App() {
     const uncertain = { path: destination, source_sha256: preview.source_sha256, note_sha256: preview.note_sha256, note_bytes: preview.note_bytes };
     let writeStarted = false;
     try {
-      await requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
+      await migrationTools!.requireMissingMigrationDestinations([destination], (notePath) => invoke<unknown>("backend_brain_note", { path: notePath }));
       // Journal the exact content fingerprint before sending a create-only write.
       // A crash cannot turn an unknown outcome into an unguarded retry.
       try {
-        const durable = readMarkdownRecovery(localStorage);
-        if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed) || !markdownDestinationAvailable(destination, durable)) throw new Error("Markdown recovery changed in another window.");
-        writeMarkdownRecovery(localStorage, [...durable, uncertain]);
+        const durable = migrationTools!.readMarkdownRecovery(localStorage);
+        if (!migrationTools!.markdownRecoveryMatches(durable, markdownMigrationUnconfirmed) || !migrationTools!.markdownDestinationAvailable(destination, durable)) throw new Error("Markdown recovery changed in another window.");
+        migrationTools!.writeMarkdownRecovery(localStorage, [...durable, uncertain]);
       } catch {
         setMarkdownRecoveryIssue("Markdown recovery could not be saved locally. Creation is paused until storage is restored.");
         throw new Error("Markdown recovery could not be saved. No Brain note creation was attempted.");
@@ -4862,10 +4859,10 @@ export function App() {
         })
         : await invoke<{ path: string; source_sha256: string; source_path: string; size: number; note_sha256: string; characters: number }>("backend_brain_import_markdown", { path, sourceSha256: preview.source_sha256, destination });
       if (!result || result.path !== destination || result.source_path !== path || result.source_sha256 !== preview.source_sha256 || result.note_sha256 !== preview.note_sha256 || result.size !== preview.note_bytes || result.characters !== preview.characters) throw new Error("Markdown import confirmation was invalid.");
-      if (!await exactMarkdownNoteReadback(uncertain, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
-      const durable = readMarkdownRecovery(localStorage);
-      if (!markdownRecoveryMatches(durable, [...markdownMigrationUnconfirmed, uncertain])) throw new Error("Markdown recovery changed in another window.");
-      try { writeMarkdownRecovery(localStorage, markdownMigrationUnconfirmed); }
+      if (!await migrationTools!.exactMarkdownNoteReadback(uncertain, await invoke<unknown>("backend_brain_note", { path: destination }))) throw new Error("The created Brain note differed from the inspected source and provenance.");
+      const durable = migrationTools!.readMarkdownRecovery(localStorage);
+      if (!migrationTools!.markdownRecoveryMatches(durable, [...markdownMigrationUnconfirmed, uncertain])) throw new Error("Markdown recovery changed in another window.");
+      try { migrationTools!.writeMarkdownRecovery(localStorage, markdownMigrationUnconfirmed); }
       catch { setMarkdownRecoveryIssue("Markdown recovery could not be updated locally. Creation remains paused until storage is restored."); throw new Error("Markdown recovery cleanup failed."); }
       setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== destination));
       setMarkdownMigrationStatus(`Imported and read back the exact source-bound note at ${result.path}. Content remains untrusted and was not sent to a provider.`);
@@ -4882,10 +4879,10 @@ export function App() {
     markdownImportInFlightRef.current = true;
     setMarkdownMigrationBusy(true);
     try {
-      if (!await exactMarkdownNoteReadback(note, await invoke<unknown>("backend_brain_note", { path: note.path }))) throw new Error("exact note digest differs");
-      const durable = readMarkdownRecovery(localStorage);
-      if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
-      writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
+      if (!await migrationTools!.exactMarkdownNoteReadback(note, await invoke<unknown>("backend_brain_note", { path: note.path }))) throw new Error("exact note digest differs");
+      const durable = migrationTools!.readMarkdownRecovery(localStorage);
+      if (!migrationTools!.markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+      migrationTools!.writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
       setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
       setMarkdownMigrationStatus(`Authenticated Brain readback verified the exact source-bound note at ${note.path}. No import was retried.`);
       noteListRevision.current++;
@@ -4893,9 +4890,9 @@ export function App() {
     } catch (error) {
       if (isExplicitMissingScreenNote(error)) {
         try {
-          const durable = readMarkdownRecovery(localStorage);
-          if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
-          writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
+          const durable = migrationTools!.readMarkdownRecovery(localStorage);
+          if (!migrationTools!.markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+          migrationTools!.writeMarkdownRecovery(localStorage, durable.filter((item) => item.path !== note.path));
           setMarkdownMigrationUnconfirmed((items) => items.filter((item) => item.path !== note.path));
           setMarkdownMigrationStatus(`The authenticated Brain read found no note at ${note.path}. Reinspect the source before another create-only attempt.`);
         } catch {
@@ -4907,11 +4904,11 @@ export function App() {
   }
   function releaseReviewedDifferentMarkdownNote(note: UnconfirmedMarkdownNote): boolean {
     if (!status.connected || markdownMigrationBusy || markdownImportInFlightRef.current || markdownRecoveryIssue ||
-        !markdownMigrationUnconfirmed.some((entry) => markdownRecoveryMatches([entry], [note]))) return false;
+        !markdownMigrationUnconfirmed.some((entry) => migrationTools!.markdownRecoveryMatches([entry], [note]))) return false;
     try {
-      const durable = readMarkdownRecovery(localStorage);
-      if (!markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
-      writeMarkdownRecovery(localStorage, durable.filter((entry) => entry.path !== note.path));
+      const durable = migrationTools!.readMarkdownRecovery(localStorage);
+      if (!migrationTools!.markdownRecoveryMatches(durable, markdownMigrationUnconfirmed)) throw new Error("Markdown recovery changed in another window.");
+      migrationTools!.writeMarkdownRecovery(localStorage, durable.filter((entry) => entry.path !== note.path));
       setMarkdownMigrationUnconfirmed((items) => items.filter((entry) => entry.path !== note.path));
       setMarkdownMigrationStatus(`Kept the existing Brain note at ${note.path}. Its recovery lock was released. Future imports require a new, unoccupied destination.`);
       return true;
@@ -4921,10 +4918,10 @@ export function App() {
     }
   }
   function discardUnreadableMarkdownRecovery() {
-    if (!markdownRecoveryIssue || markdownMigrationBusy || markdownImportInFlightRef.current ||
+    if (!migrationTools || !markdownRecoveryIssue || markdownMigrationBusy || markdownImportInFlightRef.current ||
         !window.confirm("Discard local Markdown recovery metadata? First inspect Brain for notes created before the interruption. This does not delete Brain notes.")) return;
     try {
-      localStorage.removeItem(MARKDOWN_RECOVERY_KEY);
+      localStorage.removeItem(migrationTools!.MARKDOWN_RECOVERY_KEY);
       setMarkdownMigrationUnconfirmed([]);
       setMarkdownRecoveryIssue("");
       setMarkdownMigrationStatus("Local Markdown recovery metadata was discarded. Existing Brain notes were not changed; inspect destinations before new creates.");
@@ -7822,10 +7819,10 @@ export function App() {
                   scope={markdownSelectionMode && markdownSelectedPages ? { kind: "pages", first: markdownSelectedPages.first_page,
                     last: markdownSelectedPages.last_page, pages: markdownSelectedPages.pages } : { kind: "full" }}
                   suggestedDestination={markdownMigrationDestination} disabled={!status.connected || markdownMigrationBusy} /></Suspense>}
-                {!markdownMigrationConfirming && <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownImportPreview || !!markdownRecoveryIssue || markdownMigrationUnconfirmed.length >= 10 || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Reviewing…" : "Review Markdown import"}</button>}
-                {markdownMigrationConfirming && <div className="candidate" role="group" aria-label={markdownSelectionMode ? "Confirm selected Markdown import" : "Confirm complete Markdown import"}><p className="muted">{markdownSelectionMode && markdownSelectedPages ? `Copy source pages ${markdownSelectedPages.pages?.join(", ") ?? `${markdownSelectedPages.first_page}–${markdownSelectedPages.last_page}`} into a new Brain note.` : "Copy the complete unchanged file, including any pages not viewed, into a new Brain note."} No provider request or agent-memory update will occur.</p><p>Source: {markdownMigrationConfirming.sourcePath}</p><p>Source SHA-256: <code>{markdownMigrationConfirming.sourceSha256}</code></p><p>Destination: {markdownMigrationConfirming.destination}</p><p>Complete note: {markdownMigrationConfirming.noteBytes.toLocaleString()} bytes · {markdownMigrationConfirming.characters.toLocaleString()} source characters</p><button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || !matchesMarkdownImportConfirmation(markdownMigrationConfirming, markdownMigrationPath, markdownMigrationDestination, markdownImportPreview) || !markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration(true)}>{markdownMigrationBusy ? "Importing…" : markdownSelectionMode ? "Confirm selected-page import" : "Confirm complete-file import"}</button><button type="button" disabled={markdownMigrationBusy} onClick={() => { setMarkdownMigrationConfirming(undefined); setMarkdownMigrationStatus("Markdown import cancelled. No note was created."); }}>Cancel import</button></div>}
+                {!markdownMigrationConfirming && <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownImportPreview || !!markdownRecoveryIssue || !migrationTools || markdownMigrationUnconfirmed.length >= 10 || !migrationTools.markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Reviewing…" : "Review Markdown import"}</button>}
+                {markdownMigrationConfirming && <div className="candidate" role="group" aria-label={markdownSelectionMode ? "Confirm selected Markdown import" : "Confirm complete Markdown import"}><p className="muted">{markdownSelectionMode && markdownSelectedPages ? `Copy source pages ${markdownSelectedPages.pages?.join(", ") ?? `${markdownSelectedPages.first_page}–${markdownSelectedPages.last_page}`} into a new Brain note.` : "Copy the complete unchanged file, including any pages not viewed, into a new Brain note."} No provider request or agent-memory update will occur.</p><p>Source: {markdownMigrationConfirming.sourcePath}</p><p>Source SHA-256: <code>{markdownMigrationConfirming.sourceSha256}</code></p><p>Destination: {markdownMigrationConfirming.destination}</p><p>Complete note: {markdownMigrationConfirming.noteBytes.toLocaleString()} bytes · {markdownMigrationConfirming.characters.toLocaleString()} source characters</p><button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || !migrationTools || !matchesMarkdownImportConfirmation(markdownMigrationConfirming, markdownMigrationPath, markdownMigrationDestination, markdownImportPreview) || !migrationTools!.markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration(true)}>{markdownMigrationBusy ? "Importing…" : markdownSelectionMode ? "Confirm selected-page import" : "Confirm complete-file import"}</button><button type="button" disabled={markdownMigrationBusy} onClick={() => { setMarkdownMigrationConfirming(undefined); setMarkdownMigrationStatus("Markdown import cancelled. No note was created."); }}>Cancel import</button></div>}
               </>}
-              {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
+              {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy || !migrationTools} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
               {markdownMigrationUnconfirmed.length > 0 && <div className="candidate"><p>Unconfirmed create-only Markdown destinations remain locked across restart and source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <div key={note.path}>
                 <button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>

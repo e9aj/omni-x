@@ -845,3 +845,7 @@ Exact 5bb8c5c passed 2,271 Python tests with 50 skipped and one native test rese
 **Not release-ready.** [Windows run 50605106787](https://github.com/e9aj/omni-x/actions/runs/50605106787) at 0f84c1f recorded successful shutdown and stalled-chat cleanup, with overall failure on packaged acceptance and LPAC. Cold accessible input was 10,046 ms and warm input 1,146 ms on the hosted runner. These are process-cold measurements with uncontrolled OS caches. The three-second target remains open.
 
 Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test reserved for hosted validation. Bandit, Rust tests and Clippy passed locally. The later conversation-import split reduced initial JavaScript by 19,809 bytes and gzip by 4,530 bytes. No release or deployment is authorised. Revert source commits for rollback and retain user data.
+
+### 20 December 2026 — migration and export checkpoint
+
+**Not release-ready.** Migration deferral reduced the measured initial JavaScript by 10,952 bytes and Node gzip by 2,778 bytes in a same-host production build comparison. These measurements exclude WebView2 and do not establish the three-second target. Local TypeScript, production build, startup recovery tests, Rust tests and Clippy passed. The native save-dialog change requires packaged Windows acceptance. Production LPAC and network boundary proof remain open. No release or deployment is authorised. Revert the source commit for rollback without changing stored user data.

@@ -79,25 +79,21 @@ fn validate_png(bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-pub fn save_new_png(bytes: &[u8], owner: isize) -> Result<bool, String> {
-    use crate::local_file_export::{choose_local_destination, write_new_local_file};
+pub async fn save_new_png(bytes: &[u8], owner: isize) -> Result<bool, String> {
+    use crate::local_file_export::save_local_export;
     validate_png(bytes)?;
-    let Some(path) = choose_local_destination(owner, "Save reviewed screenshot as a new PNG",
-        "PNG images\0*.png\0\0", "png", "omnix-reviewed-screenshot.png")? else {
-        return Ok(false);
-    };
-    write_new_local_file(bytes, &path, "png")?;
-    Ok(true)
+    save_local_export(bytes.to_vec(), owner, "Save reviewed screenshot as a new PNG",
+        "PNG images\0*.png\0\0", "png", "omnix-reviewed-screenshot.png").await
 }
 
 #[cfg(not(windows))]
-pub fn save_new_png(bytes: &[u8], _owner: isize) -> Result<bool, String> {
+pub async fn save_new_png(bytes: &[u8], _owner: isize) -> Result<bool, String> {
     validate_png(bytes)?;
     Err("Native screenshot export is available on Windows.".into())
 }
 
 #[tauri::command]
-pub fn save_reviewed_screen_png(
+pub async fn save_reviewed_screen_png(
     window: tauri::WebviewWindow,
     request: tauri::ipc::Request<'_>,
 ) -> Result<bool, String> {
@@ -114,7 +110,7 @@ pub fn save_reviewed_screen_png(
         let _ = window;
         0
     };
-    save_new_png(bytes, owner)
+    save_new_png(bytes, owner).await
 }
 
 #[cfg(test)]

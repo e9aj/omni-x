@@ -11,18 +11,14 @@ fn validate_draft(text: &str) -> Result<&[u8], String> {
 }
 
 #[tauri::command]
-pub fn save_unsent_chat_draft(window: tauri::WebviewWindow, text: String) -> Result<bool, String> {
+pub async fn save_unsent_chat_draft(window: tauri::WebviewWindow, text: String) -> Result<bool, String> {
     let bytes = validate_draft(&text)?;
     #[cfg(windows)]
     {
-        use crate::local_file_export::{choose_local_destination, write_new_local_file};
+        use crate::local_file_export::save_local_export;
         let owner = window.hwnd().map_err(|_| "The desktop window is unavailable.")?.0 as isize;
-        let Some(path) = choose_local_destination(owner, "Save reviewed unsent Chat text as a new plaintext file",
-            "Text files\0*.txt\0\0", "txt", "omnix-unsent-draft.txt")? else {
-            return Ok(false);
-        };
-        write_new_local_file(bytes, &path, "txt")?;
-        Ok(true)
+        save_local_export(bytes.to_vec(), owner, "Save reviewed unsent Chat text as a new plaintext file",
+            "Text files\0*.txt\0\0", "txt", "omnix-unsent-draft.txt").await
     }
     #[cfg(not(windows))]
     {

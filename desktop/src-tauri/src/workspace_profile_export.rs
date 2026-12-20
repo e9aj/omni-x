@@ -53,30 +53,26 @@ fn validate_profile(raw: &str) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub fn save_workspace_profile_export(
+pub async fn save_workspace_profile_export(
     window: tauri::WebviewWindow,
     profile_json: String,
 ) -> Result<bool, String> {
     let bytes = validate_profile(&profile_json)?;
     #[cfg(windows)]
     {
-        use crate::local_file_export::{choose_local_destination, write_new_local_file};
+        use crate::local_file_export::save_local_export;
         let owner = window
             .hwnd()
             .map_err(|_| "The desktop window is unavailable.")?
             .0 as isize;
-        let Some(path) = choose_local_destination(
+        save_local_export(
+            bytes,
             owner,
             "Save reviewed workspace profile as a new JSON",
             "JSON profiles\0*.json\0\0",
             "json",
             "omnix-workspace-profile.json",
-        )?
-        else {
-            return Ok(false);
-        };
-        write_new_local_file(&bytes, &path, "json")?;
-        Ok(true)
+        ).await
     }
     #[cfg(not(windows))]
     {

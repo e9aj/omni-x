@@ -1,14 +1,62 @@
 #[cfg(windows)]
 use std::path::PathBuf;
 
+// Native shell dialogs must not block a WebView IPC callback. Keep the owner
+// HWND, new-file checks and local destination validation unchanged.
 #[cfg(windows)]
-pub(crate) fn choose_local_destination(
+pub(crate) async fn save_local_export(
+    bytes: Vec<u8>,
+    owner: isize,
+    title: &'static str,
+    filter: &'static str,
+    extension: &'static str,
+    suggested: &'static str,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Shell extensions used by the common dialog require an STA. Use a
+        // dedicated thread so a pooled worker's COM apartment cannot leak.
+        std::thread::spawn(move || {
+            static SAVE_DIALOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = SAVE_DIALOG.try_lock()
+                .map_err(|_| "Another save dialog is already open.".to_string())?;
+            let Some(path) = choose_local_destination(owner, title, filter, extension, suggested)? else {
+                return Ok(false);
+            };
+            write_new_local_file(&bytes, &path, extension)?;
+            Ok(true)
+        })
+        .join()
+        .map_err(|_| "The save dialog could not be completed.".to_string())?
+    })
+    .await
+    .map_err(|_| "The save dialog could not be completed.".to_string())?
+}
+
+#[cfg(windows)]
+fn choose_local_destination(
     owner: isize,
     title_text: &str,
     filter_text: &str,
     extension_text: &str,
     suggested_text: &str,
 ) -> Result<Option<PathBuf>, String> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    let mut owner_process = 0;
+    if unsafe { GetWindowThreadProcessId(owner as *mut _, &mut owner_process) } == 0
+        || owner_process != unsafe { GetCurrentProcessId() }
+    {
+        return Err("The desktop window is unavailable.".into());
+    }
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) { unsafe { CoUninitialize() }; }
+    }
+    if unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) } < 0 {
+        return Err("The save dialog could not initialise.".into());
+    }
+    let _apartment = Apartment;
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR,

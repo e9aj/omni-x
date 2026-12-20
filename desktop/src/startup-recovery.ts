@@ -1,7 +1,5 @@
 import { readScreenNoteRecovery } from "./screen-note-recovery";
 import { readMatrixRecovery } from "./studio-matrix-recovery";
-import { readMigrationSelectionPlan } from "./migration-selection-plan";
-import { readMarkdownRecovery } from "./markdown-migration-recovery";
 
 type RecoveryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type StorageProvider = () => RecoveryStorage;
@@ -14,7 +12,7 @@ export function recoveryFeature(section: string, selection: string): RecoveryFea
   return null;
 }
 
-function readSafely<T>(read: () => T, fallback: T, issue: string): { value: T; issue: string } {
+export function readSafely<T>(read: () => T, fallback: T, issue: string): { value: T; issue: string } {
   try { return { value: read(), issue: "" }; }
   catch { return { value: fallback, issue }; }
 }
@@ -27,15 +25,4 @@ export function loadScreenRecovery(storage: StorageProvider) {
 export function loadStudioRecovery(storage: StorageProvider) {
   return readSafely(() => readMatrixRecovery(storage()), [],
     "Matrix recovery metadata could not be read. New matrix saves are paused.");
-}
-
-export function loadMigrationRecovery(storage: StorageProvider, readMigrationRecovery: typeof import("./migration-recovery").readMigrationRecovery) {
-  return {
-    plan: readSafely(() => readMigrationSelectionPlan(storage()), null,
-      "Saved selection plan could not be read. Clear it explicitly before saving another."),
-    conversation: readSafely(() => readMigrationRecovery(storage()), [],
-      "Conversation recovery metadata could not be read. Inspect Brain before clearing it; new imports are paused."),
-    markdown: readSafely(() => readMarkdownRecovery(storage()), [],
-      "Markdown recovery metadata could not be read. Inspect Brain before clearing it; new Markdown imports are paused."),
-  };
 }

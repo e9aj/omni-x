@@ -688,3 +688,7 @@ High, open. Packaged shutdown previously accepted the exact window close and com
 ### 20 December 2026 — shutdown evidence and remaining LPAC risk
 
 [Windows run 50605106787](https://github.com/e9aj/omni-x/actions/runs/50605106787) at 0f84c1f recorded exit code zero and passed stalled-chat cancellation and worker cleanup. The overall run failed. The original packaged Python runtime was access denied, while the source-built no-manifest narrow candidate passed its protocol checks. The separate instrumented boundary probe now continues filesystem, process and synthetic DPAPI checks when socket initialisation fails. Such failure remains inconclusive and cannot pass network denial. Restricted execution remains disabled.
+
+### 20 December 2026 — export and startup follow-up
+
+High, open. The native save-dialog change avoids blocking the WebView callback and checks window ownership; packaged Windows verification is still required. The original packaged LPAC runtime remains blocked and the experimental candidate cannot establish network denial from Winsock initialisation failure. Restricted execution stays disabled. The three-second OS-cold target remains unproven. No host security settings, dependencies or user data were changed.

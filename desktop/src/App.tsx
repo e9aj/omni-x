@@ -8763,7 +8763,8 @@ export function App() {
           <div className="context-panel-header"><div className="context-tabs" role="tablist" aria-label="Mission Control views">{(["Mission Control", "Team", "Activity"] as const).map((tab) => <button type="button" key={tab} role="tab" aria-selected={missionTab === tab} className={missionTab === tab ? "active" : ""} onClick={() => setMissionTab(tab)}>{tab}</button>)}</div><button className="panel-collapse" type="button" aria-label="Collapse Mission Control panel" onClick={() => updateAppearance("contextVisible", false)}>×</button></div>
           <div className="context-panel-content">
             {missionTab === "Mission Control" ? <>
-              {!booting && status.connected && <FeatureLoadBoundary feature="Local suggestions"><Suspense fallback={null}><ProactiveAssistance compact onOpen={() => navigateTo("Agents", "Mission Control")} onStage={stageCustomInstructions} /></Suspense></FeatureLoadBoundary>}
+              {/* Optional suggestions must not compete with the first authenticated Chat frame. */}
+              {!booting && status.connected && chatHydrationReady && <FeatureLoadBoundary feature="Local suggestions"><Suspense fallback={null}><ProactiveAssistance compact onOpen={() => navigateTo("Agents", "Mission Control")} onStage={stageCustomInstructions} /></Suspense></FeatureLoadBoundary>}
               <section className="context-section"><h2><Icon name="team" />Active team</h2>
                 <button className="context-team-select" type="button" onClick={() => navigateTo("Agents", "Workforce")}><strong>{selectedTeam?.name ?? "No team selected"}</strong><Icon name="chevron" size={16} /></button>
                 <p className="context-muted">{selectedTeam ? `${selectedTeam.tasks.length} specialists · ${selectedTeam.tasks.map((item) => item.role).join(", ")}` : "Choose or create a saved team in Workforce."}</p>

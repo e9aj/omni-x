@@ -42,3 +42,20 @@ test("queue and conversation list reads wait for the accessible Chat frame", () 
     assert.ok(dependencies.includes(dependency));
   }
 });
+
+test("compact suggestions do not load their chunk or request state before the Chat frame", () => {
+  const guards = [];
+  function findCompact(node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "ProactiveAssistance" &&
+        node.attributes.properties.some((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(source) === "compact")) {
+      let parent = node.parent;
+      while (parent && !ts.isJsxExpression(parent)) parent = parent.parent;
+      guards.push(parent?.expression?.getText(source) ?? "");
+    }
+    ts.forEachChild(node, findCompact);
+  }
+  findCompact(source);
+  assert.equal(guards.length, 1);
+  assert.match(guards[0], /!booting\s*&&\s*status\.connected\s*&&\s*chatHydrationReady\s*&&/);
+  assert.match(source.text, /const chatHydrationReady = chatStartupReady \|\| section !== "Chat"/);
+});

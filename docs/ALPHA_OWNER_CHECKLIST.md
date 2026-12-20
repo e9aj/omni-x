@@ -105,3 +105,11 @@ The installer passed Brain Save, selective conversation import, profile import/e
 - Inspect saved model probe evidence in Models. Refreshing the catalogue must not start inference.
 - Record a failed Guardian retest and confirm a previous passing note cannot close the finding. Review a fresh passing retest before closure.
 - Reopen a saved meeting action register and review each item against the current transcript.
+
+### 20 December 2026 - next candidate checks
+
+- [ ] Record the exact source SHA and matching CI, Security and Windows Desktop results. The latest local checks do not clear the packaged gate.
+- [ ] Repeat synthetic Brain Save, selective import, profile import/export, Markdown import, remaining navigation and shutdown recovery with exact readback. Record any foreground owner that prevents completion.
+- [ ] Record paired fresh-profile and reused-profile input samples and hidden-builder timings without changing security settings. Treat OS-cold performance as unverified until measured comparably.
+- [ ] Require actual packaged provider and Guardian filesystem, network, process and credential boundary evidence. Keep restricted execution disabled while any check fails.
+- [ ] Review local Goal, adaptive history, Screen recovery and transcription journeys using synthetic data. Preserve existing owner data and keep public release unapproved.

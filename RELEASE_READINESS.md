@@ -717,3 +717,9 @@ The isolated Python suite passed at 3d113a3 with 1,585 passed and 47 skipped. Ro
 Exact de99091 Security passed and Windows Desktop failed. CI was still running its Windows Python 3.13 job at review. The hidden builder took 7,269 ms in one phase sample. Separate fresh-profile accessible-input samples were 1,060, 1,247 and 1,044 ms, with reused-profile samples of 1,062, 956 and 971 ms. These are separate launches with uncontrolled operating-system caches. The original 29.4-second outlier remains unexplained.
 
 Exact 3c23462 passed local Python, frontend, Bandit and Rust validation as recorded in the implementation register. Hosted exact-head validation is pending. Release remains blocked by production isolation and packaged acceptance.
+
+### 20 December 2026 - release remains blocked
+
+Exact d5c6c10 passed the local isolated Python suite with 1,787 passed and 47 skipped. The later test cleanup passed focused checks. Frontend typecheck, production build and Node tests passed locally. Rust tests passed 31 with one ignored, and Clippy passed with the compile-only bundle configuration. The local Bandit medium/high gate passed with version 1.9.4.
+
+Hosted Windows run 50561733950 failed actual protected provider, Guardian and protocol checks. The native access fixture and manifest-free host controls passed. This does not establish production worker isolation. The newer exact-head hosted diagnostic is pending. Hosted paired fresh-profile input medians were 741 ms for the product and 590 ms for the control, with uncontrolled OS caches. The earlier 6,395 ms hidden-builder sample remains unexplained. Strict packaged acceptance and OS-cold performance remain open. No release or deployment is approved.

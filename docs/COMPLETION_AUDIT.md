@@ -68,3 +68,11 @@ P1-03 and P1-07 remain partially implemented despite additional workflow draftin
 ### 19 December 2026 - isolation and review checkpoint
 
 P0-05 remains blocked. The native access fixture passed at de99091, while both packaged workers failed bootstrap. The redacted File I/O trace did not identify the missing dependency. P0-06 remains blocked pending an explanation of the hidden WebView outlier and comparable OS-cold evidence. PRODUCT-09 and P1-10 remain partially implemented with local review and recovery tests. Packaged acceptance is still outstanding.
+
+### 20 December 2026 - further local evidence
+
+P0-05 remains Blocked. [Hosted worker comparison](https://github.com/e9aj/omni-x/actions/runs/50561733950) passed the native access fixture and host controls, but actual protected workers failed. [Boot category reporting](../scripts/check_lpac_experimental_core.py) is diagnostic only. P0-06 remains Blocked for OS-cold performance. The same run measured product/control fresh-profile input medians of 741/590 ms and warm medians of 624/575 ms under uncontrolled OS caches.
+
+INTEL-02 remains Partially implemented. [Short automatic result checks](../tests/test_goal_short_automatic_result.py) and [task inspection](../tests/test_goal_recovery_inspection.py) have local evidence. INTEL-01 remains Partially implemented with [historical decision review](../tests/test_workforce_monitor_decision.py). PRODUCT-01 and PRODUCT-03 remain Partially implemented with [Screen recovery](../desktop/src/screen-note-recovery.ts) and [redacted migration recovery](../desktop/src/migration-redacted-recovery.ts). Local checks do not establish packaged acceptance.
+
+Exact d5c6c10 passed 1,787 Python tests with 47 skipped. Current hosted validation and full packaged user journeys remain outstanding. No requirement is marked complete solely from these local results.

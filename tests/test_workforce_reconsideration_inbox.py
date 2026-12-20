@@ -4,6 +4,8 @@ import uuid
 import pytest
 
 from omnix.workforce_reconsideration_inbox import reconsideration_inbox
+from omnix.workforce_reconsideration_inbox import _EVENT, _OLDER, _ORDER, _PAGE, WORKFORCE_REVIEW_INDEXES
+from omnix.store import Store
 from test_workforce_reconsideration import case, reject
 
 
@@ -45,3 +47,26 @@ def test_mismatched_rejection_digest_is_not_listed(case):
     with store.db:
         store.db.execute("UPDATE workforce_improvement_proposals SET evidence_json='{}' WHERE id=?", (proposal["id"],))
     assert reconsideration_inbox(store)["entries"] == []
+
+
+def test_review_indexes_are_backed_up_and_used_for_keyset_and_event_lookup(tmp_path):
+    path = tmp_path / "review.sqlite"
+    store = Store(path)
+    for index in WORKFORCE_REVIEW_INDEXES:
+        store.db.execute(f"DROP INDEX {index}")
+    store.db.commit()
+    store.db.close()
+    reopened = Store(path)
+    try:
+        backups = list(tmp_path.glob("review.sqlite.pre-request-budget-*.bak"))
+        assert len(backups) == 1
+        import sqlite3
+        with sqlite3.connect(backups[0]) as backup:
+            assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert not set(WORKFORCE_REVIEW_INDEXES) & {r[0] for r in backup.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        def plan(sql, args):
+            return " ".join(row[3] for row in reopened.db.execute("EXPLAIN QUERY PLAN " + sql, args))
+        assert "idx_workforce_rejected_page" in plan(_PAGE + _OLDER + _ORDER, (100.0, "cursor", 21))
+        assert "idx_events_task_history" in plan(_EVENT, ("synthetic",))
+    finally:
+        reopened.db.close()

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .config import data_dir
 from .usage_evidence import USAGE_EVIDENCE_INDEXES, unreported_usage_tasks
+from .workforce_reconsideration_inbox import WORKFORCE_REVIEW_INDEXES
 
 _DB_LOCKS: dict[str, threading.RLock] = {}
 _DB_LOCKS_GUARD = threading.Lock()
@@ -204,7 +205,8 @@ class Store:
             has_job_priority = bool("jobs" in tables and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
             existing_indexes = {name for kind, name, _table, _sql in catalog if kind == "index"}
             has_usage_evidence_indexes = USAGE_EVIDENCE_INDEXES.keys() <= existing_indexes
-            if has_existing and (not has_model_probe_provenance or not has_usage_evidence_indexes or not has_custom_instructions or not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_findings or not has_security_events):
+            has_workforce_review_indexes = WORKFORCE_REVIEW_INDEXES.keys() <= existing_indexes
+            if has_existing and (not has_model_probe_provenance or not has_usage_evidence_indexes or not has_workforce_review_indexes or not has_custom_instructions or not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
                 fd = os.open(str(backup_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -274,7 +276,7 @@ class Store:
                 except Exception:
                     self.db.rollback()
                     raise
-            for statement in USAGE_EVIDENCE_INDEXES.values():
+            for statement in (*USAGE_EVIDENCE_INDEXES.values(), *WORKFORCE_REVIEW_INDEXES.values()):
                 self.db.execute(statement)
             model_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(model_health)")}
             if "tool_probe_verified" not in model_columns:

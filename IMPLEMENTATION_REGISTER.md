@@ -1134,3 +1134,11 @@ Goal outlines can be reviewed and transferred locally without authority, budgets
 Gateway-scoped evidence separates model observations by configured endpoint. Legacy unscoped observations remain historical. The additive migration uses the existing verified backup mechanism. Focused gateway tests passed (57 tests). Exact 214ba13 passed 2,197 Python tests, with 50 skipped and one native Windows test deselected for hosted validation. Later changes require their own exact-head results.
 
 The hosted-only source-built LPAC candidate adds separate instrumented synthetic boundary probes and exact product protocol rejection checks. Restricted execution remains disabled. The 7b10f4d hosted experiment passed isolated Guardian/broker controls with source-built images but failed legacy full-backend controls; production isolation remains blocked.
+
+### 20 December 2026 - recovery and indexed review
+
+The historical Workforce inbox reuses the existing digest-bound reconsideration and separate approval. Two additive indexes support keyset paging and event lookup. The [synthetic benchmark](scripts/benchmark_workforce_review_indexes.py) compared equal results over 100,000 events and 5,000 proposals in seven alternating rounds, measuring 76.639 ms plain and 0.314 ms indexed median. This is local SQLite time.
+
+Goal outline import supports guarded text-only undo. Studio checkpoints retain the previous unsaved draft. Interrupted protected-text queue sends can be reconciled against the exact saved exchange without replay. Feature recovery journals load on entry and retain blocked states if storage is unavailable.
+
+The offline worker inventory verifier binds staged files to an independently pinned Ed25519 key. No production key is provisioned and the restricted execution gate remains off. A signature establishes file identity and does not establish isolation.

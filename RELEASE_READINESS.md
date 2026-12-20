@@ -811,3 +811,11 @@ The [647b678 Windows run](https://github.com/e9aj/omni-x/actions/runs/5058965642
 [Windows run 50594915387](https://github.com/e9aj/omni-x/actions/runs/50594915387) failed overall. The source-built no-manifest candidate passed isolated Guardian and broker controls and the native fixture, while legacy full-backend controls failed. The candidate remains diagnostic. A 7,506 ms process-cold accessible-input sample included a 5,756 ms renderer phase. Later native control medians do not establish causation, and OS caches were uncontrolled. The three-second OS-cold target and production boundary proof remain open.
 
 Reviewed local Goal, Voice, Screen and migration transfers add no automatic execution or external requests. Gateway evidence migration is additive and creates a verified private database backup first. See [migration and rollback guidance](docs/security/GATEWAY_MODEL_EVIDENCE.md). No deployment, signing, spending or release is authorised. Revert individual source commits to roll back, retaining the database and backup. A full data restore requires owner selection of a separate verified copy.
+
+### 20 December 2026 - recovery and indexed review checkpoint
+
+**Not release-ready.** Exact 14731b4 passed 2,204 Python tests with 50 skipped and one native Windows isolation test deselected. All 393 frontend tests, typecheck/build, 33 Rust tests with one ignored, Clippy and complete Bandit passed locally. Rust used compile-only bundle configuration. Later changes require exact-head validation.
+
+The source-built LPAC candidate and native phase experiment were requested in the [f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468). Its hosted result was pending at this checkpoint. Production isolation and OS-cold accessible input under three seconds remain unproved.
+
+Workforce review indexes are additive and use the existing verified pre-migration backup. [Migration and rollback guidance](docs/security/WORKFORCE_REVIEW_INDEX_MIGRATION.md) explains data preservation. No deployment, release or paid inference is authorised.

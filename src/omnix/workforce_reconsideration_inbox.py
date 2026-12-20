@@ -8,6 +8,18 @@ import re
 
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
+WORKFORCE_REVIEW_INDEXES = {
+    "idx_workforce_rejected_page": "CREATE INDEX IF NOT EXISTS idx_workforce_rejected_page ON workforce_improvement_proposals(state,created DESC,id DESC)",
+    "idx_events_task_history": "CREATE INDEX IF NOT EXISTS idx_events_task_history ON events(task_id,id DESC)",
+}
+_PAGE = """SELECT id,workforce_id,agent_role,source_revision,signal,created,evidence_json
+    FROM workforce_improvement_proposals WHERE state='rejected'"""
+_ORDER = " ORDER BY created DESC,id DESC LIMIT ?"
+_OLDER = " AND (created,id) < (?,?)"
+_EVENT = """SELECT id,kind,detail FROM events WHERE task_id=? AND kind IN
+    ('workforce_improvement_rejected','workforce_improvement_withdrawn','workforce_improvement_approved',
+     'workforce_improvement_applied','workforce_improvement_rolled_back','workforce_improvement_reopened')
+    ORDER BY id DESC LIMIT 1"""
 
 
 def reconsideration_inbox(store, before=None, limit=20):
@@ -20,17 +32,12 @@ def reconsideration_inbox(store, before=None, limit=20):
             cursor = store.db.execute("SELECT created,id FROM workforce_improvement_proposals WHERE id=? AND state='rejected'", (before,)).fetchone()
             if not cursor:
                 raise ValueError("Rejection cursor changed; reload the first page.")
-        rows = store.db.execute("""SELECT id,workforce_id,agent_role,source_revision,signal,created,evidence_json
-            FROM workforce_improvement_proposals WHERE state='rejected'
-            AND (? IS NULL OR created < ? OR (created = ? AND id < ?))
-            ORDER BY created DESC,id DESC LIMIT ?""", (before, cursor["created"] if cursor else None,
-            cursor["created"] if cursor else None, before, limit + 1)).fetchall()
+        query = _PAGE + (_OLDER if cursor else "") + _ORDER
+        parameters = (cursor["created"], cursor["id"], limit + 1) if cursor else (limit + 1,)
+        rows = store.db.execute(query, parameters).fetchall()
         entries = []
         for row in rows[:limit]:
-            event = store.db.execute("""SELECT id,kind,detail FROM events WHERE task_id=? AND kind IN
-                ('workforce_improvement_rejected','workforce_improvement_withdrawn','workforce_improvement_approved',
-                 'workforce_improvement_applied','workforce_improvement_rolled_back','workforce_improvement_reopened')
-                ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
+            event = store.db.execute(_EVENT, (row["id"],)).fetchone()
             try:
                 detail = json.loads(event["detail"]) if event else {}
                 evidence = json.loads(row["evidence_json"])

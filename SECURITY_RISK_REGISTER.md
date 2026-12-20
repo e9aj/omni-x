@@ -660,3 +660,11 @@ Medium, open. Goal outline drafting sends the explicitly reviewed objective to t
 High, open. Production LPAC isolation remains unproved. The source-built diagnostic candidate is unsigned and the separately instrumented probe differs from the shipping worker. Require exact packaged worker and boundary evidence, trusted build provenance and compatibility review before enabling restricted execution.
 
 Medium, open. Gateway evidence binds the endpoint and model, but accounts sharing an endpoint can differ. Catalogue, pricing, permission and tool checks remain authoritative. Local outline and transcript exports can contain private text; review before download and store securely. Credential-pattern checks cannot identify every secret.
+
+### 20 December 2026 - worker identity and recovery
+
+High, open. A signed worker inventory can establish file identity only after an independent key pin and trusted build process are provisioned. The current pin is absent and product execution remains disabled. Actual packaged isolation, runtime compatibility and Windows acceptance require hosted evidence.
+
+Medium, open. Interrupted text-send reconciliation requires an exact unique saved exchange and protected attachment identity. Mutable Brain references remain excluded. Local recovery snapshots and outline exports may contain private text.
+
+The Workforce review index migration creates a private verified database backup before adding indexes. Large databases may require additional disk space and migration time. See [rollback guidance](docs/security/WORKFORCE_REVIEW_INDEX_MIGRATION.md).

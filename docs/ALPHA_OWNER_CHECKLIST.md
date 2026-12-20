@@ -174,3 +174,11 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Verify migration duplicate selection rechecks the source and saved note. Change each before selecting and confirm it is rejected.
 - [ ] Review exact-head hosted Windows results and distinguish actual product-worker checks from the separately instrumented LPAC probe. Keep restricted execution disabled until all boundaries and provenance are verified.
 - [ ] Record process-cold and warm accessible-input timings, runner conditions and uncontrolled OS caches. Retain all outliers.
+
+### 20 December 2026 - recovery and indexing checks
+
+- [ ] Review an older Workforce rejection, recheck qualifying evidence and confirm that reopening still requires separate approval.
+- [ ] Import a synthetic Goal outline, restore the previous text and verify that permissions and allowances are never restored automatically.
+- [ ] Check a protected-text interrupted send against a unique saved exchange. Verify changed, ambiguous and Brain-reference cases remain blocked.
+- [ ] Review Studio checkpoints and verify restoration retains the current draft. Check unavailable local storage leaves recovery actions blocked.
+- [ ] On a disposable database, verify the pre-migration backup and index creation. Retain the original database and backup.

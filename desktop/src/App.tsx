@@ -5621,6 +5621,24 @@ export function App() {
     } catch { setGoalPreviewNotice({ goalId: goal.id, text: "Goal preview could not be verified. Refresh the saved goal before using its controls." }); }
     finally { setGoalPreviewBusy(null); }
   }
+  async function prepareReviewedGoalRetry(goal: GoalItem, step: GoalStep, index: number) {
+    const review = step.recovery_review;
+    if (!status.connected || goalBusy || goal.state !== "paused" || index !== goal.current_step ||
+        !review || review.step_id !== step.id || review.job_id !== step.job_id ||
+        !window.confirm("Prepare the reviewed retry without starting work? You will review the current policy and allowance before resuming.")) return;
+    setGoalBusy(true);
+    try {
+      const result = await invoke<{ goal: GoalItem; task_id: null; continued: false }>("backend_goal_action", {
+        id: goal.id, action: "prepare_reviewed_retry", stepIndex: index, proposalSha256: review.proposal_sha256,
+      });
+      if (result?.goal?.id !== goal.id || result.goal.state !== "paused" || result.task_id !== null || result.continued !== false ||
+          result.goal.steps[index]?.id !== step.id || result.goal.steps[index]?.job_id || result.goal.steps[index]?.state !== "pending") throw new Error();
+      setGoals(items => items.map(item => item.id === goal.id ? result.goal : item));
+      setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice("Retry prepared. Review the resume policy before starting work.");
+    } catch { setGoalRecoveryNotice("Retry was not prepared. Refresh the goal and review the exact failed task again."); }
+    finally { setGoalBusy(false); }
+  }
+
   async function loadGoalRecovery(goal: GoalItem, step: GoalStep, stepIndex: number) {
     if (goalBusy || !step.job_id || !["failed", "cancelled"].includes(step.task_state ?? "")) return;
     setGoalBusy(true); setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice("");
@@ -8035,7 +8053,6 @@ export function App() {
               {goals.length === 0 ? <p className="muted">No saved goals.</p> : goals.map((goal) => {
                 if (goal.checkpoint_unavailable) return <article className="candidate" key={goal.id} role="alert"><strong>Unreadable saved goal</strong><p>Goal {goal.id} has an invalid checkpoint. Its saved data is preserved. Review a trusted backup before further work. No execution controls are available.</p></article>;
                 const step = goal.steps[Math.min(goal.current_step, Math.max(0, goal.steps.length - 1))];
-                const currentRecoveryReviewed = step?.recovery_review?.step_id === step?.id && step?.recovery_review?.job_id === step?.job_id;
                 const requestAllowanceExhausted = Boolean(goal.request_budget && Number.isFinite(goal.request_budget.used) && Number.isFinite(goal.request_budget.limit_count) && goal.request_budget.used >= goal.request_budget.limit_count);
                 const tokenAllowanceExhausted = Boolean(goal.token_budget && Number.isFinite(goal.token_budget.reserved) && Number.isFinite(goal.token_budget.limit_count) && goal.token_budget.reserved >= goal.token_budget.limit_count);
                 const pendingMilestoneBlockedByAllowance = step?.state === "pending" && !step.job_id && (requestAllowanceExhausted || tokenAllowanceExhausted);
@@ -8119,6 +8136,9 @@ export function App() {
                         <strong>Review before another attempt</strong>
                         <p className="muted">The earlier task may have had effects even without a saved result. Check its history and any external effects before approving a retry. Reviewing alone does not start work.</p>
                         {item.recovery_review?.step_id === item.id && item.recovery_review?.job_id === item.job_id && <p role="status">Recovery was reviewed for this task. Check the current plan and allowance before resuming.</p>}
+                        {goal.state === "paused" && item.recovery_review?.step_id === item.id && item.recovery_review?.job_id === item.job_id &&
+                          <button type="button" disabled={!status.connected || goalBusy || pendingMilestoneBlockedByAllowance || item.attempts >= 3}
+                            onClick={() => void prepareReviewedGoalRetry(goal, item, index)}>Prepare reviewed retry without starting</button>}
                         <button type="button" disabled={!status.connected || goalBusy || !item.job_id} onClick={() => void loadGoalRecovery(goal, item, index)}>Review exact recovery plan and allowance</button>
                         {goalRecoveryReview?.goal_id === goal.id && goalRecoveryReview.step_id === item.id && goalRecoveryReview.job_id === item.job_id && <div className="candidate" aria-label="Exact failed milestone recovery proposal">
                           <p>Task {goalRecoveryReview.task_state} · attempt {goalRecoveryReview.attempts}/3 · execution {goalRecoveryReview.execution_started ? "started" : "not recorded as started"} · local recovery category {goalRecoveryReview.failure_category.replaceAll("_", " ")}</p>
@@ -8213,10 +8233,10 @@ export function App() {
                         void invoke<{ tasks: TaskItem[] }>("backend_tasks").then(result => setTasks(requireTasks(result.tasks))).catch(error => setModelsError(String(error)));
                       }} />
                   </Suspense></FeatureLoadBoundary>}
-                  {goal.state === "paused" && !(step?.state === "pending" && !step.job_id) && <button type="button" disabled={!status.connected || goalBusy || pendingMilestoneBlockedByAllowance || step?.state === "rejected" || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && !(step?.state === "pending" && !step.job_id) && !["failed", "cancelled"].includes(step?.task_state ?? "") && <button type="button" disabled={!status.connected || goalBusy || pendingMilestoneBlockedByAllowance || step?.state === "rejected"} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
                   {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
                   {((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3) && <p role="alert">Milestone retry limit reached; cancel or create a new goal.</p>}
-                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy || ((step?.task_state === "failed" || step?.task_state === "cancelled") && ((step?.attempts ?? 0) >= 3 || !currentRecoveryReviewed))} onClick={() => void actOnGoal(goal, step?.task_state === "failed" || step?.task_state === "cancelled" ? "start" : "pause")}>{step?.task_state === "failed" || step?.task_state === "cancelled" ? `Retry milestone (${step.attempts}/3)` : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
+                  {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "pause")}>{["failed", "cancelled"].includes(step?.task_state ?? "") ? "Pause for retry review" : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}
                   {goal.state === "completed" && <p role="status">All acceptance criteria have owner-recorded evidence.</p>}
                   {goal.state === "cancelled" && <p>Goal cancelled. History remains available.</p>}
                 </article>;

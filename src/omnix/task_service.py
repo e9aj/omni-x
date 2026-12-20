@@ -597,6 +597,15 @@ class TaskService:
         if action in {"preview_resume", "reviewed_resume"}:
             from .goal_reviewed_resume import reviewed_goal_resume
             return reviewed_goal_resume(self, goal_id, action, proposal_sha256)
+        if action == "prepare_reviewed_retry":
+            if (goal["state"] != "paused" or type(step_index) is not int or step_index != goal["current_step"]
+                    or not isinstance(proposal_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", proposal_sha256)):
+                raise ValueError("Pause the goal and review the exact failed milestone first.")
+            current = goal["steps"][step_index]
+            from .goal_live_recovery import goal_recovery_worker
+            with self._goal_activation_lock, goal_recovery_worker(self, goal_id, current.get("job_id")):
+                prepared = self.store.reset_goal_step(goal_id, step_index, expected_review_sha256=proposal_sha256)
+            return {"goal": prepared, "task_id": None, "continued": False}
         if action in {"preview_successor", "create_successor"}:
             from .goal_successor import successor_request
             return successor_request(self, goal_id, action, request_limit, token_limit, owner_note, proposal_sha256)

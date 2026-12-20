@@ -3026,7 +3026,7 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_goal_action(id: String, action: String, evidence: Option<String>, accepted_criteria: Option<Vec<String>>, step_index: Option<u32>, objective: Option<String>, acceptance_criteria: Option<Vec<String>>, priority: Option<String>, request_limit: Option<u32>, token_limit: Option<u32>, paid_authorized: Option<bool>, workforce_id: Option<String>, workforce_revision: Option<String>, expected_step_id: Option<String>, expected_job_id: Option<String>, revised_criterion: Option<String>, rejection_reason: Option<String>, result_sha256: Option<String>, result_excerpt: Option<String>, proposal_sha256: Option<String>, owner_note: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid goal identifier".into()); }
-        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept_verified" | "accept_reviewed_tree" | "rebind_legacy" | "reject" | "modify" | "replan" | "review_recovery" | "preview_future_revision" | "save_future_revision" | "preview_successor" | "create_successor" | "preview_resume" | "reviewed_resume") { return Err("invalid goal action".into()); }
+        if !matches!(action.as_str(), "start" | "resume" | "pause" | "cancel" | "accept_verified" | "accept_reviewed_tree" | "rebind_legacy" | "reject" | "modify" | "replan" | "review_recovery" | "preview_future_revision" | "save_future_revision" | "preview_successor" | "create_successor" | "preview_resume" | "reviewed_resume" | "prepare_reviewed_retry") { return Err("invalid goal action".into()); }
         let body = if action == "accept_verified" || action == "accept_reviewed_tree" || action == "rebind_legacy" {
             let step_id = expected_step_id.ok_or("expected milestone identifier is required")?;
             let job_id = expected_job_id.ok_or("expected task identifier is required")?;
@@ -3053,6 +3053,11 @@ blocking_backend_command! {
             let valid_id = |value: &str| value.len() == 36 && value.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
             if !valid_id(&step_id) || !valid_id(&job_id) || reason.trim().is_empty() || reason.len() > 2000 { return Err("goal rejection is invalid".into()); }
             json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "expected_step_id": step_id, "expected_job_id": job_id, "rejection_reason": reason})
+        }
+        else if action == "prepare_reviewed_retry" {
+            let digest = proposal_sha256.ok_or("recovery review digest is required")?;
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("invalid recovery review digest".into()); }
+            json!({"action": action, "step_index": step_index.ok_or("milestone index is required")?, "proposal_sha256": digest})
         }
         else if action == "preview_resume" || action == "reviewed_resume" {
             let mut body = json!({"action": action});

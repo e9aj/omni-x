@@ -2882,7 +2882,7 @@ class Store:
         return self.get_goal(ident)
 
     @_locked
-    def reset_goal_step(self, ident: str, step_index: int) -> dict:
+    def reset_goal_step(self, ident: str, step_index: int, expected_review_sha256: str | None = None) -> dict:
         """Prepare a deterministic, bounded recovery prompt for explicit requeue.
 
         The original milestone and acceptance criteria are retained. Failure
@@ -2895,6 +2895,8 @@ class Store:
             row = self.db.execute("SELECT * FROM goals WHERE id=?", (ident,)).fetchone()
             if not row or row["current_step"] != step_index:
                 raise ValueError("goal milestone is no longer current")
+            if expected_review_sha256 is not None and row["state"] != "paused":
+                raise ValueError("pause the goal before preparing a reviewed retry")
             steps = json.loads(row["steps_json"])
             step = steps[step_index]
             old = self.db.execute("SELECT state,error FROM jobs WHERE id=?", (step.get("job_id"),)).fetchone() if step.get("job_id") else None
@@ -2910,6 +2912,8 @@ class Store:
             if attempts >= 3:
                 raise ValueError("milestone retry limit reached; cancel or create a new goal")
             proposal = self._goal_recovery_proposal_locked(ident, step_index)
+            if expected_review_sha256 is not None and expected_review_sha256 != proposal["proposal_sha256"]:
+                raise ValueError("the failed milestone changed; review it again")
             if (proposal["request_budget"]["used"] >= proposal["request_budget"]["limit"]
                     or proposal["token_budget"]["reserved"] >= proposal["token_budget"]["limit"]):
                 raise ValueError("goal allowance exhausted; failed milestone remains bound for owner review")

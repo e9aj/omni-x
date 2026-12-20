@@ -130,3 +130,42 @@ def test_plan_change_during_activation_cannot_queue(paused, monkeypatch):
     with pytest.raises(ValueError, match="plan changed"):
         confirm(service, goal_id, review)
     assert store.get_goal(goal_id)["state"] == "paused" and not store.jobs(10)
+
+
+def failed_review(store, service, goal_id):
+    store.set_goal_state(goal_id, "active")
+    job = store.queue_goal_step(goal_id, 0, {"request_budget_id": goal_id})
+    assert store.finish_job(job, "failed", error="synthetic failure")
+    store.stop_goal(goal_id, "paused")
+    proposal = store.goal_recovery_proposal(goal_id, 0)
+    store.review_goal_recovery(goal_id, 0, proposal["step_id"], job, proposal["proposal_sha256"],
+                               "Checked the saved task and prior effects before a bounded retry.")
+    return job, proposal
+
+
+def test_prepare_failed_retry_never_dispatches_until_separate_policy_review(paused):
+    store, service, goal_id, _ = paused
+    job, proposal = failed_review(store, service, goal_id)
+    with pytest.raises(ValueError):
+        service.goal_action(goal_id, "prepare_reviewed_retry", step_index=0, proposal_sha256="a" * 64)
+    result = service.goal_action(goal_id, "prepare_reviewed_retry", step_index=0,
+                                 proposal_sha256=proposal["proposal_sha256"])
+    step = result["goal"]["steps"][0]
+    assert result["goal"]["state"] == "paused" and result["task_id"] is None and not result["continued"]
+    assert step["state"] == "pending" and step["job_id"] is None and step["prior_job_ids"] == [job]
+    assert len(store.jobs(10)) == 1
+    with pytest.raises(ValueError):
+        service.goal_action(goal_id, "prepare_reviewed_retry", step_index=0,
+                            proposal_sha256=proposal["proposal_sha256"])
+    resumed = confirm(service, goal_id, preview(service, goal_id))
+    assert resumed["continued"] and resumed["task_id"] != job and len(store.jobs(10)) == 2
+
+
+def test_changed_usage_invalidates_failed_retry_preparation(paused):
+    store, service, goal_id, _ = paused
+    job, proposal = failed_review(store, service, goal_id)
+    assert store.reserve_inference_budget(goal_id, 100)
+    with pytest.raises(ValueError, match="changed"):
+        service.goal_action(goal_id, "prepare_reviewed_retry", step_index=0,
+                            proposal_sha256=proposal["proposal_sha256"])
+    assert store.get_goal(goal_id)["steps"][0]["job_id"] == job and len(store.jobs(10)) == 1

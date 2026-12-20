@@ -537,3 +537,9 @@ High - Production LPAC worker loading remains unproven. The exact 7d91b70 hosted
 Authenticated orphan cleanup now pins and verifies the root process creation time before existing tree termination. Descendant selection remains subject to Windows taskkill behaviour. The shutdown request has an absolute deadline so a trickling response cannot indefinitely delay owned cleanup.
 
 Gateway inference rechecks free catalogue evidence for unpaid requests and declared tool support before tool dispatch. Gateway pricing remains dependent on the configured service. Speech file output requires separate approval and exclusive creation. No live provider, microphone or speech engine was used for these tests.
+
+### 20 December 2026 - hosted loader discriminator and voice review
+
+High - Hosted run 50560003107 still failed actual worker loading and packaged smoke. Direct imports and symbols resolved, while a disposable manifest-removed socket comparison loaded. Manifest changes invalidate signed images and are not an approved production correction. Production worker isolation remains unproven and restricted execution remains disabled.
+
+Local transcription results now require explicit review before replacing the current editable transcript. No audio or transcript is sent to a provider by this review.

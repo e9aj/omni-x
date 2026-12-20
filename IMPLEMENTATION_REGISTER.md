@@ -973,3 +973,9 @@ Strict Free gateway requests now refresh the exact model catalogue before infere
 Windows orphan cleanup pins the authenticated process identity and shutdown uses an absolute write/read deadline. The native synthetic process and trickle tests passed with Clippy. Local recording now supports explicit bounded sessions and stopping. Speech file output requires separate approval, validates generated WAV data and creates the destination exclusively. Synthetic voice tests passed without microphone access.
 
 The optional hosted LPAC dependency experiment was dispatched against exact 7d91b70 as Windows run 50560003107. Its result was in progress at this checkpoint. Production worker isolation and OS-cold startup remain unverified.
+
+### 20 December 2026 - local transcription review and diagnostic evidence
+
+Local voice transcription now stages a bounded proposed transcript for explicit review before replacing editable text. Recording and manual transcription share an in-flight guard. Discard preserves the existing text. Frontend typecheck, production build and all frontend tests passed.
+
+Exact 2371298 passed 1,760 Python tests with 47 skipped. Hosted Windows diagnostic run 50560003107 failed actual provider and Guardian loading. Removing manifests in the disposable socket comparison allowed loading, while actual Python 3.11 workers still failed. This does not prove a production fix. Restricted execution remains disabled.

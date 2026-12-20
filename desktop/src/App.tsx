@@ -1,3 +1,4 @@
+import { voiceTranscriptionReview, type VoiceTranscriptionReview } from "./voice-transcription-review";
 import type { WorkforceLearning } from "./workforce-learning-types";
 import type { LocalModelProbeEvidence } from "./ModelProbeEvidence";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
@@ -1142,6 +1143,9 @@ export function App() {
   const [voiceDecisions, setVoiceDecisions] = useState<string[]>([]);
   const [voiceDecisionStatus, setVoiceDecisionStatus] = useState("");
   const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceTranscriptReview, setVoiceTranscriptReview] = useState<VoiceTranscriptionReview | null>(null);
+  const [voiceTranscriptStatus, setVoiceTranscriptStatus] = useState("");
+  const voiceTranscriptionActiveRef = useRef(false);
   const [voiceRecordingDuration, setVoiceRecordingDuration] = useState(5);
   const [voiceRecordingSession, setVoiceRecordingSession] = useState<string | null>(null);
   const [voiceRecordingNotice, setVoiceRecordingNotice] = useState("");
@@ -4597,8 +4601,25 @@ export function App() {
     } catch { setMarkdownMigrationStatus("Local Markdown recovery metadata could not be removed. New Markdown imports remain paused."); }
   }
   async function transcribeVoice() {
-    try { const result = await invoke<{ text: string }>("backend_voice_transcribe", { path: voicePath, model: voiceModel }); updateVoiceTranscript(result.text); }
-    catch (error) { setModelsError(String(error)); }
+    if (voiceTranscriptionActiveRef.current || voiceTranscriptReview || !voicePath.trim() || !voiceModel.trim()) return;
+    const path = voicePath, model = voiceModel;
+    voiceTranscriptionActiveRef.current = true;
+    setVoiceBusy(true);
+    setVoiceTranscriptStatus("Requesting approved local transcription…");
+    try {
+      const result = await invoke<{ text: string }>("backend_voice_transcribe", { path, model });
+      setVoiceTranscriptReview(voiceTranscriptionReview(path, result.text));
+      setVoiceTranscriptStatus("Local transcription is ready for review. The editable transcript is unchanged.");
+    } catch (error) { setVoiceTranscriptStatus(String(error)); }
+    finally { voiceTranscriptionActiveRef.current = false; setVoiceBusy(false); }
+  }
+  function applyVoiceTranscriptReview() {
+    if (!voiceTranscriptReview || voiceBusy || voiceMeetingSaving) return;
+    if (voiceText.trim() && voiceText !== voiceTranscriptReview.text &&
+        !window.confirm("Replace the current editable transcript with the reviewed local transcription?")) return;
+    updateVoiceTranscript(voiceTranscriptReview.text);
+    setVoiceTranscriptReview(null);
+    setVoiceTranscriptStatus("Reviewed local transcription applied. Nothing was sent or saved.");
   }
   function updateVoiceTranscript(value: string) {
     setVoiceText(value);
@@ -4660,13 +4681,13 @@ export function App() {
   }
 
   async function recordAndTranscribeVoice() {
-    if (voiceBusy || voiceRecordingSessionRef.current || !voiceNotePath.trim() || !voiceModel.trim() ||
+    if (voiceBusy || voiceTranscriptionActiveRef.current || voiceTranscriptReview || voiceRecordingSessionRef.current || !voiceNotePath.trim() || !voiceModel.trim() ||
         ![5, 30, 60, 120, 300].includes(voiceRecordingDuration)) return;
-    if (voiceText.trim() && !window.confirm("Replace the current transcript after the new local recording is transcribed?")) return;
     let session: string;
     try { session = crypto.randomUUID(); } catch { setModelsError("A secure local recording session could not be created."); return; }
     const path = voiceNotePath, model = voiceModel, duration = voiceRecordingDuration;
     voiceRecordingSessionRef.current = session;
+    voiceTranscriptionActiveRef.current = true;
     voiceSkipTranscriptionRef.current = false;
     setVoiceRecordingSession(session);
     setVoiceBusy(true);
@@ -4690,13 +4711,15 @@ export function App() {
       const transcription = await invoke<{ text: string }>("backend_voice_transcribe", {
         path, model,
       });
-      updateVoiceTranscript(transcription.text);
-      setVoiceRecordingNotice("Transcription complete. Text remains here until you choose what to do with it.");
+      setVoiceTranscriptReview(voiceTranscriptionReview(path, transcription.text));
+      setVoiceTranscriptStatus("Local transcription is ready for review. The editable transcript is unchanged.");
+      setVoiceRecordingNotice("Recording saved locally. Review the transcription below.");
     } catch (error) {
       setVoiceRecordingNotice("Voice task stopped. Any recording already made remains at the selected local path.");
       setModelsError(String(error));
     } finally {
       if (voiceRecordingSessionRef.current === session) voiceRecordingSessionRef.current = null;
+      voiceTranscriptionActiveRef.current = false;
       setVoiceRecordingSession(null);
       setVoiceBusy(false);
     }
@@ -7353,7 +7376,7 @@ export function App() {
             <p className="muted">Choose a WAV file in the workspace and an existing local Whisper model directory. No model is downloaded.</p>
             <label>WAV file path<input value={voicePath} onChange={(event) => setVoicePath(event.target.value)} placeholder="audio/recording.wav" /></label>
             <label>Local Whisper model directory<input value={voiceModel} disabled={voiceBusy} onChange={(event) => setVoiceModel(event.target.value)} placeholder="C:/local/whisper-model" /></label>
-            <button disabled={!status.connected || voiceBusy || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
+            <button disabled={!status.connected || voiceBusy || !!voiceTranscriptReview || !voiceCapabilities?.local_stt || !voicePath.trim() || !voiceModel.trim()} onClick={() => void transcribeVoice()}>Transcribe locally</button>
             <fieldset disabled={voiceBusy && !voiceRecordingSession}>
               <legend>Local meeting recording</legend>
               <label>New workspace WAV path<input value={voiceNotePath} disabled={voiceBusy} onChange={(event) => setVoiceNotePath(event.target.value)} /></label>
@@ -7361,7 +7384,7 @@ export function App() {
                 {[5, 30, 60, 120, 300].map((seconds) => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
               </select></label>
               <p className="muted">Microphone approval is required. Recording stops at the selected limit. Leaving Voice requests a stop and skips transcription. The WAV is created locally without overwriting an existing file.</p>
-              <button type="button" disabled={!status.connected || voiceBusy || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>Record and transcribe locally</button>
+              <button type="button" disabled={!status.connected || voiceBusy || !!voiceTranscriptReview || !voiceCapabilities?.audio_devices || !voiceCapabilities?.local_stt || !voiceNotePath.trim() || !voiceModel.trim()} onClick={() => void recordAndTranscribeVoice()}>Record and transcribe locally</button>
               {voiceRecordingSession && <button type="button" disabled={!status.connected} onClick={() => void stopVoiceMeetingRecording()}>Stop local recording</button>}
               {voiceRecordingNotice && <p role="status">{voiceRecordingNotice}</p>}
             </fieldset>
@@ -7369,6 +7392,13 @@ export function App() {
             </section>
             <section>
             <h3>Speech and voice notes</h3>
+            {voiceTranscriptStatus && <p role="status" aria-live="polite">{voiceTranscriptStatus}</p>}
+            {voiceTranscriptReview && <div className="candidate" role="group" aria-label="Review local transcription">
+              <p>Source: {voiceTranscriptReview.source}. Review this local text before replacing the editable transcript.</p>
+              <textarea aria-label="Proposed local transcription" readOnly rows={6} value={voiceTranscriptReview.text} />
+              <button type="button" disabled={voiceBusy || voiceMeetingSaving} onClick={applyVoiceTranscriptReview}>Apply reviewed transcription</button>
+              <button type="button" disabled={voiceBusy} onClick={() => { setVoiceTranscriptReview(null); setVoiceTranscriptStatus("Proposed transcription discarded. The editable transcript was preserved."); }}>Discard transcription</button>
+            </div>}
             <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving || voiceBusy} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">

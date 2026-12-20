@@ -18,8 +18,8 @@ def validate_retest(body: object) -> dict:
         value = body[key]
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 253402300799:
             raise ValueError("retest revision is invalid")
-    if body["outcome"] not in ("fail", "inconclusive"):
-        raise ValueError("only failed or inconclusive retests can be recorded here")
+    if body["outcome"] not in ("pass", "fail", "inconclusive"):
+        raise ValueError("retest outcome must be pass, fail or inconclusive")
     clean = dict(body)
     for key, limit in (("method", 180), ("reference", 100), ("observation", 400)):
         value = body[key]

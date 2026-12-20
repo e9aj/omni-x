@@ -41,7 +41,7 @@ export function parseFindingHistory(raw: unknown, assessmentId: string, findingI
         event.kind === "finding_metadata_corrected" && (!Array.isArray(event.changed_fields) || !event.changed_fields.length ||
           new Set(event.changed_fields).size !== event.changed_fields.length ||
           event.changed_fields.some((field) => !["title", "severity", "summary", "recommendation"].includes(field))) ||
-        event.kind === "finding_retest_recorded" && !["fail", "inconclusive"].includes(event.outcome ?? "") ||
+        event.kind === "finding_retest_recorded" && !["pass", "fail", "inconclusive"].includes(event.outcome ?? "") ||
         event.kind === "finding_remediation_updated" && (!validDate(event.due_date) ||
           typeof event.verification_note_recorded !== "boolean" || typeof event.due_change_reason_recorded !== "boolean") ||
         ["finding_risk_accepted", "finding_risk_reviewed"].includes(event.kind) && !validDate(event.review_due_date)) {

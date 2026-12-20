@@ -43,7 +43,7 @@ def test_malformed_or_sensitive_saved_observations_are_withheld(tmp_path):
                                  (assessment, finding["id"])).fetchone()
         detail = json.loads(event["detail"])
         for replacement in (detail | {"observation": "password=synthetic"}, detail | {"reference": "a@example.test"},
-                            detail | {"provenance": "verified"}, detail | {"outcome": "pass"}):
+                            detail | {"provenance": "verified"}, detail | {"outcome": "unknown"}):
             with store.db:
                 store.db.execute("UPDATE security_assessment_events SET detail=? WHERE id=?",
                                  (json.dumps(replacement), event["id"]))

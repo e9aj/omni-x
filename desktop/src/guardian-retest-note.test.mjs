@@ -36,7 +36,11 @@ assert.deepEqual(payload, { expected_updated: 20, expected_plan_updated: 10, out
 assert.deepEqual(reviewed(original, assessment, finding, failed, payload), payload);
 assert.throws(() => reviewed(original, assessment, { ...finding, updated: 21 }, failed, payload));
 assert.throws(() => reviewed(original, assessment, finding, { ...failed, observation: "Changed" }, payload));
-assert.throws(() => record(sheet, assessment, finding));
+const passing = record(sheet, assessment, finding);
+assert.equal(passing.outcome, "pass");
+assert.deepEqual(reviewed(original, assessment, finding, sheet, passing), passing);
+assert.throws(() => reviewed(original, assessment, { ...finding, updated: 21 }, sheet, passing));
+assert.throws(() => record({ ...sheet, outcome: "" }, assessment, finding));
 assert.throws(() => record({ ...failed, reference: "password=synthetic-value" }, assessment, finding));
 assert.equal(record({ ...failed, outcome: "inconclusive" }, assessment, finding).outcome, "inconclusive");
 console.log("Guardian retest worksheet checks passed");

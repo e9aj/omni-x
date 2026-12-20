@@ -13,7 +13,8 @@ const page = { assessment_id: "assessment", finding_id: "finding", updated: 42, 
 assert.deepEqual(parseFindingHistory(page, "assessment", "finding", 42, null), page);
 const retest = { id: 5, kind: "finding_retest_recorded", created: 4, outcome: "fail" };
 assert.deepEqual(parseFindingHistory({ ...page, events: [retest, ...page.events] }, "assessment", "finding", 42, null).events[0], retest);
-assert.throws(() => parseFindingHistory({ ...page, events: [{ ...retest, outcome: "pass" }] }, "assessment", "finding", 42, null));
+assert.equal(parseFindingHistory({ ...page, events: [{ ...retest, outcome: "pass" }] }, "assessment", "finding", 42, null).events[0].outcome, "pass");
+assert.throws(() => parseFindingHistory({ ...page, events: [{ ...retest, outcome: "unknown" }] }, "assessment", "finding", 42, null));
 assert.throws(() => parseFindingHistory({ ...page, events: [{ ...retest, observation: "private" }] }, "assessment", "finding", 42, null));
 for (const changed of [
   { updated: 43 }, { finding_id: "other" }, { next_before: 4 },

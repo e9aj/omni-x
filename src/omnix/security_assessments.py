@@ -1778,7 +1778,7 @@ def report_markdown(assessment: dict, *, as_of: date | None = None) -> str:
                           "An owner reason was validated and discarded; this event does not independently verify a regression or the finding.", ""])
         if finding["id"] in retest_by_finding:
             retests = retest_by_finding[finding["id"]]
-            lines.extend([f"Owner-attested failed or inconclusive retests: {len(retests)}. Latest outcome: {retests[-1]['outcome']}.",
+            lines.extend([f"Owner-attested retests: {len(retests)}. Latest outcome: {retests[-1]['outcome']}.",
                           "Retest details remain in the local assessment. These observations are not independent verification.", ""])
         remediation = finding.get("remediation")
         if isinstance(remediation, dict):

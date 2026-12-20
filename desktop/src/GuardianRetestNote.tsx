@@ -46,7 +46,7 @@ export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }
       const payload = guardianRetestRecordReviewed(recordPreview.snapshot, assessment, finding, sheet, recordPreview.body);
       await invoke("backend_security_workspace", { action: "finding_retest", assessmentId: assessment.id, findingId: finding.id, payload });
       setRecordPreview(undefined); setConfirmed(false);
-      setNotice("Observation saved locally. Previous verification is no longer current.");
+      setNotice("Observation saved locally. Previous verification is no longer current. A passing observation still requires a fresh verification note and separate fix review.");
       await onRecorded();
     } catch {
       setRecordPreview(undefined); setConfirmed(false);
@@ -68,12 +68,12 @@ export function GuardianRetestNote({ assessment, finding, disabled, onRecorded }
         <label>Owner-observed outcome<select value={sheet.outcome} onChange={event => update({ outcome: event.target.value as RetestWorksheet["outcome"] })}>
           <option value="">Choose outcome</option><option value="pass">Pass</option><option value="fail">Fail</option><option value="inconclusive">Inconclusive</option>
         </select></label>
-        {(sheet.outcome === "fail" || sheet.outcome === "inconclusive") && <p role="alert">Save this observation to invalidate earlier verification. The finding remains approved for remediation.</p>}
+        {sheet.outcome && <p role="note">Saving any observation invalidates earlier verification. The finding remains approved for remediation. A pass still requires a fresh verification note and separate fix review.</p>}
         {(sheet.outcome === "fail" || sheet.outcome === "inconclusive") && !!note && <button type="button" onClick={() => {
           setNote(""); setPreview(undefined); setConfirmed(false); setNotice("Note cleared in the form. Save separately to persist this change.");
         }}>Clear verification note in form</button>}
         <button type="button" disabled={!snapshot || sheet.outcome !== "pass"} onClick={prepare}>Preview passing note</button>
-        {(sheet.outcome === "fail" || sheet.outcome === "inconclusive") && <button type="button" onClick={prepareRecord}>Preview local observation</button>}
+        {sheet.outcome && <button type="button" onClick={prepareRecord}>Preview local observation</button>}
         {recordPreview && <section aria-label="Exact local observation preview">
           <p>Finding {finding.id} · plan revision {recordPreview.body.expected_plan_updated} · {recordPreview.body.outcome}</p>
           <p>Method: {recordPreview.body.method}</p><p>Reference: {recordPreview.body.reference}</p><p>Observation: {recordPreview.body.observation}</p>

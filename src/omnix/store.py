@@ -1520,7 +1520,7 @@ class Store:
                     "AND kind='finding_remediation_updated' AND id<? ORDER BY id DESC LIMIT 1",
                     (assessment_id, finding_id, retest["id"])).fetchone()
                 if before_retest and clean["verification_note"] == json.loads(before_retest["detail"]).get("verification_note"):
-                    raise ValueError("record a fresh verification note after the failed or inconclusive retest")
+                    raise ValueError("record a fresh verification note after the latest retest")
             if finding["state"] == "remediation_approved":
                 if prior is None or any(json.loads(prior["detail"]).get(key) != clean[key]
                                         for key in ("owner", "due_date", "plan")):

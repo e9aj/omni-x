@@ -41,9 +41,9 @@ export function guardianRetestInsertion(snapshot: string, assessment: SecurityAs
 /** Build the exact local-only observation reviewed by the owner. */
 export function guardianRetestRecord(worksheet: RetestWorksheet, assessment: SecurityAssessment, finding: SecurityFinding) {
   if (!guardianRetestSnapshot(assessment, finding) || !clean(finding.target, 253) ||
-      (worksheet.outcome !== "fail" && worksheet.outcome !== "inconclusive") ||
+      (worksheet.outcome !== "pass" && worksheet.outcome !== "fail" && worksheet.outcome !== "inconclusive") ||
       !clean(worksheet.method, 180) || !clean(worksheet.reference, 100) || !clean(worksheet.observation, 400)) {
-    throw new Error("Complete a failed or inconclusive, non-sensitive retest worksheet first.");
+    throw new Error("Complete a non-sensitive retest worksheet first.");
   }
   return { expected_updated: finding.updated, expected_plan_updated: finding.remediation!.updated,
     outcome: worksheet.outcome, method: worksheet.method.trim(), reference: worksheet.reference.trim(),

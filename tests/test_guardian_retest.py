@@ -70,7 +70,7 @@ def test_retest_rejects_invalid_scope_revisions_and_sensitive_text(tmp_path):
     store, aid, finding = approved_finding(tmp_path)
     try:
         request = body(finding)
-        for changes in ({"outcome": "pass"}, {"owner_acknowledged": False}, {"expected_updated": True},
+        for changes in ({"outcome": "unknown"}, {"owner_acknowledged": False}, {"expected_updated": True},
                         {"method": "password=fixture-secret"}, {"reference": "person@example.com"},
                         {"observation": "bad\ntext"}, {"extra": 1}, {"expected_plan_updated": float("nan")}):
             with pytest.raises(ValueError):
@@ -83,5 +83,36 @@ def test_retest_rejects_invalid_scope_revisions_and_sensitive_text(tmp_path):
             retest_metadata('{"outcome":"fail"}')
         result = record_retest(store, aid, finding["id"], request | {"outcome": "inconclusive"})
         assert result["latest_retest"]["outcome"] == "inconclusive"
+    finally:
+        store.db.close()
+
+
+def test_passing_retest_is_inspectable_but_does_not_verify_or_close(tmp_path):
+    from omnix.guardian_retest_inspection import inspect_retest
+
+    store, aid, finding = approved_finding(tmp_path)
+    try:
+        failed = record_retest(store, aid, finding["id"], body(finding))
+        passed = record_retest(store, aid, finding["id"], body(failed) | {
+            "outcome": "pass", "observation": "Synthetic regression passed"})
+        assert passed["state"] == "remediation_approved"
+        assert passed["latest_retest"]["outcome"] == "pass"
+        assert not passed["remediation"]["verification_current"]
+        with pytest.raises(ValueError, match="verification"):
+            store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", passed["updated"])
+        history = store.security_finding_history(aid, finding["id"], {"before": None, "expected_updated": passed["updated"]})
+        event = history["events"][0]
+        assert event["outcome"] == "pass"
+        assert "Synthetic regression passed" not in json.dumps(history)
+        inspection = inspect_retest(store, aid, finding["id"], {"expected_updated": passed["updated"], "event_id": event["id"]})
+        assert inspection["outcome"] == "pass" and inspection["observation"] == "Synthetic regression passed"
+        report = report_markdown(store.security_report_assessment(aid))
+        assert "Latest outcome: pass" in report
+        assert "Synthetic regression passed" not in report
+        remediation = {"owner": "Fixture team", "due_date": None, "plan": "Synthetic plan",
+                       "verification_note": "New owner verification", "expected_updated": passed["updated"]}
+        fresh = store.record_security_remediation(aid, finding["id"], remediation)
+        assert fresh["remediation"]["verification_current"]
+        assert store.transition_security_finding(aid, finding["id"], "fixed", "remediation_approved", fresh["updated"])["state"] == "fixed"
     finally:
         store.db.close()

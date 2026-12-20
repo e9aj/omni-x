@@ -70,6 +70,7 @@ import type { ReviewedDescriptionDraft } from "./workflow-description-review";
 import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 import { encodeOptionalPreferenceJson, encodePreferenceJson, encodePreferenceString, usePreferencePersistence } from "./preference-persistence";
+import { readPinnedConversations, savePinnedConversations } from "./pinned-conversations";
 
 type BackendStatus = {
   connected: boolean;
@@ -683,15 +684,11 @@ export function App() {
   const [temporaryChatStatus, setTemporaryChatStatus] = useState("");
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem("omnix-pinned-conversations") ?? "[]";
-      if (stored.length > 32_768) return [];
-      const value: unknown = JSON.parse(stored);
-      return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 128))].slice(0, 200) : [];
-    } catch { return []; }
-  });
-  const [pinnedStorageError, setPinnedStorageError] = useState(false);
+  const [initialPins] = useState(() => readPinnedConversations(() => localStorage));
+  const pinnedSnapshot = useRef(initialPins);
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(initialPins?.ids ?? []);
+  const [pinnedStorageError, setPinnedStorageError] = useState(!initialPins);
+  const [pinnedLimitNotice, setPinnedLimitNotice] = useState(false);
   const [sessionsState, setSessionsState] = useState<"loading" | "ready" | "error">("loading");
   const [sessionsRefresh, setSessionsRefresh] = useState(0);
   const [showMoreConversations, setShowMoreConversations] = useState(false);
@@ -2265,12 +2262,6 @@ export function App() {
       .catch(() => { if (current) setSessionsState("error"); });
     return () => { current = false; };
   }, [section, status.connected, sessionId, running, sessionsRefresh, chatStartupReady]);
-  useEffect(() => {
-    try {
-      localStorage.setItem("omnix-pinned-conversations", JSON.stringify(pinnedSessionIds));
-      setPinnedStorageError(false);
-    } catch { setPinnedStorageError(true); }
-  }, [pinnedSessionIds]);
   function loadPromptLibrary() {
     try {
       const loaded = readSavedPromptLibrary(localStorage);
@@ -7436,16 +7427,33 @@ export function App() {
     .sort((a, b) => pinnedSessionIds.indexOf(a.id) - pinnedSessionIds.indexOf(b.id));
   const unpinnedSessions = sessions.filter((item) => !pinnedSessionIds.includes(item.id));
   function togglePinnedConversation(id: string) {
-    setPinnedSessionIds((items) => items.includes(id)
-      ? items.filter((item) => item !== id)
-      : [...items, id].slice(-200));
+    const current = pinnedSnapshot.current;
+    if (!current) return;
+    if (!current.ids.includes(id) && current.ids.length >= 200) {
+      setPinnedLimitNotice(true);
+      return;
+    }
+    setPinnedLimitNotice(false);
+    const ids = current.ids.includes(id)
+      ? current.ids.filter((item) => item !== id)
+      : [...current.ids, id];
+    const saved = savePinnedConversations(() => localStorage, current, ids);
+    pinnedSnapshot.current = saved;
+    setPinnedStorageError(!saved);
+    if (saved) setPinnedSessionIds(saved.ids);
+  }
+  function reloadPinnedConversations() {
+    const loaded = readPinnedConversations(() => localStorage);
+    pinnedSnapshot.current = loaded;
+    setPinnedStorageError(!loaded);
+    if (loaded) setPinnedSessionIds(loaded.ids);
   }
   const renderRecentSession = (item: ChatSession) => {
     const isPinned = pinnedSessionIds.includes(item.id);
     const title = item.title || "Untitled conversation";
     return <div className="recent-session-row" key={item.id}>
       <button type="button" className={`recent-session${item.id === sessionId ? " active" : ""}`} title={title} onClick={() => { navigateTo("Chat", "Chat"); void openSession(item.id); }}><Icon name="chat" size={15} /><span>{title}</span></button>
-      <button type="button" className="recent-session-pin" aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
+      <button type="button" className="recent-session-pin" disabled={pinnedStorageError} aria-label={`${isPinned ? "Unpin" : "Pin"} conversation: ${title}`} title={`${isPinned ? "Unpin" : "Pin"} conversation`} onClick={() => togglePinnedConversation(item.id)}>{isPinned ? "★" : "☆"}</button>
     </div>;
   };
   const screenCropOutline = screenCropOutlineStyle();
@@ -7491,7 +7499,8 @@ export function App() {
               {pinnedSessions.map(renderRecentSession)}
             </div>}
             <div className="sidebar-recent-heading"><span>Recent</span><button type="button" onClick={() => navigateTo("Chat", "Chat")} aria-label="View recent conversations">⌃</button></div>
-            {pinnedStorageError && <p className="sidebar-note" role="status">Pinned conversations could not be saved in this WebView.</p>}
+            {pinnedStorageError && <p className="sidebar-note" role="status">Pinned conversations could not be read or saved safely. Reload before editing again. <button type="button" onClick={reloadPinnedConversations}>Reload pins</button></p>}
+            {pinnedLimitNotice && <p className="sidebar-note" role="status">Unpin a conversation before adding another. The limit is 200.</p>}
             {sessionsState === "loading" && <p className="sidebar-note">Loading conversations…</p>}
             {sessionsState === "error" && <button className="sidebar-retry" type="button" onClick={() => setSessionsRefresh((value) => value + 1)}>Retry conversation list</button>}
             {unpinnedSessions.slice(0, showMoreConversations ? 50 : 6).map(renderRecentSession)}

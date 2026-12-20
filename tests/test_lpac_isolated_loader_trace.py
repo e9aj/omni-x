@@ -5,7 +5,30 @@ import pytest
 
 from scripts.lpac_isolated_loader_trace import require_hosted
 from scripts.lpac_loader_snaps import _temporary_image_loader_flag, LoaderDiagnosticUnavailable
-from tests.test_lpac_loader_snaps import FakeRegistry
+
+class FakeRegistry:
+    HKEY_LOCAL_MACHINE = object()
+    KEY_READ, KEY_WRITE, KEY_WOW64_64KEY = 1, 2, 4
+    REG_SZ, REG_DWORD = 1, 4
+
+    def __init__(self, values):
+        self.values = dict(values)
+        self.paths = []
+
+    def OpenKey(self, _root, path, *_args):
+        self.paths.append(path)
+        return self
+
+    def QueryValueEx(self, _key, name):
+        if name not in self.values:
+            raise FileNotFoundError
+        return self.values[name]
+
+    def SetValueEx(self, _key, name, _reserved, kind, value):
+        self.values[name] = (value, kind)
+
+    def CloseKey(self, _key):
+        pass
 
 
 def test_fixed_image_selection_rejects_arbitrary_names_before_registry_access():
@@ -21,6 +44,9 @@ def test_narrow_image_restores_original_flag_on_failure():
             assert registry.values["GlobalFlag"] == ("0x00000102", FakeRegistry.REG_SZ)
             raise RuntimeError("synthetic")
     assert registry.values == {"GlobalFlag": ("0x00000100", FakeRegistry.REG_SZ)}
+    assert registry.paths == [
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\omnix-isolated-worker.exe"
+    ]
 
 
 @pytest.mark.parametrize("runner", ["self-hosted", ""])

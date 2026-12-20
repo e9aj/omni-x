@@ -2356,7 +2356,7 @@ blocking_backend_command! {
 blocking_backend_command! {
     backend_workforce_matched_page(id: String, comparison: String, offset: u32, sha256: String) state {
         if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-            || !matches!(comparison.as_str(), "applied" | "restored") || offset >= 100
+            || !matches!(comparison.as_str(), "candidate" | "applied" | "restored") || offset >= 100
             || !offset.is_multiple_of(10) || sha256.len() != 64
             || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             return Err("invalid matched evidence page".into());

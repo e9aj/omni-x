@@ -20,6 +20,8 @@ const page = { proposal_id: id, comparison: "applied", left_revision: hash, righ
     scope: { tools: ["read_file"], route_sha256: hash, requested_model_sha256: null },
     left: observation(c), right: observation(String(i + 4)) })) };
 assert.equal(requireMatchedPage(page, expected), page);
+assert.equal(requireMatchedPage({ ...page, comparison: "candidate" }, { ...expected, comparison: "candidate" }).comparison, "candidate");
+assert.throws(() => requireMatchedPage({ ...page, comparison: "candidate" }, expected));
 for (const changed of [{ review_sha256: "e".repeat(64) }, { right_revision: hash }, { offset: 10 },
   { next_offset: 10 }, { pairs: page.pairs.slice(1) }, { comparison: "restored" },
   { coverage: { ...page.coverage, right: { ...page.coverage.right, no_matching_scope: 0 } } },

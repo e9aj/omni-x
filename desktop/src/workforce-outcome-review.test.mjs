@@ -20,7 +20,7 @@ const metrics = { settled_tasks: 3, failed_tasks: 1, rating_count: 3, average_us
 const candidate = { status: "observational", candidate_revision: hash, baseline: metrics,
   candidate: { ...metrics, sample_sha256: hash, sample_truncated: false },
   matched: { status: "matched", matched_per_side: 3, baseline_excluded: 0, candidate_excluded: 0,
-    baseline: metrics, candidate: metrics, sample_sha256: hash,
+    baseline: metrics, candidate: metrics, sample_sha256: hash, review_sha256: hash,
     deltas: { failure_rate: 0, owner_rating: 0, duration_seconds: 0, provider_tokens: 0 } },
   deltas: { failure_rate: 0, owner_rating: 0, duration_seconds: 0, provider_tokens: null },
   token_route_comparable: false, provenance: "historical_equivalent_definition_except_revision_token_no_execution" };
@@ -35,6 +35,8 @@ assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candid
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate, status: "no_historical_candidate" } }, null, id));
 assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate,
   matched: { ...candidate.matched, matched_per_side: 2 } } }, null, id));
+assert.throws(() => requireReview({ ...review, candidate_comparison: { ...candidate,
+  matched: { ...candidate.matched, review_sha256: null } } }, null, id));
 const appliedMonitor = { status: "observational", revision: hash, source_revision: "c".repeat(64),
   provenance: "exact_applied_definition_matched_observations_no_execution", matched: candidate.matched };
 assert.equal(requireReview({ ...review, applied_revision: hash, applied_monitor: appliedMonitor }, hash, id).applied_monitor.revision, hash);

@@ -14,7 +14,7 @@ export type CandidateComparison = {
   deltas: { failure_rate: number | null; owner_rating: number | null; duration_seconds: number | null; provider_tokens: number | null } | null;
   matched: { status: "unavailable" | "insufficient" | "matched"; matched_per_side: number;
     baseline_excluded: number; candidate_excluded: number; baseline: HistoricalMetrics | null;
-    candidate: HistoricalMetrics | null; sample_sha256: string | null; deltas: CandidateComparison["deltas"] } | null;
+    candidate: HistoricalMetrics | null; sample_sha256: string | null; review_sha256: string | null; deltas: CandidateComparison["deltas"] } | null;
   token_route_comparable: boolean; provenance: string;
 };
 export type WorkforceOutcomeReview = { baseline: OutcomeCohort | null; follow_up: OutcomeCohort | null;
@@ -45,9 +45,9 @@ function validCandidateComparison(value: unknown): value is CandidateComparison 
   if (m.status === "matched") {
     if (m.matched_per_side < 3 || !metrics(m.baseline, 100) || !metrics(m.candidate, 100) ||
         m.baseline?.settled_tasks !== m.matched_per_side || m.candidate?.settled_tasks !== m.matched_per_side ||
-        !hash(m.sample_sha256) || !m.deltas || !signed(m.deltas.failure_rate) || !signed(m.deltas.owner_rating) ||
+        !hash(m.sample_sha256) || !hash(m.review_sha256) || !m.deltas || !signed(m.deltas.failure_rate) || !signed(m.deltas.owner_rating) ||
         !signed(m.deltas.duration_seconds) || !signed(m.deltas.provider_tokens)) return false;
-  } else if (m.baseline !== null || m.candidate !== null || m.deltas !== null || m.sample_sha256 !== null ||
+  } else if (m.baseline !== null || m.candidate !== null || m.deltas !== null || m.sample_sha256 !== null || m.review_sha256 !== null ||
              (m.status === "insufficient" && m.matched_per_side >= 3)) return false;
   return hash(c.candidate_revision) && metrics(c.baseline, 500) && metrics(c.candidate, 100) &&
     !!c.candidate && hash(c.candidate.sample_sha256) && typeof c.candidate.sample_truncated === "boolean" &&

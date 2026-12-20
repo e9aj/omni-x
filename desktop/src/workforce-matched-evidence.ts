@@ -5,12 +5,12 @@ export type Observation = { id: string; failed: boolean; duration: number | null
 type Scope = { tools: string[]; route_sha256: string; requested_model_sha256: string | null };
 type Pair = { scope_sha256: string; scope: Scope; left: Observation; right: Observation };
 type CoverageSide = { unusable_metadata: number; no_matching_scope: number; surplus_in_scope: number };
-export type Page = { proposal_id: string; comparison: "applied" | "restored"; left_revision: string; right_revision: string;
+export type Page = { proposal_id: string; comparison: "candidate" | "applied" | "restored"; left_revision: string; right_revision: string;
   review_sha256: string; sample_sha256: string; pair_count: number; offset: number; next_offset: number | null;
   pairs: Pair[]; coverage: { left: CoverageSide; right: CoverageSide }; provenance: string };
 
 export function requireMatchedPage(value: unknown, expected: {
-  proposalId: string; comparison: "applied" | "restored"; leftRevision: string; rightRevision: string;
+  proposalId: string; comparison: Page["comparison"]; leftRevision: string; rightRevision: string;
   matched: Matched; offset: number;
 }): Page {
   const hash = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);

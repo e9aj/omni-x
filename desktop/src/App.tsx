@@ -5496,7 +5496,7 @@ export function App() {
         <label>Original saved instruction<textarea readOnly rows={6} value={comparison.source_instruction} /></label>
         <label>Proposed instruction<textarea readOnly rows={8} value={comparison.proposed_instruction} /></label>
         <p className="muted">The comparison checks the saved instruction change. It does not run a trial or establish improved quality.</p>
-        <FeatureLoadBoundary feature="Workforce outcome review"><Suspense fallback={<p role="status">Loading outcome review…</p>}><WorkforceOutcomeReviewView review={comparison.outcome_review} canReconsider={proposal.state === "rejected"} onReopened={() => {
+        <FeatureLoadBoundary feature="Workforce outcome review"><Suspense fallback={<p role="status">Loading outcome review…</p>}><WorkforceOutcomeReviewView review={comparison.outcome_review} sourceRevision={comparison.source_revision} canReconsider={proposal.state === "rejected"} onReopened={() => {
           setWorkforceProposalComparison(null);
           void refreshWorkforceLearning();
         }} /></Suspense></FeatureLoadBoundary>

@@ -5,7 +5,9 @@ import { WorkforceAppliedMonitor, WorkforceRestoredMonitor } from "./WorkforceAp
 import { WorkforceMatchedEvidence } from "./WorkforceMatchedEvidence";
 import { WorkforceReconsideration } from "./WorkforceReconsideration";
 
-function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateComparison }) {
+function HistoricalCandidateReview({ comparison: c, proposalId, sourceRevision }: {
+  comparison: CandidateComparison; proposalId: string; sourceRevision: string;
+}) {
   const explanations: Record<Exclude<CandidateComparison["status"], "observational">, string> = {
     not_applicable: "This proposal has already been decided or applied. Use the revision outcomes below where available.",
     stale_baseline: "The source revision or its saved evidence changed. Refresh the proposal before comparing.",
@@ -41,6 +43,9 @@ function HistoricalCandidateReview({ comparison: c }: { comparison: CandidateCom
           </tbody></table>
         </> : <p>At least three matched tasks per side are required for a comparison.</p>}
       </section>}
+      {c.matched?.status === "matched" && c.candidate_revision && <WorkforceMatchedEvidence
+        key={`candidate:${proposalId}:${c.matched.review_sha256}`} proposalId={proposalId}
+        comparison="candidate" leftRevision={sourceRevision} rightRevision={c.candidate_revision} matched={c.matched} />}
     </>}
     {c.status === "no_candidate_outcomes" && <p>Historical revision <code>{c.candidate_revision}</code></p>}
   </section>;
@@ -76,12 +81,12 @@ function OutcomeCohortView({ title, cohort, sample, review }: { title: string; c
   </>}</section>;
 }
 
-export function WorkforceOutcomeReviewView({ review, canReconsider, onReopened }: {
-  review: WorkforceOutcomeReview; canReconsider: boolean; onReopened: () => void;
+export function WorkforceOutcomeReviewView({ review, sourceRevision, canReconsider, onReopened }: {
+  review: WorkforceOutcomeReview; sourceRevision: string; canReconsider: boolean; onReopened: () => void;
 }) {
   return <div><h4>Observed task outcomes</h4>
     <p className="muted">Local metadata only. The baseline must still match the saved evidence. Task mix and provider conditions may differ between revisions.</p>
-    <HistoricalCandidateReview comparison={review.candidate_comparison} />
+    <HistoricalCandidateReview comparison={review.candidate_comparison} proposalId={review.proposal_id} sourceRevision={sourceRevision} />
     {canReconsider && <WorkforceReconsideration proposalId={review.proposal_id} onReopened={onReopened} />}
     {review.applied_monitor && <WorkforceAppliedMonitor monitor={review.applied_monitor} proposalId={review.proposal_id} />}
     {review.applied_monitor?.status === "observational" && review.applied_monitor.matched?.status === "matched" &&

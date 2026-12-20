@@ -5,6 +5,7 @@ import json
 import re
 
 from .workforce_applied_monitor import applied_monitor_comparison
+from .workforce_candidate_comparison import historical_candidate_comparison
 from .workforce_matched_comparison import _groups, _matched_rows, _rows
 from .workforce_restored_monitor import restored_monitor_comparison
 
@@ -30,7 +31,7 @@ def _coverage(db, left, right):
 def matched_review_page(store, ident, comparison, offset, expected_sha256):
     """Return only matched task metadata. A page never changes a proposal or a team."""
     if (not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident)
-            or not isinstance(comparison, str) or comparison not in {"applied", "restored"} or type(offset) is not int
+            or not isinstance(comparison, str) or comparison not in {"candidate", "applied", "restored"} or type(offset) is not int
             or not 0 <= offset < 100 or offset % 10 or not isinstance(expected_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
         raise ValueError("Matched evidence page parameters are invalid.")
@@ -39,15 +40,21 @@ def matched_review_page(store, ident, comparison, offset, expected_sha256):
         if not proposal:
             raise ValueError("The proposal is unavailable.")
         current = store._exact_improvement_evidence(proposal) == proposal["evidence"]
-        applied = applied_monitor_comparison(store.db, proposal, current)
-        monitor = applied if comparison == "applied" else restored_monitor_comparison(store.db, proposal, applied)
+        if comparison == "candidate":
+            monitor = historical_candidate_comparison(store.db, proposal, current)
+        else:
+            applied = applied_monitor_comparison(store.db, proposal, current)
+            monitor = applied if comparison == "applied" else restored_monitor_comparison(store.db, proposal, applied)
         if (not monitor or monitor["status"] != "observational" or not monitor["matched"]
                 or monitor["matched"]["status"] != "matched"):
             raise ValueError("A verified matched comparison is required.")
         matched = monitor["matched"]
         if matched["review_sha256"] != expected_sha256:
             raise ValueError("Matched evidence changed; reload the comparison.")
-        if comparison == "applied":
+        if comparison == "candidate":
+            left_revision, right_revision = proposal["source_revision"], monitor["candidate_revision"]
+            left_limit = 500
+        elif comparison == "applied":
             left_revision, right_revision = monitor["source_revision"], monitor["revision"]
             left_limit = 500
         else:

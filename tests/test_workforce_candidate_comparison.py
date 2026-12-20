@@ -1,7 +1,9 @@
 """Historical candidate comparisons use synthetic local outcome records only."""
 import json
+import pytest
 
 from omnix.store import Store, _improved_specialist_prompt
+from omnix.workforce_matched_review import matched_review_page
 
 
 def team_at(store, ident):
@@ -14,7 +16,8 @@ def add_outcomes(store, team, states, rating, seconds, tokens, model="fixture-mo
     for state in states:
         child = store.create_job("Private task text", parent_job_id=parent, delegation_role="Reviewer",
             policy={"agent_id": team["tasks"][0]["agent_id"], "workforce_id": team["id"],
-                    "workforce_name": team["name"], "workforce_revision": team["revision"]})
+                    "workforce_name": team["name"], "workforce_revision": team["revision"],
+                    "specialist_tools": [], "specialist_model": None, "specialist_connection_id": None})
         assert store.claim_job(child)
         assert store.finish_job(child, state, result="Private result")
         with store.db:
@@ -51,11 +54,24 @@ def test_exact_historical_definition_comparison_is_observational_and_read_only(t
         assert comparison["deltas"] == {"failure_rate": -0.6667, "owner_rating": 2.0,
                                          "duration_seconds": -2.0, "provider_tokens": 10}
         assert comparison["candidate"]["settled_tasks"] == 3
+        matched = comparison["matched"]
+        assert matched["status"] == "matched"
+        page = matched_review_page(store, proposal["id"], "candidate", 0, matched["review_sha256"])
+        assert page["left_revision"] == source["revision"] and page["right_revision"] == historical["revision"]
+        assert page["pair_count"] == 3 and page["next_offset"] is None
+        assert {pair["right"]["id"] for pair in page["pairs"]} == set(candidate_ids)
+        assert "Private" not in json.dumps(page) and "fixture-provider" not in json.dumps(page)
+        with pytest.raises(ValueError, match="changed"):
+            matched_review_page(store, proposal["id"], "candidate", 0, "0" * 64)
+        with pytest.raises(ValueError, match="parameters"):
+            matched_review_page(store, proposal["id"], "candidate", 1, matched["review_sha256"])
         assert "Private" not in json.dumps(comparison)
         assert team_at(store, ident)["revision"] == source["revision"]
         assert store.workforce_improvement_proposal(proposal["id"])["state"] == "pending"
         # Partial usage or mixed routes cannot be presented as token savings.
         store.record_usage(candidate_ids[0], "other-provider", "other-model", 10, 0)
+        with pytest.raises(ValueError):
+            matched_review_page(store, proposal["id"], "candidate", 0, matched["review_sha256"])
         mixed = store.workforce_improvement_comparison(proposal["id"])["outcome_review"]["candidate_comparison"]
         assert mixed["token_route_comparable"] is False and mixed["deltas"]["provider_tokens"] is None
         with store.db:

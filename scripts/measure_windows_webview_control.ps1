@@ -22,6 +22,7 @@ Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
 . (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
 . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
+. (Join-Path $PSScriptRoot 'windows_startup_resources.ps1')
 if (-not ('OmnixControlWindow' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
@@ -194,7 +195,22 @@ try {
         throw 'Control builder timing marker is missing or invalid'
       }
       $phase = if (-not $CompareBuildThreads) { Read-OmnixWebViewPhaseMarker -Lines $lines -BuilderMs ([long]$marker.Groups[2].Value) } else { $null }
-      $results += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms; backend_launch_lead = $backendLaunchLead }
+      $resources = $null
+      $sampleWindow = $null
+      if (-not $CompareBuildThreads -and -not $CompareBackendOverlap) {
+        # Sample only after the unchanged accessible-input probe and profile
+        # verification. Do not include this work in the readiness measurement.
+        $resourceProcesses = @($processes | Where-Object {
+          $owned.Contains([int]$_.ProcessId) -and ($_.ProcessId -eq $process.Id -or $_.Name -eq 'msedgewebview2.exe')
+        } | ForEach-Object {
+          $role = if ($_.ProcessId -eq $process.Id) { 'desktop' } else { 'webview' }
+          [pscustomobject]@{ id = [int]$_.ProcessId; name = [string]$_.Name; role = $role }
+        })
+        $sampleStart = $timer.ElapsedMilliseconds
+        $resources = Get-OmnixStartupResourceObservation $resourceProcesses $process.StartTime
+        $sampleWindow = Get-OmnixStartupSampleWindow $inputMs $sampleStart $timer.ElapsedMilliseconds
+      }
+      $results += [pscustomobject]@{ round = $round; mode = $mode; label = $label; input = $inputMs; start = $marker.Groups[1].Value; builder = $marker.Groups[2].Value; environment = $phase.environment_ms; post_environment = $phase.post_environment_builder_ms; backend_launch_lead = $backendLaunchLead; resources = $resources; sample_window = $sampleWindow }
       $backendLaunchLead = $null
       if (-not [OmnixControlWindow]::Close($controlWindow, $process.Id) -or -not $process.WaitForExit(20000)) {
         throw 'Control window did not close gracefully'
@@ -232,7 +248,12 @@ try {
   }
   foreach ($sample in $results) {
     Write-Host "Hosted minimal WebView control: round=$($sample.round); $($sample.label); control_input_ms=$($sample.input); builder_start_ms=$($sample.start); builder_duration_ms=$($sample.builder); environment_ms=$($sample.environment); post_environment_builder_ms=$($sample.post_environment)"
+    foreach ($role in @('desktop', 'webview')) {
+      $observation = $sample.resources[$role]
+      Write-Host "Hosted control resources: round=$($sample.round); sample=$($sample.label); role=$role; count=$($observation.count); complete=$($observation.complete); cpu_ms=$($observation.cpu_ms); process_elapsed_sum_ms=$($observation.process_elapsed_sum_ms); sample_after_input_ms=$($sample.sample_window.after_input_ms); sample_duration_ms=$($sample.sample_window.duration_ms)"
+    }
   }
+  Write-Host 'Resource CPU and process lifetimes are cumulative post-input samples. Parallel CPU can exceed elapsed time. These values do not measure builder-interval CPU or establish a cause for delays.'
   if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES) {
     if ($env:OMNIX_STARTUP_PRODUCT_SAMPLES.Length -gt 4000) { throw 'Product startup sample summary exceeds its bound' }
     $product = @(ConvertFrom-Json -InputObject $env:OMNIX_STARTUP_PRODUCT_SAMPLES)

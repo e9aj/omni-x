@@ -23,6 +23,23 @@ def test_setup_diagnostics_are_bounded_and_do_not_disclose_paths(capsys):
     assert experiment.run_stage("host_control", lambda: 42) == 42
 
 
+@pytest.mark.parametrize(("message", "category"), [
+    ("build exceeds bounds", "bounds"),
+    ("redirected or unsupported experiment entry", "redirected"),
+    ("build changed during copy", "identity"),
+    ("private synthetic path", "invalid"),
+])
+def test_setup_diagnostic_classifies_only_known_validation_errors(capsys, message, category):
+    def fail():
+        raise ValueError(message)
+
+    with pytest.raises(ValueError):
+        experiment.run_stage("copy_backend", fail)
+    output = capsys.readouterr().out
+    assert f"category={category} code=0" in output
+    assert "private" not in output
+
+
 @pytest.mark.parametrize("argument", ["--provider-boundary-probe", "--guardian-boundary-probe"])
 def test_narrow_probe_runs_only_fixed_probe_without_worker_authority(monkeypatch, argument):
     from omnix import lpac_provider_worker, guardian_isolated_worker

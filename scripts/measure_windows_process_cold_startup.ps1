@@ -142,8 +142,10 @@ try {
         $role = if ($_.ProcessId -eq $desktop.Id) { 'desktop' } elseif ($_.Name -ieq 'msedgewebview2.exe') { 'webview' } else { 'backend' }
         [pscustomobject]@{ id = [int]$_.ProcessId; name = [string]$_.Name; role = $role }
       })
+      $sampleStart = $timer.ElapsedMilliseconds
       $resources = Get-OmnixStartupResourceObservation $resourceProcesses $desktop.StartTime
-      $results += [pscustomobject]@{ round = $round; sample = $label; input_ms = $inputMs; hidden_builder_ms = $builderMs; resources = $resources }
+      $sampleWindow = Get-OmnixStartupSampleWindow $inputMs $sampleStart $timer.ElapsedMilliseconds
+      $results += [pscustomobject]@{ round = $round; sample = $label; input_ms = $inputMs; hidden_builder_ms = $builderMs; resources = $resources; sample_window = $sampleWindow }
       if (-not [OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')) { throw 'Startup fixture could not close its exact window' }
       if (-not $desktop.WaitForExit(20000)) { throw 'Startup fixture desktop did not close gracefully' }
       foreach ($handle in $handles) {
@@ -159,17 +161,18 @@ try {
     Write-Host "Hosted startup sample: round=$($result.round); $($result.sample); accessible_input_ms=$($result.input_ms); hidden_builder_ms=$($result.hidden_builder_ms)"
     foreach ($role in @('desktop', 'backend', 'webview')) {
       $observation = $result.resources[$role]
-      Write-Host "Hosted startup resources: round=$($result.round); sample=$($result.sample); role=$role; count=$($observation.count); complete=$($observation.complete); cpu_ms=$($observation.cpu_ms); working_set_sum_bytes=$($observation.working_set_sum_bytes)"
+      Write-Host "Hosted startup resources: round=$($result.round); sample=$($result.sample); role=$role; count=$($observation.count); complete=$($observation.complete); cpu_ms=$($observation.cpu_ms); process_elapsed_sum_ms=$($observation.process_elapsed_sum_ms); sample_after_input_ms=$($result.sample_window.after_input_ms); sample_duration_ms=$($result.sample_window.duration_ms); working_set_sum_bytes=$($observation.working_set_sum_bytes)"
     }
   }
   # Publish only fixed labels and numeric observations after all probes finish.
   # The separate control step can then compare medians on this same runner.
   if ($env:GITHUB_ENV) {
-    $summary = ConvertTo-Json -InputObject @($results) -Compress -Depth 5
+    $comparisonSamples = @($results | Select-Object round, sample, input_ms, hidden_builder_ms)
+    $summary = ConvertTo-Json -InputObject $comparisonSamples -Compress -Depth 5
     "OMNIX_STARTUP_PRODUCT_SAMPLES=$summary" >> $env:GITHUB_ENV
   }
   Write-Host 'Three fixed pairs use the same installed app and exact enabled-input probe. Each first process uses a fresh synthetic WebView data directory; each second reuses it after process exit. OS caches, antivirus and runtime installation are uncontrolled. This is not an OS-cold measurement.'
-  Write-Host 'Resource observations are post-input cumulative CPU and summed working sets; shared pages may be counted more than once. Incomplete groups are unavailable.'
+  Write-Host 'Resource observations are post-input cumulative CPU and summed process lifetimes, not builder-interval CPU. Parallel CPU can exceed elapsed time. Shared pages may be counted more than once. Incomplete groups are unavailable.'
 } finally {
   try {
     if ($desktop -and -not $desktop.HasExited) {

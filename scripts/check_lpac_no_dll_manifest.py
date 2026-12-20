@@ -47,8 +47,20 @@ def run_stage(stage, operation):
     try:
         return operation()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        known = {"build exceeds bounds": "bounds",
+                 "invalid build directory": "directory",
+                 "redirected or unsupported experiment entry": "redirected",
+                 "redirected or unsupported bundle entry": "redirected",
+                 "build changed during copy": "identity",
+                 "build copy verification failed": "identity",
+                 "candidate bundle identity mismatch": "identity",
+                 "diagnostic image integrity failed": "identity",
+                 "worker base library exceeds entry limit": "bounds",
+                 "bundle directory limit exceeded": "bounds",
+                 "bundle entry limit exceeded": "bounds",
+                 "bundle size limit exceeded": "bounds"}
         category = ("os_error" if isinstance(error, OSError) else
-                    "invalid" if isinstance(error, ValueError) else "runtime")
+                    known.get(str(error), "invalid") if isinstance(error, ValueError) else "runtime")
         code = getattr(error, "winerror", None)
         code = code if type(code) is int and 0 <= code <= 65535 else 0
         print(f"LPAC candidate setup: stage={stage} result=failed category={category} code={code}", flush=True)

@@ -51,14 +51,15 @@ def run(bundle: Path) -> None:
             raise LoaderDiagnosticUnavailable("control:invalid_state")
         _host_broker(executable, created)
 
-    capture = LoaderCapture()
     cases = (("guardian", argument, request, False, code, expected),
              ("broker", "--provider-broker-worker", lambda handle: _broker_request(handle, created, False),
               True, 0, {"type": "provider_request", "request_id": "a" * 43}))
     with diagnostic_stage("image_flag"), temporary_image_loader_snaps("omnix-isolated-worker.exe"):
         with diagnostic_stage("control"):
             control = verify_capture_control()
+        summaries = {}
         for name, argument, request, watch, expected_code, expected in cases:
+            capture = LoaderCapture()
             try:
                 actual, output, error = _run_case(executable, argument, request, parent_watch=watch,
                     immutable_runtime=True, diagnostic_attach=capture.attach)
@@ -71,10 +72,15 @@ def run(bundle: Path) -> None:
                       + " ".join(f"{key}={details[key]}" for key in keys))
             except Exception:
                 print(f"Isolated worker loader: kind={name} result=unavailable")
-    with diagnostic_stage("capture_finish"):
-        summary = capture.finish()
-    print("Isolated worker loader summary: " + json.dumps({**summary, "control": control}, sort_keys=True))
-    if not control["passed"] or summary["worker_count"] != 2 or not summary["capture_complete"]:
+            finally:
+                with diagnostic_stage("capture_finish"):
+                    summaries[name] = capture.finish()
+            print(f"Isolated worker loader summary: kind={name} " + json.dumps(summaries[name], sort_keys=True))
+    print("Isolated worker loader control: " + json.dumps(control, sort_keys=True))
+    if not control["passed"] or any(
+        summary["worker_count"] != 1 or not summary["capture_complete"]
+        for summary in summaries.values()
+    ):
         raise LoaderDiagnosticUnavailable("evidence:missing_loader_status")
 
 

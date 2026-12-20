@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { previewScreenTextExcerpt, screenExcerptLines, screenTextExcerptMatches, type ScreenTextExcerpt } from "./screen-text-excerpt";
 import ScreenTextPassages from "./ScreenTextPassages";
+import ScreenMultiRedaction from "./ScreenMultiRedaction";
 
 export default function ScreenTextExcerpt({ source, disabled, onApply }: {
   source: string; disabled: boolean; onApply: (text: string) => void;
@@ -40,5 +41,6 @@ export default function ScreenTextExcerpt({ source, disabled, onApply }: {
         <button type="button" onClick={() => setPreview(null)}>Discard excerpt preview</button></>}
     </fieldset>}
     {message && <p role="status">{message}</p>}
-  </details><ScreenTextPassages source={source} disabled={disabled} onApply={onApply} /></>;
+  </details><ScreenTextPassages source={source} disabled={disabled} onApply={onApply} />
+    <ScreenMultiRedaction source={source} disabled={disabled} onApply={onApply} /></>;
 }

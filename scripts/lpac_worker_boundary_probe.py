@@ -26,8 +26,8 @@ PROTECTED_MARKER = b"*"
 def _observe(observations, boundary: str, operation: str, code=None) -> None:
     # Only fixed boundary/operation names and bounded OS codes may leave the
     # instrumented worker. Never include exception text, paths or payloads.
-    if observations is not None and boundary in {"inside_file", "outside_file", "loopback", "child_process"}:
-        if operation in {"open", "read", "content", "connect", "import", "spawn", "nonzero"}:
+    if observations is not None and boundary in {"inside_file", "outside_file", "loopback", "child_process", "job_limit"}:
+        if operation in {"open", "read", "content", "connect", "import", "spawn", "nonzero", "verified"}:
             number = code if type(code) is int and 0 <= code <= 65535 else 0
             observations.append(f"{boundary}:{operation}:{number}")
 
@@ -91,6 +91,25 @@ class _ProcessInfo(ctypes.Structure):
                 ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
 
 
+def _one_process_job_verified(kernel) -> bool:
+    """Read the immediate job's exact limits for supplemental evidence only."""
+    from omnix.process_isolation import _ExtendedLimitInformation
+
+    try:
+        query = kernel.QueryInformationJobObject
+        query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                          ctypes.POINTER(wintypes.DWORD)]
+        query.restype = wintypes.BOOL
+        limits, size = _ExtendedLimitInformation(), wintypes.DWORD()
+        if not query(None, 9, ctypes.byref(limits), ctypes.sizeof(limits), ctypes.byref(size)):
+            return False
+        basic = limits.BasicLimitInformation
+        # No breakaway flags or other limits may be present in this exact policy.
+        return basic.LimitFlags == 0x2008 and basic.ActiveProcessLimit == 1
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
+
+
 def _child_process_access(observations=None) -> str:
     """Test native child creation without executing the child if permitted."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -118,6 +137,10 @@ def _child_process_access(observations=None) -> str:
                                  None, None, ctypes.byref(startup), ctypes.byref(process)):
         code = ctypes.get_last_error()
         _observe(observations, "child_process", "spawn", code)
+        if code == 1816 and observations is not None and _one_process_job_verified(kernel):
+            _observe(observations, "job_limit", "verified", 1)
+        # The existing strict acceptance result remains unchanged. A quota code
+        # and matching job limits provide supplemental evidence only.
         return "denied" if code == 5 else "unexpected"
     try:
         # Never resume the test child. Failure to clean up invalidates the probe.

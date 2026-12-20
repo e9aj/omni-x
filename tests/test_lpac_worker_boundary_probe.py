@@ -138,6 +138,23 @@ def test_native_child_failure_requires_explicit_access_denial(monkeypatch, code,
     assert observations == [f"child_process:spawn:{code}"]
 
 
+@pytest.mark.parametrize(("flags", "limit", "expected"), [
+    (0x2008, 1, True), (0x2008, 2, False), (0x2808, 1, False), (0x8, 1, False),
+])
+def test_job_quota_supplement_requires_exact_non_breakaway_policy(flags, limit, expected):
+    from types import SimpleNamespace
+
+    class Query:
+        def __call__(self, job, info_class, output, size, returned):
+            assert job is None and info_class == 9 and size > 0
+            output._obj.BasicLimitInformation.LimitFlags = flags
+            output._obj.BasicLimitInformation.ActiveProcessLimit = limit
+            return True
+
+    assert probe._one_process_job_verified(SimpleNamespace(QueryInformationJobObject=Query())) is expected
+    assert not probe._one_process_job_verified(SimpleNamespace())
+
+
 @pytest.mark.parametrize(("code", "expected"), [(10013, "denied"), (10107, "unavailable"), (10061, "unexpected")])
 def test_loopback_requires_explicit_access_denial(monkeypatch, code, expected):
     error = OSError("synthetic")

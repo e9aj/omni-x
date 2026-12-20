@@ -65,7 +65,8 @@ def os_observations(stderr: bytes) -> tuple[str, ...]:
     if len(stderr) > 4096:
         return ()
     allowed = {"inside_file": {"open", "read", "content"}, "outside_file": {"open", "read", "content"},
-               "loopback": {"connect", "import"}, "child_process": {"spawn", "nonzero"}}
+               "loopback": {"connect", "import"}, "child_process": {"spawn", "nonzero"},
+               "job_limit": {"verified"}}
     result = []
     seen = set()
     for line in stderr.splitlines():

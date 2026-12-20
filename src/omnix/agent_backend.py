@@ -20,6 +20,7 @@ import time
 from typing import Any, Callable
 
 from .hermes_bridge import extract_tool_calls
+from .governor import UsageGovernor
 from .optimize import compress_terminal_output
 
 
@@ -38,7 +39,6 @@ def _router_option_names(complete, option_names):
         return names
     except (TypeError, ValueError):
         return None
-from .governor import UsageGovernor
 
 
 class AgentExecutionBackend:

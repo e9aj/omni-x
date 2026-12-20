@@ -5684,21 +5684,17 @@ export function App() {
     } catch { setOlderGoalHistory((items) => ({ ...items, [goal.id]: { events: items[goal.id]?.events ?? [], cursor: items[goal.id]?.cursor ?? before, notice: "Earlier history could not be verified. Retry without changing the goal." } })); }
     finally { setGoalHistoryBusy(undefined); }
   }
-  async function actOnGoal(goal: GoalItem, action: "start" | "resume" | "pause" | "cancel") {
+  async function actOnGoal(goal: GoalItem, action: "pause" | "cancel") {
     if (goalBusy) return;
     if (action === "cancel" && !window.confirm(`Cancel goal “${goal.objective.slice(0, 100)}”? Its history and completed milestones will remain.`)) return;
-    const current = goal.steps[goal.current_step];
     setGoalBusy(true);
     try {
       await invoke("backend_goal_action", { id: goal.id, action, evidence: null, acceptedCriteria: null, stepIndex: null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
       const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
       acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
-      if (action === "start" || action === "resume") { setGoalRecoveryReview(null); setGoalRecoveryNote(""); setGoalRecoveryNotice(""); }
       setModelsError(undefined);
     } catch (error) {
-      if ((action === "start" || action === "resume") && ["failed", "cancelled"].includes(current?.task_state ?? "")) {
-        setGoalRecoveryNotice("The failed milestone could not be retried. Review the exact task and current allowance again; nothing new was queued.");
-      } else setModelsError(String(error));
+      setModelsError(String(error));
     }
     finally { setGoalBusy(false); }
   }
@@ -8388,7 +8384,7 @@ export function App() {
                         void invoke<{ tasks: TaskItem[] }>("backend_tasks").then(result => setTasks(requireTasks(result.tasks))).catch(error => setModelsError(String(error)));
                       }} />
                   </Suspense></FeatureLoadBoundary>}
-                  {goal.state === "paused" && !(step?.state === "pending" && !step.job_id) && !["failed", "cancelled"].includes(step?.task_state ?? "") && <button type="button" disabled={!status.connected || goalBusy || pendingMilestoneBlockedByAllowance || step?.state === "rejected"} onClick={() => void actOnGoal(goal, "resume")}>Resume goal</button>}
+                  {goal.state === "paused" && !(step?.state === "pending" && !step.job_id) && !["failed", "cancelled"].includes(step?.task_state ?? "") && step?.state !== "rejected" && <p role="status">Review the completed result or wait for the stopped task to settle. A new dispatch requires a fresh execution review.</p>}
                   {goal.state === "paused" && step?.state === "rejected" && <p role="status">Revise the rejected milestone before resuming. No task has been queued.</p>}
                   {((step?.task_state === "failed" || step?.task_state === "cancelled") && (step?.attempts ?? 0) >= 3) && <p role="alert">Milestone retry limit reached; cancel or create a new goal.</p>}
                   {goal.state === "active" && <>{step?.task_state !== "completed" && <button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "pause")}>{["failed", "cancelled"].includes(step?.task_state ?? "") ? "Pause for retry review" : "Pause goal"}</button>}<button type="button" disabled={!status.connected || goalBusy} onClick={() => void actOnGoal(goal, "cancel")}>Cancel goal</button></>}

@@ -146,6 +146,17 @@ def test_desktop_api_requires_reviewed_start(monkeypatch, tmp_path):
         assert result["continued"] and len(server.tasks.store.jobs(10)) == 1
         with pytest.raises(urllib.error.HTTPError):
             request({"action": "reviewed_start", "proposal_sha256": review["review_sha256"]})
+        for action in ("start", "resume"):
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                request({"action": action})
+            assert denied.value.code == 400
+        request({"action": "pause"})
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            request({"action": "resume"})
+        assert denied.value.code == 400
+        resume = request({"action": "preview_resume"})["review"]
+        assert resume["operation"] == "resume"
+        assert request({"action": "reviewed_resume", "proposal_sha256": resume["review_sha256"]})["continued"]
     finally:
         server.shutdown()
         thread.join(timeout=3)

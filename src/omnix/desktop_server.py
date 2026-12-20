@@ -2258,13 +2258,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("goal retry preparation fields are invalid")
                     result = self.server.tasks.goal_action(ident, action, step_index=body["step_index"],
                                                           proposal_sha256=body["proposal_sha256"])
-                elif action in {"start", "resume", "pause", "cancel"} and set(body) == {"action"}:
-                    if action in {"start", "resume"}:
-                        saved = self.server.tasks.store.get_goal(ident)
-                        current = saved["steps"][saved["current_step"]] if saved else None
-                        if current and (saved["state"] == "draft" or (saved["state"] == "paused" and current.get("job_id") is None)
-                                        or current.get("task_state") in {"failed", "cancelled"}):
-                            raise ValueError("Review the goal before starting or resuming.")
+                elif action in {"start", "resume"} and set(body) == {"action"}:
+                    raise ValueError("Review the goal before starting or resuming.")
+                elif action in {"pause", "cancel"} and set(body) == {"action"}:
                     result = self.server.tasks.goal_action(ident, action)
                 else:
                     raise ValueError("goal action is invalid")

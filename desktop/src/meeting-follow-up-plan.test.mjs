@@ -1,0 +1,41 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+function load(name, deps = {}) {
+  const source = readFileSync(new URL(`./${name}.ts`, import.meta.url), "utf8");
+  const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  new Function("module", "exports", "require", script)(module, module.exports, (key) => {
+    if (!(key in deps)) throw new Error("Unexpected dependency"); return deps[key];
+  });
+  return module.exports;
+}
+const register = load("meeting-action-register");
+const { followUpBucket: bucket, validFollowUpDate: valid, prepareMeetingFollowUpPlan: plan } =
+  load("meeting-follow-up-plan", { "./meeting-action-register": register });
+assert.equal(valid("2024-02-29"), true);
+assert.equal(valid("2025-02-29"), false);
+assert.equal(bucket("2026-12-19", "open", "2026-12-20"), "date_passed");
+assert.equal(bucket("2026-12-20", "blocked", "2026-12-20"), "today");
+assert.equal(bucket("2026-12-21", "unknown", "2026-12-20"), "upcoming");
+assert.equal(bucket("", "unknown", "2026-12-20"), "unscheduled");
+assert.equal(bucket("2026-12-19", "done", "2026-12-20"), "done");
+assert.throws(() => bucket("2026-02-30", "open", "2026-12-20"));
+assert.throws(() => bucket("", "invented", "2026-12-20"));
+const source = "Action: Review draft | Owner: Alex | Due: 2026-12-19\nAction: Send notes\nAction: Private line";
+const items = register.extractMeetingActionRegister(source).items.map((item, index) => ({ ...item, reviewed: index < 2 }));
+const statuses = [{ line: 1, state: "blocked" }, { line: 2, state: "unknown" }];
+const output = plan(items, source, source, statuses, "2026-12-20");
+assert.match(output, /Due date passed/);
+assert.match(output, /No due date/);
+assert.match(output, /Status: blocked/);
+assert.doesNotMatch(output, /Private line/);
+assert.match(output, /No tasks have been created or sent/);
+assert.throws(() => plan(items, source, source + " changed", statuses, "2026-12-20"));
+assert.throws(() => plan(items, source, source, [statuses[0]], "2026-12-20"));
+assert.throws(() => plan(items, source, source, [statuses[0], statuses[0]], "2026-12-20"));
+assert.throws(() => plan(items, source, source, statuses, "2026-02-30"));
+assert.throws(() => plan([{ ...items[0], source: "altered" }, ...items.slice(1)], source, source, statuses, "2026-12-20"));
+const hostile = [{ ...items[0], action: "<script>bad</script> [link](x)" }, ...items.slice(1)];
+assert.doesNotMatch(plan(hostile, source, source, statuses, "2026-12-20"), /<script>|\[link\]\(x\)/);
+console.log("Meeting follow-up plan checks passed");

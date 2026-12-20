@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { MeetingActionsBrainRestore } from "./MeetingActionsBrainRestore";
 import { MeetingActionsFileRestore } from "./MeetingActionsFileRestore";
+import { MeetingFollowUpPlan } from "./MeetingFollowUpPlan";
 import { buildMeetingActionExport, meetingActionExportSignature, extractMeetingActionRegister, meetingActionTaskDraft, previewMeetingActionReconciliation, renderMeetingActionRegister,
   reviewedMeetingActions, validMeetingAction, type MeetingAction } from "./meeting-action-register";
 
@@ -117,6 +118,7 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
         I reviewed this action and its owner and date</label>
       <button type="button" disabled={!current || !item.reviewed || !validMeetingAction(item)} onClick={() => task(item)}>Prepare unsent task draft</button>
     </article>)}
+    {items.length > 0 && <MeetingFollowUpPlan items={items} source={source} transcript={transcript} onStudio={onStudio} />}
     {items.length > 0 && <button type="button" disabled={!current || !reviewed.length || reviewed.some((item) => !validMeetingAction(item))} onClick={studio}>
       Stage reviewed actions in Studio
     </button>}

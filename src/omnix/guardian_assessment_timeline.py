@@ -56,6 +56,44 @@ def _authorisation_evidence(kind: str, raw: str | None) -> dict | None:
     return {"previous_expiry": None, "expiry": detail["new_expiry"], "provenance": "owner_attested_unverified"}
 
 
+def _authorisation_chain(db, assessment_id: str, current: object) -> dict:
+    """Compare recorded expiry transitions without treating attestations as proof."""
+    rows = db.execute(
+        "SELECT kind,substr(detail,1,1025) AS detail FROM security_assessment_events "
+        "WHERE assessment_id=? AND kind IN ('draft_authorised','authorization_renewed') "
+        "ORDER BY id ASC LIMIT 22", (assessment_id,)
+    ).fetchall()
+    current_expiry = current if _expiry(current) else None
+    if len(rows) > 21:
+        return {"status": "unavailable", "events": None, "current_expiry": current_expiry}
+    incomplete = current is not None and current_expiry is None
+    inconsistent = False
+    previous = None
+    for index, row in enumerate(rows):
+        evidence = _authorisation_evidence(row["kind"], row["detail"])
+        if evidence is None:
+            incomplete = True
+            previous = None
+            continue
+        if row["kind"] == "draft_authorised":
+            if index != 0:
+                inconsistent = True
+        else:
+            # Initial creation does not record its expiry in the event detail.
+            if previous is None:
+                incomplete = True
+            elif evidence["previous_expiry"] != previous:
+                inconsistent = True
+        previous = evidence["expiry"]
+    if previous is not None and previous != current_expiry:
+        inconsistent = True
+    if not rows and current_expiry is not None:
+        incomplete = True
+    status = ("inconsistent" if inconsistent else "incomplete" if incomplete else
+              "consistent" if rows else "no_recorded_attestation")
+    return {"status": status, "events": len(rows), "current_expiry": current_expiry}
+
+
 def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
     if not isinstance(body, dict) or set(body) not in (
             {"before", "expected_updated"}, {"before", "expected_updated", "category"},
@@ -71,7 +109,7 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
     if (before is not None and (type(before) is not int or not 0 < before < 2**53)
             or type(updated) not in (int, float) or not 0 < updated <= 253402300799 or not math.isfinite(updated)):
         raise ValueError("assessment timeline revision or cursor is invalid")
-    row = db.execute("SELECT updated FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
+    row = db.execute("SELECT updated,authorization_expires FROM security_assessments WHERE id=?", (assessment_id,)).fetchone()
     if not row or row["updated"] != updated:
         raise ValueError("assessment changed; refresh before reviewing activity")
     kinds = TIMELINE_CATEGORIES.get(category)
@@ -101,4 +139,6 @@ def read_assessment_timeline(db, assessment_id: str, body: object) -> dict:
             "next_before": events[-1]["id"] if len(rows) > PAGE_SIZE else None,
             "provenance": "saved_activity_not_independent_verification",
             **({"authorisation_evidence": evidence} if evidence_requested else {}),
+            **({"authorisation_chain": _authorisation_chain(db, assessment_id, row["authorization_expires"])}
+               if evidence_requested else {}),
             **({"category": category} if "category" in body else {})}

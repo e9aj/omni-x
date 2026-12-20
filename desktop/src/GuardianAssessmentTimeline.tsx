@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { parseAssessmentTimeline, TIMELINE_CATEGORIES, TIMELINE_LABELS, type AuthorisationEvidence, type TimelineCategory, type TimelinePage } from "./guardian-assessment-timeline";
+import { parseAssessmentTimeline, TIMELINE_CATEGORIES, TIMELINE_LABELS, type AuthorisationChain, type AuthorisationEvidence, type TimelineCategory, type TimelinePage } from "./guardian-assessment-timeline";
+
+const CHAIN_LABELS: Record<AuthorisationChain["status"], string> = {
+  consistent: "Recorded expiry transitions agree with the current expiry.",
+  incomplete: "The recorded history is incomplete. The full expiry chain cannot be established.",
+  inconsistent: "Recorded expiry transitions disagree. Review the assessment and its authorisation separately.",
+  unavailable: "The history exceeds the review limit. Its consistency could not be checked.",
+  no_recorded_attestation: "No expiry or attestation transition is recorded.",
+};
 
 export default function GuardianAssessmentTimeline({ assessmentId, updated, disabled }: {
   assessmentId: string; updated: number; disabled: boolean;
@@ -42,7 +50,16 @@ export default function GuardianAssessmentTimeline({ assessmentId, updated, disa
       setCategory(event.target.value as TimelineCategory); setPage(null); setEvents([]); setEvidence({}); setError("");
     }}>{Object.entries(TIMELINE_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load assessment activity</button>}
-    {page && <>{events.length ? <ol>{events.map((event) => <li key={event.id}>
+    {page && <>{page.authorisation_chain && <div className="candidate" aria-label="Recorded expiry chain review">
+      <strong>Recorded expiry chain</strong>
+      <p>{CHAIN_LABELS[page.authorisation_chain.status]}</p>
+      <p>{page.authorisation_chain.current_expiry !== null
+        ? `Current recorded expiry: ${new Date(page.authorisation_chain.current_expiry * 1000).toLocaleString()}`
+        : "No valid current expiry recorded."}
+        {page.authorisation_chain.events !== null && ` · ${page.authorisation_chain.events} recorded transition(s)`}</p>
+      <p className="muted">This checks saved expiry values only. It cannot verify the owner’s authority, scope or current permission to test.</p>
+    </div>}
+    {events.length ? <ol>{events.map((event) => <li key={event.id}>
       {new Date(event.created * 1000).toLocaleString()} · {TIMELINE_LABELS[event.kind]}
       {category === "authorisation" && (event.kind === "authorization_renewed" || event.kind === "draft_authorised") &&
         <div>{evidence[event.id] ? <>

@@ -105,6 +105,7 @@ def test_authorisation_evidence_is_opt_in_redacted_and_revision_bound(tmp_path):
             "provenance": "owner_attested_unverified",
         },
     }]
+    assert page["authorisation_chain"] == {"status": "incomplete", "events": 1, "current_expiry": expiry}
     assert "Private" not in json.dumps(page) and "workspace://" not in json.dumps(page)
     assert store.db.total_changes == changes
     with pytest.raises(ValueError, match="changed"):
@@ -114,6 +115,36 @@ def test_authorisation_evidence_is_opt_in_redacted_and_revision_bound(tmp_path):
                    {"category": "reviews", "authorisation_evidence": True}):
         with pytest.raises(ValueError, match="evidence"):
             store.security_assessment_timeline(assessment["id"], request | change)
+    store.db.close()
+
+
+def test_expiry_chain_checks_links_current_value_and_bounds(tmp_path):
+    store = Store(tmp_path / "chain.sqlite3")
+    assessment = create_assessment(store)
+    ident = assessment["id"]
+    start = assessment["authorization_expires"] - 20
+    middle = assessment["authorization_expires"] - 10
+    end = assessment["authorization_expires"]
+    request = {"before": None, "expected_updated": assessment["updated"], "category": "authorisation",
+               "authorisation_evidence": True}
+
+    def record(kind, detail):
+        store.db.execute("INSERT INTO security_assessment_events(assessment_id,kind,detail,created) VALUES (?,?,?,?)",
+                         (ident, kind, json.dumps(detail), time.time()))
+
+    with store.db:
+        record("draft_authorised", {"new_expiry": start, "scope_unchanged": True, "provenance": "owner_attested_unverified"})
+        record("authorization_renewed", {"previous_expiry": start, "renewed_expiry": middle, "provenance": "owner_attested_unverified"})
+        record("authorization_renewed", {"previous_expiry": middle, "renewed_expiry": end, "provenance": "owner_attested_unverified"})
+    read = lambda: store.security_assessment_timeline(ident, request)["authorisation_chain"]
+    assert read() == {"status": "consistent", "events": 3, "current_expiry": end}
+    with store.db:
+        record("authorization_renewed", {"previous_expiry": start, "renewed_expiry": end + 10, "provenance": "owner_attested_unverified"})
+    assert read()["status"] == "inconsistent"
+    with store.db:
+        for _ in range(18):
+            record("authorization_renewed", {})
+    assert read() == {"status": "unavailable", "events": None, "current_expiry": end}
     store.db.close()
 
 

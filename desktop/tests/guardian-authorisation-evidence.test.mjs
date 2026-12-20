@@ -9,6 +9,7 @@ const { parseAssessmentTimeline: parse } = await import(`data:text/javascript;ba
 const page = {
   assessment_id: "assessment", updated: 123, category: "authorisation",
   provenance: "saved_activity_not_independent_verification", next_before: null,
+  authorisation_chain: { status: "incomplete", events: 2, current_expiry: 300 },
   events: [{ id: 3, created: 120, kind: "authorization_renewed" }, { id: 2, created: 110, kind: "draft_authorised" }],
   authorisation_evidence: [
     { id: 3, detail: { previous_expiry: 200, expiry: 300, provenance: "owner_attested_unverified" } },
@@ -23,6 +24,10 @@ test("authorisation evidence is opt-in and bound to exact event IDs", () => {
   assert.throws(() => read({ ...page, updated: 124 }));
   assert.throws(() => read({ ...page, authorisation_evidence: [] }));
   assert.throws(() => read({ ...page, authorisation_evidence: [...page.authorisation_evidence].reverse() }));
+  for (const change of [{ status: "verified" }, { events: 22 }, { current_expiry: Infinity },
+    { status: "no_recorded_attestation" }, { extra: "private" }]) {
+    assert.throws(() => read({ ...page, authorisation_chain: { ...page.authorisation_chain, ...change } }));
+  }
 });
 
 test("rejects unverified claims, extra fields and invalid expiry transitions", () => {

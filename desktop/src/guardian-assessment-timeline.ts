@@ -26,10 +26,14 @@ const CATEGORY_KINDS: Record<Exclude<TimelineCategory, "all">, readonly Timeline
 };
 export type TimelinePage = { assessment_id: string; updated: number; events: TimelineEvent[];
   next_before: number | null; provenance: string; category?: TimelineCategory;
-  authorisation_evidence?: AuthorisationEvidence[] };
+  authorisation_evidence?: AuthorisationEvidence[]; authorisation_chain?: AuthorisationChain };
 export type AuthorisationEvidence = { id: number; detail: {
   previous_expiry: number | null; expiry: number; provenance: "owner_attested_unverified";
 } | null };
+export type AuthorisationChain = {
+  status: "consistent" | "incomplete" | "inconsistent" | "unavailable" | "no_recorded_attestation";
+  events: number | null; current_expiry: number | null;
+};
 
 function validExpiry(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 253402300799;
@@ -77,6 +81,17 @@ export function parseAssessmentTimeline(raw: unknown, id: string, updated: numbe
   if (includeAuthorisationEvidence) {
     if (category !== "authorisation") throw new Error("Invalid authorisation evidence category.");
     parseAuthorisationEvidence(page.authorisation_evidence, page.events);
-  } else if (page.authorisation_evidence !== undefined) throw new Error("Unexpected authorisation evidence.");
+    const chain = page.authorisation_chain;
+    if (!chain || Object.keys(chain).some((key) => !["status", "events", "current_expiry"].includes(key)) ||
+        !["consistent", "incomplete", "inconsistent", "unavailable", "no_recorded_attestation"].includes(chain.status) ||
+        (chain.current_expiry !== null && !validExpiry(chain.current_expiry)) ||
+        (chain.status === "unavailable" ? chain.events !== null : !Number.isSafeInteger(chain.events) || chain.events! < 0 || chain.events! > 21) ||
+        (chain.status === "consistent" && (!chain.events || chain.current_expiry === null)) ||
+        (chain.status === "no_recorded_attestation" && (chain.events !== 0 || chain.current_expiry !== null))) {
+      throw new Error("Invalid authorisation chain.");
+    }
+  } else if (page.authorisation_evidence !== undefined || page.authorisation_chain !== undefined) {
+    throw new Error("Unexpected authorisation evidence.");
+  }
   return page;
 }

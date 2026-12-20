@@ -2955,6 +2955,25 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_revision_activation(name: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|c|
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+            return Err("skill name is invalid".into());
+        }
+        let path = format!("/v1/skills/{name}/revision-activation");
+        if review_sha256.is_none() && confirmed.is_none() {
+            return request(&state, "GET", &path, None);
+        }
+        let digest = review_sha256.ok_or("skill activation review is required")?;
+        if confirmed != Some(true) || digest.len() != 64 ||
+            !digest.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+            return Err("skill activation confirmation is invalid".into());
+        }
+        request(&state, "POST", &path, Some(json!({"review_sha256": digest, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_skill_revision_rollback(name: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|c|
             c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
@@ -3964,6 +3983,7 @@ fn main() {
             backend_skill_inspect,
             backend_skill_revision_history,
             backend_skill_revision_rollback,
+            backend_skill_revision_activation,
             backend_integrations,
             backend_integration_history,
             backend_connections,

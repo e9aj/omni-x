@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { requireRetainedSkillVersion, requireSkillRevisionHistory, type SkillRevisionHistory as History } from "./skill-revision-history";
 import SkillPortableExport from "./SkillPortableExport";
 import { SkillRevisionRollback } from "./SkillRevisionRollback";
+import { SkillRevisionActivation } from "./SkillRevisionActivation";
 
 export default function SkillRevisionHistory({ name, connected, onStage, onChanged }: {
   name: string; connected: boolean; onStage: (name: string, digest: string) => Promise<void>; onChanged: () => void;
@@ -56,14 +57,17 @@ export default function SkillRevisionHistory({ name, connected, onStage, onChang
     <SkillPortableExport name={name} connected={connected} />
     <button type="button" disabled={!connected || busy} onClick={() => void load()}>{history ? "Refresh revision history" : "Review revision history"}</button>
     {history && <>
-      <p className="muted">Recorded direct revision links only. Earlier revisions may have no recorded link. These records do not retain copies of changed or deleted files.</p>
+      <p className="muted">Recorded direct revision links only. Earlier revisions may have no recorded link. These records do not retain copies of changed or deleted files. Use the reviewed switch to replace an enabled parent with its disabled revision.</p>
       {history.before !== null && <p className="muted">Showing an older page.</p>}
       {history.entries.length ? <ul>{history.entries.map((entry) => <li key={entry.id}>
         {entry.source_name} → {entry.name} · {new Date(entry.created * 1000).toLocaleString()}
         <small>Source SHA-256 {entry.source_sha256} · revision SHA-256 {entry.revision_sha256}</small>
         <button type="button" disabled={!connected || busy} onClick={() => void inspect(entry.source_name, entry.source_sha256)}>Review retained source</button>
         <button type="button" disabled={!connected || busy} onClick={() => void inspect(entry.name, entry.revision_sha256)}>Review retained revision</button>
-        {entry.name === name && <SkillRevisionRollback name={name} connected={connected} onChanged={onChanged} />}
+        {entry.name === name && <>
+          <SkillRevisionActivation name={name} connected={connected} onChanged={onChanged} />
+          <SkillRevisionRollback name={name} connected={connected} onChanged={onChanged} />
+        </>}
       </li>)}</ul> : <p>No direct revision links were recorded.</p>}
       {history.more && history.next_before !== null && <button type="button" disabled={!connected || busy} onClick={() => void load(history.next_before)}>Review older links</button>}
       {history.before !== null && <button type="button" disabled={!connected || busy} onClick={() => void load()}>Return to newest links</button>}

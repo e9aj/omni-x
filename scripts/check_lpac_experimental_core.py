@@ -164,6 +164,7 @@ def diagnostic_bootstrap_details(output: bytes) -> dict[str, str]:
         "bootstrap_reason": rb"relative_path|directory_only|pyz_unmarshal|pyz_magic|python_magic|missing_pyz|pyz_reader_setup|missing_bytecode|relative_import|dll_load|circular_import|missing_symbol|missing_module|loader_name_mismatch|unclassified",
         "bootstrap_target": rb"sys|os|io|_thread|_frozen_importlib|pyimod01_archive|importlib|collections|encodings|types|enum|pathlib|typing|marshal|zlib|struct|ctypes|hashlib|json|re|_socket|_ctypes",
         "bootstrap_importer_line": rb"20|21|22|24|25|27|78|169|175|382|448|631|646|651",
+        "bootstrap_probe_marker": rb"import_os|import_io|import_frozen|import_thread|import_archive|finder_lookup|loader_execute|loader_code|entrypoint_code|install",
         "bootstrap_missing": rb"_ctypes|_socket|_ssl|zlib|_struct|_hashlib|_cffi_backend|_sqlite3|cryptography|cryptography\.hazmat\.bindings\._rust",
     }
     result = {}
@@ -218,6 +219,7 @@ def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
         "bootstrap_reason": {"relative_path", "directory_only", "pyz_unmarshal", "pyz_magic", "python_magic", "missing_pyz", "pyz_reader_setup", "missing_bytecode", "relative_import", "dll_load", "circular_import", "missing_symbol", "missing_module", "loader_name_mismatch", "unclassified", "unavailable"},
         "bootstrap_target": {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_archive", "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing", "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes", "unavailable"},
         "bootstrap_importer_line": {"20", "21", "22", "24", "25", "27", "78", "169", "175", "382", "448", "631", "646", "651", "unavailable"},
+        "bootstrap_probe_marker": {"import_os", "import_io", "import_frozen", "import_thread", "import_archive", "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install", "unavailable"},
         "bootstrap_missing": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "_cffi_backend", "_sqlite3", "cryptography", "cryptography.hazmat.bindings._rust", "unavailable"},
     }
     prefixes = {b"Immutable provider boot categories: ": "provider", b"Immutable Guardian boot categories: ": "guardian"}

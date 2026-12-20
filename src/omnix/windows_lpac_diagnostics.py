@@ -12,6 +12,14 @@ _IMPORTER_LINES = {20, 21, 22, 24, 25, 27, 78, 169, 175, 382, 448, 631, 646, 651
 _IMPORT_TARGETS = {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_archive",
                    "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing",
                    "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes"}
+_PROBE_MARKERS = {"import_os", "import_io", "import_frozen", "import_thread", "import_archive",
+                  "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install"}
+
+
+def _bootstrap_probe_marker(sample: str) -> str:
+    """Accept only fixed markers from the separate hosted instrumented build."""
+    found = re.findall(r"(?m)^omnix_lpac_importer_probe:([a-z_]{1,40})\r?$", sample)
+    return next((marker for marker in found if marker in _PROBE_MARKERS), "unavailable")
 
 
 def _bootstrap_import_diagnosis(sample: str) -> tuple[str, str, str]:
@@ -208,6 +216,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "bootstrap_operation": _bootstrap_operation(sample),
             "bootstrap_reason": bootstrap_reason, "bootstrap_target": bootstrap_target,
             "bootstrap_importer_line": bootstrap_importer_line,
+            "bootstrap_probe_marker": _bootstrap_probe_marker(sample),
             "bootstrap_capture": "at_limit" if len(stderr) >= _MAX_CAPTURE else "below_limit",
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,

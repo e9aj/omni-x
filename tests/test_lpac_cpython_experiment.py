@@ -96,7 +96,7 @@ def test_diagnostics_never_return_raw_output():
                        "bootstrap_extension_cause": "unavailable",
                        "bootstrap_operation": "unavailable", "bootstrap_capture": "unavailable",
                        "bootstrap_reason": "unavailable", "bootstrap_target": "unavailable",
-                       "bootstrap_importer_line": "unavailable"}
+                       "bootstrap_importer_line": "unavailable", "bootstrap_probe_marker": "unavailable"}
     assert set(diagnostic_bootstrap_details(b'"bootstrap_module": "private"').values()) == {"unavailable"}
 
 

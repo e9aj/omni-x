@@ -1,0 +1,74 @@
+"""Synthetic tests for the hosted-only importer instrumentation."""
+import hashlib
+from types import SimpleNamespace
+
+import pytest
+
+from omnix.windows_lpac_diagnostics import classify_lpac_boot
+from scripts import prepare_lpac_importer_probe as probe
+from scripts import run_lpac_importer_probe as runner
+
+
+SOURCE = '''import sys
+import os
+import io
+import _frozen_importlib
+import _thread
+import pyimod01_archive
+class PyiFrozenFinder:
+    def find_spec(self):
+        raise ImportError("private detail")
+class PyiFrozenLoader:
+    def exec_module(self):
+        return self.get_code()
+    def get_code(self):
+        raise ImportError("private detail")
+class PyiFrozenEntryPointLoader:
+    def get_code(self):
+        raise ImportError("private detail")
+def install():
+    raise ImportError("private detail")
+'''
+
+
+def test_instrumentation_marks_fixed_operations_without_private_text(monkeypatch, capsys):
+    import sys
+    monkeypatch.setitem(sys.modules, "pyimod01_archive", SimpleNamespace())
+    namespace = {}
+    exec(compile(probe.instrument_source(SOURCE), "synthetic.py", "exec"), namespace)
+    with pytest.raises(ImportError):
+        namespace["PyiFrozenLoader"]().exec_module()
+    stderr = capsys.readouterr().err
+    assert "private detail" not in stderr
+    assert "OMNIX_LPAC_IMPORTER_PROBE:loader_code" in stderr
+    result = classify_lpac_boot(stderr.encode(), b"", 1, "exit")
+    assert result["bootstrap_probe_marker"] == "loader_code"
+    assert result["bootstrap_probe_marker"] in probe.MARKERS
+    assert classify_lpac_boot(b"OMNIX_LPAC_IMPORTER_PROBE:private_value\n", b"", 1, "exit")["bootstrap_probe_marker"] == "unavailable"
+
+
+def test_copy_requires_pin_and_preserves_original(tmp_path, monkeypatch):
+    package = tmp_path / "installed" / "PyInstaller"
+    loader = package / "loader" / "pyimod02_importers.py"
+    loader.parent.mkdir(parents=True)
+    loader.write_text(SOURCE, encoding="utf-8", newline="\n")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(probe.importlib.metadata, "version", lambda _: probe.PIN)
+    monkeypatch.setattr(probe.importlib.util, "find_spec", lambda _: SimpleNamespace(origin=str(package / "__init__.py")))
+    monkeypatch.setattr(probe, "SOURCE_SHA256", hashlib.sha256(SOURCE.encode()).hexdigest())
+    destination = tmp_path / "copy"
+    probe.prepare_package(destination)
+    assert loader.read_text(encoding="utf-8") == SOURCE
+    assert "_omnix_probe_wrap" in (destination / "PyInstaller/loader/pyimod02_importers.py").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        probe.prepare_package(destination)
+    monkeypatch.setattr(probe, "SOURCE_SHA256", "0" * 64)
+    with pytest.raises(ValueError):
+        probe.prepare_package(tmp_path / "invalid")
+    assert not (tmp_path / "invalid").exists()
+
+
+def test_probe_requires_hosted_opt_in(monkeypatch, capsys):
+    monkeypatch.delenv("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC", raising=False)
+    assert runner.main() == 1
+    assert "hosted opt-in required" in capsys.readouterr().out

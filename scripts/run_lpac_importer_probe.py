@@ -1,0 +1,65 @@
+"""Run a disposable instrumented PyInstaller build on a hosted Windows runner."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+
+try:
+    from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
+    from .prepare_lpac_importer_probe import prepare_package
+    from .run_lpac_socket_dependencies import check_host_and_protected_workers
+except ImportError:
+    from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
+    from prepare_lpac_importer_probe import prepare_package
+    from run_lpac_socket_dependencies import check_host_and_protected_workers
+
+
+def main() -> int:
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") != "1" or not os.environ.get("RUNNER_TEMP")):
+        print("LPAC importer probe: hosted opt-in required")
+        return 1
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    identity = uuid.uuid4().hex
+    root = temp / ("omnix-cpython-experiment-" + identity)
+    created = False
+    success = False
+    try:
+        create_experiment(root, temp, identity)
+        created = True
+        prepare_package(root / "tool")
+        repo = Path(__file__).resolve().parents[1]
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join((str(root / "tool"), str(repo / "src")))
+        env["PYTHONNOUSERSITE"] = "1"
+        env["PYINSTALLER_CONFIG_DIR"] = str(root / "cache")
+        command = [sys.executable, "-m", "PyInstaller", "--clean", "--noconfirm", "--noupx", "--onedir",
+                   "--name", "omnix-backend", "--paths", str(repo / "src"), "--distpath", str(root / "dist"),
+                   "--workpath", str(root / "work"), "--specpath", str(root / "spec"),
+                   str(repo / "src" / "omnix_backend_entry.py")]
+        build = subprocess.run(command, cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=420, check=False)
+        if build.returncode != 0:
+            print("LPAC importer probe: diagnostic build unavailable")
+        else:
+            bundle = root / "dist" / "omnix-backend"
+            check_env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(bundle), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
+            success = check_host_and_protected_workers(bundle, check_env, "instrumented-importer")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("LPAC importer probe: unavailable")
+    finally:
+        if created:
+            try:
+                remove_experiment(root, temp, identity)
+            except (OSError, ValueError):
+                print("LPAC importer probe cleanup: unverified")
+                success = False
+    return 0 if success else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

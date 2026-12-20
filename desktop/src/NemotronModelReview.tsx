@@ -6,6 +6,7 @@ export default function NemotronModelReview({ local }: { local: boolean }) {
     <p>The model card lists OpenMDW 1.1 for model materials. Redistribution requires retaining the licence and applicable notices. Service and deployment terms may differ.</p>
     <p>{local ? "A loopback endpoint or owner-declared alias does not verify the model’s identity, deployment terms or operating costs." :
       "NVIDIA’s trial terms limit access to internal testing and evaluation. Credits and account pricing are unverified. Production use requires a separate subscription under its applicable terms."}</p>
+    {!local && <p>NVIDIA’s trial terms prohibit confidential, controlled or sensitive data, including personal data unless expressly permitted. NVIDIA may use submitted content and generated output to improve its services and models. Review the current terms before sending anything.</p>}
     <p>NVIDIA’s partner listing showed OpenRouter at US$0.30 per million input tokens and US$1.20 per million output tokens when reviewed. Partner prices can change and do not establish your account’s price. Check the provider before use.</p>
     <p>The model supports reasoning and function calling. OMNI-X currently permits text only on this route and does not enable tools or structured output.</p>
     <p>OMNI-X keeps tool calling disabled for this route. Hosted inference and Strict Free access remain blocked while cost admission cannot be enforced.</p>

@@ -29,8 +29,8 @@ def catalogue_models(provider: str, discovered: list[dict[str, Any]], *, local_m
                 if type(value) is int and 1 <= value <= 10_000_000:
                     context = value
                     break
-            if context is None and not local:
-                context = 1_000_000  # NVIDIA's published maximum, not a deployment guarantee.
+            # The published 1M profile is not the configured endpoint limit.
+            # Leave missing deployment metadata unknown for hosted routes too.
         owner = item.get("owned_by")
         if not isinstance(owner, str) or not 1 <= len(owner) <= 100 or not owner.isprintable():
             owner = "Local service" if local else "NVIDIA NIM"

@@ -788,3 +788,11 @@ High - unrestricted shell and browser execution lacked complete OS isolation out
 **Medium, bounded.** Goal actions now recheck durable ownership before dispatch. An action already admitted can race a later pause or cancellation; cooperative cancellation cannot reverse its effects. MCP executable launch requires a dedicated isolated launcher and currently always fails closed.
 
 **Medium, bounded.** Reviewed exports use fixed new-file destinations through the native dialogue. Files may contain private text or paths and remain unencrypted. The format validation does not authenticate imported documents. Existing import and review checks remain required.
+
+### 20 December 2026 - production isolation remains blocked
+
+High, open. The hosted signed-candidate evidence at 50623541367 showed outside-file access denied with error 5 and child creation rejected with quota error 1816 under a verified one-process Job Object. The instrumented worker's Winsock initialisation failed with 10107 and WinHTTP session creation failed with 12004. Neither establishes denial of a real network connection. The source-built manifest comparison is diagnostic and has no production signing identity. Restricted execution remains disabled.
+
+The new native Winsock diagnostic attempts only the owned numeric loopback listener after the existing probe fails. It has a host positive control and emits fixed stages and bounded codes. Its result cannot change the isolation verdict. Hosted evidence for 4450542 remains pending.
+
+Dependency review found four unmaintained Rust lockfile advisories for chrono, zbus_names, zvariant and zvariant_derive. The locked Windows target tree does not include these packages; the Linux tree includes the zbus family through the single-instance plugin. No fixed versions were available in the audit. Track upstream replacements. The runtime Python audit and production npm audit reported no advisories in the tested resolutions. These checks do not establish release readiness.

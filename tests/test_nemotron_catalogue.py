@@ -29,11 +29,23 @@ def test_hosted_published_metadata_does_not_grant_free_or_tools():
     reviewed, other = catalogue_models("nvidia", [
         {"id": NVIDIA_NEMOTRON_MODEL}, {"id": "unreviewed", "capabilities": {"function_calling": True}},
     ])
-    assert reviewed["context_length"] == 1_000_000
+    assert reviewed["context_length"] is None
     assert reviewed["capabilities"]["reasoning"] is True
     assert reviewed["capabilities"]["function_calling"] is False
     assert reviewed["free"] is False
     assert other["context_length"] is None and other["capabilities"] == {}
+
+
+@pytest.mark.parametrize("value", [None, True, 0, -1, "1000000", 10_000_001])
+def test_hosted_catalogue_never_substitutes_published_maximum_for_missing_limit(value):
+    model = catalogue_models("nvidia", [{"id": NVIDIA_NEMOTRON_MODEL, "context_length": value}])[0]
+    assert model["context_length"] is None
+    assert model["free"] is False
+
+
+def test_hosted_catalogue_preserves_explicit_endpoint_limit():
+    model = catalogue_models("nvidia", [{"id": NVIDIA_NEMOTRON_MODEL, "context_length": 262144}])[0]
+    assert model["context_length"] == 262144
 
 
 @pytest.mark.parametrize("method", ["complete", "stream"])

@@ -1284,3 +1284,11 @@ The [reviewed agent registration](src/omnix/agent_registration.py) now checks co
 The [native reviewed JSON exporter](desktop/src-tauri/src/reviewed_json_export.rs) supports Goal, diagnostics, Screen, backup and migration plans with fixed filenames and new-file-only saves. The [native update worksheet](desktop/src-tauri/src/update_rollback_export.rs) remains unsigned and cannot authorise installation. The migration source picker validates the workspace-relative selection before the existing importer rechecks content. The narrow worker package now excludes network modules and verifies their absence in the packaged image. This does not establish OS isolation.
 
 The full local f4ee812 run passed 2,508 Python tests with 50 skipped, 38 Rust tests with one ignored, Clippy, frontend type checking, production build and frontend tests. The pinned Bandit 1.9.4 completeness check scanned 33,062 lines without medium or high findings. Focused native export tests and Clippy passed at 79fef5b. Later exact-head full validation remains due.
+
+### 20 December 2026 - guarded journeys and native diagnostics
+
+The full local suite at be47909 passed 2,532 Python tests with 50 skipped, 46 Rust tests with one ignored, Clippy, frontend type checking, production build, startup-bundle checks and frontend tests. The preceding 66ded8f full Python run failed one non-Goal Workforce admission test. be47909 restores that admission policy while preserving the Goal-specific stop guard.
+
+Reviewed migration, Screen, skill and Guardian exports now use owned native new-file dialogues. f735474 passed focused native Guardian tests, Clippy, frontend type checking and report tests. Reviewed initial Goal start now binds plan and policy approval; backup stage diagnosis is read-only; Screen redaction can reveal one bounded occurrence context on request. Their focused tests passed.
+
+4450542 adds a hosted-only native Winsock observation to the instrumented worker and a host positive control. Eight focused diagnostic tests and the related LPAC checks passed locally. Full exact-head validation is in progress. [CI](https://github.com/e9aj/omni-x/actions/runs/50634184743), [Security](https://github.com/e9aj/omni-x/actions/runs/50634184759) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50634184738) were queued at review.

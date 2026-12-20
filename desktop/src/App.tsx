@@ -167,6 +167,7 @@ const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview")
 const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
 const DiagnosticsExportReview = lazy(() => import("./DiagnosticsExportReview"));
 const DiagnosticsComparison = lazy(() => import("./DiagnosticsComparison"));
+const OfflineRecoveryReview = lazy(() => import("./OfflineRecoveryReview"));
 const WorkspaceProfileUpdate = lazy(() => import("./WorkspaceProfileUpdate").then((module) => ({ default: module.WorkspaceProfileUpdate })));
 class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
   state = { failed: false };
@@ -6996,6 +6997,11 @@ export function App() {
           <p className="offline-notice" role="status">
             The local runtime is unavailable. Data in this view may be incomplete until it reconnects.
           </p>
+        )}
+        {!booting && (!status.connected || (section === "Settings" && settingsTab === "Diagnostics")) && (
+          <FeatureLoadBoundary feature="Local connection recovery"><Suspense fallback={<p role="status">Loading local recovery…</p>}>
+            <OfflineRecoveryReview connected={status.connected} onCheck={refreshStatus} />
+          </Suspense></FeatureLoadBoundary>
         )}
         {modelsError && section !== "Models" && (
           <p className="offline-notice" role="status">{readableModelError(modelsError)} <button type="button" onClick={() => navigateTo("Models", "Models")}>Check models</button></p>

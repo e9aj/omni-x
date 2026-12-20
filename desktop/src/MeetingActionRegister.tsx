@@ -2,6 +2,7 @@ import { useState } from "react";
 import { MeetingActionsBrainRestore } from "./MeetingActionsBrainRestore";
 import { MeetingActionsFileRestore } from "./MeetingActionsFileRestore";
 import { MeetingFollowUpPlan } from "./MeetingFollowUpPlan";
+import { useMeetingJsonSave } from "./meeting-json-save";
 import { buildMeetingActionExport, meetingActionExportSignature, extractMeetingActionRegister, meetingActionTaskDraft, previewMeetingActionReconciliation, renderMeetingActionRegister,
   reviewedMeetingActions, validMeetingAction, type MeetingAction } from "./meeting-action-register";
 
@@ -14,6 +15,7 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
   const [notice, setNotice] = useState("");
   const [exportReview, setExportReview] = useState<{ signature: string; json: string }>();
   const [exportConfirmed, setExportConfirmed] = useState(false);
+  const { saving, save } = useMeetingJsonSave();
   const [reconciliation, setReconciliation] = useState<{
     previous: string; current: string; result: ReturnType<typeof previewMeetingActionReconciliation>; edits: string;
   }>();
@@ -71,21 +73,20 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
     try {
       const json = buildMeetingActionExport(items, source, transcript);
       setExportReview({ signature: exportSignature, json }); setExportConfirmed(false);
-      setNotice("Review the exact action JSON before downloading.");
+      setNotice("Review the exact action JSON before saving.");
     } catch (error) { setExportReview(undefined); setExportConfirmed(false); setNotice(String(error)); }
   }
-  function downloadExport() {
-    if (!exportReview || !exportCurrent || !exportConfirmed) return;
+  async function downloadExport() {
+    if (saving || !exportReview || !exportCurrent || !exportConfirmed) return;
     try {
       const exact = buildMeetingActionExport(items, source, transcript);
       if (exact !== exportReview.json) throw new Error("The action review changed. Preview it again.");
-      const url = URL.createObjectURL(new Blob([exact], { type: "application/json;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url; link.download = "omnix-meeting-actions.json"; link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportReview(undefined); setExportConfirmed(false);
-      setNotice("The reviewed JSON was offered for local download. No task was created.");
-    } catch (error) { setExportReview(undefined); setExportConfirmed(false); setNotice(String(error)); }
+      const saved = await save(exact);
+      if (saved === undefined) return;
+      if (saved) setExportReview(undefined);
+      setExportConfirmed(false);
+      setNotice(saved ? "Reviewed actions saved as a new local file. No task was created." : "Save cancelled. No file was created.");
+    } catch { setExportConfirmed(false); setNotice("Save could not be confirmed. Check the selected destination before retrying."); }
   }
   return <section className="candidate" aria-label="Local meeting action register">
     <h3>Review a local action register</h3>
@@ -124,15 +125,15 @@ export function MeetingActionRegister({ transcript, onTask, onStudio }: {
     </button>}
     {items.length > 0 && <section className="candidate" aria-label="Export reviewed meeting actions">
       <h4>Export reviewed actions</h4>
-      <p>Download a local JSON file containing only checked actions, owners, dates and source line numbers. The transcript and unchecked actions are excluded. Names and action text may be sensitive.</p>
-      <button type="button" disabled={!current || !reviewed.length} onClick={previewExport}>Preview action JSON</button>
+      <p>Save a new local JSON file containing only checked actions, owners, dates and source line numbers. The transcript and unchecked actions are excluded. Names and action text may be sensitive.</p>
+      <button type="button" disabled={saving || !current || !reviewed.length} onClick={previewExport}>Preview action JSON</button>
       {exportReview && !exportCurrent && <p role="alert">The transcript or review changed. Preview the export again.</p>}
       {exportReview && exportCurrent && <>
-        <label>Exact JSON for download<textarea readOnly className="document-preview" rows={10} value={exportReview.json} /></label>
+        <label>Exact JSON to save<textarea readOnly className="document-preview" rows={10} value={exportReview.json} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={exportConfirmed} onChange={event => setExportConfirmed(event.target.checked)} /> I reviewed the exact JSON and its included personal information</label>
-        <button type="button" disabled={!exportConfirmed} onClick={downloadExport}>Download reviewed action JSON</button>
+        <button type="button" disabled={saving || !exportConfirmed} onClick={() => void downloadExport()}>Save reviewed action JSON as a new file</button>
       </>}
-      {exportReview && <button type="button" onClick={() => { setExportReview(undefined); setExportConfirmed(false); }}>Discard export preview</button>}
+      {exportReview && <button type="button" disabled={saving} onClick={() => { setExportReview(undefined); setExportConfirmed(false); }}>Discard export preview</button>}
     </section>}
     <p role="status">{notice}</p>
   </section>;

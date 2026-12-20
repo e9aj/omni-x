@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { buildMeetingMinutesExport, MEETING_MINUTES_FILE_LIMIT, parseMeetingMinutesFile } from "./meeting-minutes-file";
 import type { MinuteItem } from "./meeting-minutes";
+import { useMeetingJsonSave } from "./meeting-json-save";
 
 export function MeetingMinutesFileReview({ title, items, source, transcript, onRestore }: {
   title: string; items: MinuteItem[]; source: string; transcript: string;
@@ -8,6 +9,7 @@ export function MeetingMinutesFileReview({ title, items, source, transcript, onR
 }) {
   const [exportReview, setExportReview] = useState<{ json: string; signature: string }>();
   const [confirmed, setConfirmed] = useState(false);
+  const { saving, save } = useMeetingJsonSave();
   const [fileReview, setFileReview] = useState<{ json: string; transcript: string; title: string; items: MinuteItem[] }>();
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
@@ -21,20 +23,19 @@ export function MeetingMinutesFileReview({ title, items, source, transcript, onR
     try {
       const json = buildMeetingMinutesExport(title, items, source, transcript);
       setExportReview({ json, signature }); setConfirmed(false);
-      setNotice("Review the exact JSON and its personal information before downloading.");
+      setNotice("Review the exact JSON and its personal information before saving.");
     } catch (error) { setExportReview(undefined); setConfirmed(false); setNotice(String(error)); }
   }
-  function download() {
-    if (!exportReview || !exportCurrent || !confirmed) return;
+  async function download() {
+    if (saving || !exportReview || !exportCurrent || !confirmed) return;
     try {
       const json = buildMeetingMinutesExport(title, items, source, transcript);
       if (json !== exportReview.json) throw new Error("The minutes changed. Preview again.");
-      const url = URL.createObjectURL(new Blob([json], { type: "application/json;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url; link.download = "omnix-meeting-minutes.json"; link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportReview(undefined); setConfirmed(false); setNotice("The reviewed minutes JSON was offered for local download.");
-    } catch (error) { setExportReview(undefined); setConfirmed(false); setNotice(String(error)); }
+      const saved = await save(json);
+      if (saved === undefined) return;
+      if (saved) setExportReview(undefined);
+      setConfirmed(false); setNotice(saved ? "Reviewed minutes saved as a new local file." : "Save cancelled. No file was created.");
+    } catch { setConfirmed(false); setNotice("Save could not be confirmed. Check the selected destination before retrying."); }
   }
   async function choose(file?: File) {
     const ticket = ++generation.current, current = transcript;
@@ -63,14 +64,14 @@ export function MeetingMinutesFileReview({ title, items, source, transcript, onR
   return <section className="candidate" aria-label="Portable meeting minutes">
     <h4>Portable meeting minutes</h4>
     <p>Export checked items and the title as local JSON. The transcript and unchecked items are excluded. Reviewed text may contain personal information.</p>
-    <button type="button" disabled={source !== transcript || !items.some(item => item.reviewed)} onClick={previewExport}>Preview minutes JSON</button>
+    <button type="button" disabled={saving || source !== transcript || !items.some(item => item.reviewed)} onClick={previewExport}>Preview minutes JSON</button>
     {exportReview && !exportCurrent && <p role="alert">The minutes changed. Preview the export again.</p>}
     {exportReview && exportCurrent && <>
       <label>Exact minutes JSON<textarea className="document-preview" readOnly rows={10} value={exportReview.json} /></label>
       <label className="checkbox-row"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> I reviewed the exact JSON and its included information</label>
-      <button type="button" disabled={!confirmed} onClick={download}>Download reviewed minutes JSON</button>
+      <button type="button" disabled={saving || !confirmed} onClick={() => void download()}>Save reviewed minutes JSON as a new file</button>
     </>}
-    {exportReview && <button type="button" onClick={() => { setExportReview(undefined); setConfirmed(false); }}>Discard export preview</button>}
+    {exportReview && <button type="button" disabled={saving} onClick={() => { setExportReview(undefined); setConfirmed(false); }}>Discard export preview</button>}
     <details><summary>Reopen a local minutes JSON export</summary>
       <p>Line numbers are hints and cannot establish transcript identity. Review restored items again.</p>
       <label>Minutes JSON file<input type="file" accept=".json,application/json" disabled={!transcript.trim()} onChange={event => {

@@ -1,12 +1,14 @@
 import { useRef, useState } from "react";
 import { buildVoiceTranscriptFile, parseVoiceTranscriptFile, VOICE_TRANSCRIPT_FILE_LIMIT, type PortableVoiceTranscript } from "./voice-transcript-file";
 import { VoiceImportedTranscriptMerge } from "./VoiceImportedTranscriptMerge";
+import { useMeetingJsonSave } from "./meeting-json-save";
 
 export function VoiceTranscriptFileReview({ title, transcript, disabled, onRestore }: {
   title: string; transcript: string; disabled: boolean; onRestore: (value: PortableVoiceTranscript) => void;
 }) {
   const [exportPreview, setExportPreview] = useState<{ json: string; title: string; transcript: string }>();
   const [exportConfirmed, setExportConfirmed] = useState(false);
+  const { saving, save } = useMeetingJsonSave();
   const [filePreview, setFilePreview] = useState<{ json: string; value: PortableVoiceTranscript; title: string; transcript: string }>();
   const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [undo, setUndo] = useState<{ before: PortableVoiceTranscript; after: PortableVoiceTranscript }>();
@@ -25,16 +27,16 @@ export function VoiceTranscriptFileReview({ title, transcript, disabled, onResto
       setNotice("Review the exact JSON. It includes the full transcript and may contain personal information.");
     } catch (error) { setExportPreview(undefined); setNotice(String(error)); }
   }
-  function download() {
-    if (disabled || !exportPreview || !exportCurrent || !exportConfirmed) return;
+  async function download() {
+    if (disabled || saving || !exportPreview || !exportCurrent || !exportConfirmed) return;
     try {
       const json = buildVoiceTranscriptFile({ title, transcript });
       if (json !== exportPreview.json) throw new Error("The transcript changed. Preview again.");
-      const url = URL.createObjectURL(new Blob([json], { type: "application/json;charset=utf-8" }));
-      const link = document.createElement("a"); link.href = url; link.download = "omnix-voice-transcript.json"; link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportPreview(undefined); setExportConfirmed(false); setNotice("The reviewed transcript was offered for local download.");
-    } catch (error) { setExportPreview(undefined); setExportConfirmed(false); setNotice(String(error)); }
+      const saved = await save(json);
+      if (saved === undefined) return;
+      if (saved) setExportPreview(undefined);
+      setExportConfirmed(false); setNotice(saved ? "Reviewed transcript saved as a new local file." : "Save cancelled. No file was created.");
+    } catch { setExportConfirmed(false); setNotice("Save could not be confirmed. Check the selected destination before retrying."); }
   }
   async function choose(file?: File) {
     const ticket = ++generation.current, before = { title, transcript };
@@ -74,13 +76,13 @@ export function VoiceTranscriptFileReview({ title, transcript, disabled, onResto
   return <details className="candidate">
     <summary>Transfer or recover a local voice transcript</summary>
     <p>Transcript files contain the full title and text, potentially including personal information. Store them securely. No audio, file paths or device details are included.</p>
-    <fieldset disabled={disabled}><legend>Local transcript file</legend>
+    <fieldset disabled={disabled || saving}><legend>Local transcript file</legend>
       <button type="button" disabled={!title.trim() || !transcript.trim()} onClick={previewExport}>Preview transcript export</button>
       {exportPreview && !exportCurrent && <p role="alert">The transcript changed. Preview the export again.</p>}
       {exportPreview && exportCurrent && <>
         <label>Exact export JSON<textarea readOnly rows={8} value={exportPreview.json} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={exportConfirmed} onChange={event => setExportConfirmed(event.target.checked)} /> I reviewed the full transcript and personal information</label>
-        <button type="button" disabled={!exportConfirmed} onClick={download}>Download reviewed transcript</button>
+        <button type="button" disabled={saving || !exportConfirmed} onClick={() => void download()}>Save reviewed transcript as a new file</button>
       </>}
       <label>Choose a transcript JSON file<input type="file" accept=".json,application/json" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ""; void choose(file);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MeetingAction } from "./meeting-action-register";
 import type { FollowUpStatus } from "./meeting-follow-up-plan";
 import { buildMeetingFollowUpFile, MEETING_FOLLOW_UP_FILE_LIMIT, readMeetingFollowUpFile } from "./meeting-follow-up-file";
+import { useMeetingJsonSave } from "./meeting-json-save";
 
 export function MeetingFollowUpFile({ items, source, transcript, statuses, asOf, onRestore }: {
   items: MeetingAction[]; source: string; transcript: string; statuses: FollowUpStatus[]; asOf: string;
@@ -13,6 +14,7 @@ export function MeetingFollowUpFile({ items, source, transcript, statuses, asOf,
   const [consent, setConsent] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const { saving, save } = useMeetingJsonSave();
   const generation = useRef(0);
   const live = useRef(signature);
   live.current = signature;
@@ -29,17 +31,15 @@ export function MeetingFollowUpFile({ items, source, transcript, statuses, asOf,
       setNotice("Inspect the exact JSON before saving it locally.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "The file could not be prepared."); }
   }
-  function download() {
-    if (!exported || !consent || exported.signature !== live.current) return;
+  async function download() {
+    if (saving || !exported || !consent || exported.signature !== live.current) return;
     try {
       const text = buildMeetingFollowUpFile(items, source, transcript, statuses, asOf);
       if (text !== exported.text) throw new Error("The follow-up changed. Preview again.");
-      const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
-      try {
-        const link = document.createElement("a"); link.href = url; link.download = "omnix-meeting-follow-up.json"; link.click();
-      } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
-      clear(); setNotice("The reviewed file was offered for local download.");
-    } catch { clear(); setNotice("The follow-up changed or could not be downloaded. Preview again."); }
+      const saved = await save(text);
+      if (saved === undefined) return;
+      clear(); setNotice(saved ? "Reviewed follow-up saved as a new local file." : "Save cancelled. No file was created.");
+    } catch { clear(); setNotice("Save could not be confirmed. Check the selected destination before retrying."); }
   }
   async function choose(file?: File) {
     const ticket = ++generation.current, expected = signature;
@@ -69,13 +69,13 @@ export function MeetingFollowUpFile({ items, source, transcript, statuses, asOf,
   return <details className="candidate">
     <summary>Save or reopen follow-up choices</summary>
     <p>Files contain reviewed action text, owners, dates and unverified status choices. They are unencrypted. No transcript is included. Reopen only after reviewing the matching actions in the current transcript.</p>
-    <button type="button" disabled={busy} onClick={prepare}>Prepare follow-up JSON</button>
-    <label>Local follow-up JSON<input type="file" accept=".json,application/json" disabled={busy || !source || source !== transcript}
+    <button type="button" disabled={busy || saving} onClick={prepare}>Prepare follow-up JSON</button>
+    <label>Local follow-up JSON<input type="file" accept=".json,application/json" disabled={busy || saving || !source || source !== transcript}
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void choose(file); }} /></label>
     {exported?.signature === signature && <>
       <label>Exact export JSON<textarea className="document-preview" readOnly value={exported.text} /></label>
       <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I reviewed this unencrypted export.</label>
-      <button type="button" disabled={!consent} onClick={download}>Download reviewed follow-up JSON</button>
+      <button type="button" disabled={saving || !consent} onClick={() => void download()}>Save reviewed follow-up JSON as a new file</button>
     </>}
     {imported?.signature === signature && <>
       <label>Exact selected JSON<textarea className="document-preview" readOnly value={imported.text} /></label>
@@ -83,7 +83,7 @@ export function MeetingFollowUpFile({ items, source, transcript, statuses, asOf,
       <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I checked the actions and status choices and intend to replace the current follow-up choices.</label>
       <button type="button" disabled={!consent} onClick={restore}>Restore reviewed follow-up choices</button>
     </>}
-    {(exported || imported) && <button type="button" onClick={clear}>Discard file preview</button>}
+    {(exported || imported) && <button type="button" disabled={saving} onClick={clear}>Discard file preview</button>}
     {notice && <p role="status">{notice}</p>}
   </details>;
 }

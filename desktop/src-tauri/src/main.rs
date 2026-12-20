@@ -2363,7 +2363,7 @@ blocking_backend_command! {
         let path = format!("/v1/workforce/learning/proposals/{id}/monitor-decision");
         if decision.is_none() && reason.is_none() && snapshot_sha256.is_none() && confirmed.is_none() {
             if let Some(before) = before_id {
-                if before == 0 || before > 9_007_199_254_740_991 { return Err("invalid monitoring history cursor".into()); }
+                if !(1..=9_007_199_254_740_991).contains(&before) { return Err("invalid monitoring history cursor".into()); }
                 return request(&state, "GET", &format!("{path}?before={before}"), None);
             }
             return request(&state, "GET", &path, None);
@@ -2865,7 +2865,7 @@ blocking_backend_command! {
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
             return Err("skill name is invalid".into());
         }
-        if before.is_some_and(|cursor| cursor < 1 || cursor > 9007199254740991) {
+        if before.is_some_and(|cursor| !(1..=9007199254740991).contains(&cursor)) {
             return Err("skill history cursor is invalid".into());
         }
         let suffix = before.map(|cursor| format!("?before={cursor}")).unwrap_or_default();

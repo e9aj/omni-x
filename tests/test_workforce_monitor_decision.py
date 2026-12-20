@@ -84,3 +84,39 @@ def test_review_is_exact_local_and_preserves_history(tmp_path):
     finally:
         service.close()
         store.db.close()
+
+
+def test_monitor_history_pages_are_exclusive_and_do_not_authorise_decisions(tmp_path):
+    store, service, proposal, team, record = applied_fixture(tmp_path)
+    try:
+        for _ in range(3):
+            record(team(), "completed", 4)
+        snapshot = monitor_decision(store, proposal)["snapshot"]
+        body = {"snapshot_sha256": snapshot["snapshot_sha256"], "decision": "continue_observation",
+                "reason": "insufficient_evidence", "confirmed": True}
+        monitor_decision(store, proposal, body)
+        with store.db:
+            event = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_monitor_decision'", (proposal,)).fetchone()
+            for _ in range(44):
+                store.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                                 (proposal, "workforce_monitor_decision", event["detail"], 1.0))
+        current = monitor_decision(store, proposal)
+        assert len(current["history"]) == 20 and current["older_cursor"] == current["history"][-1]["id"]
+        assert current["snapshot"]["last_decision_id"] == current["history"][0]["id"]
+        all_ids = [entry["id"] for entry in current["history"]]
+        page = current
+        while page["older_cursor"] is not None:
+            cursor = page["older_cursor"]
+            page = monitor_decision(store, proposal, before=cursor)
+            assert page["snapshot"] is None and not page["recorded"] and not page["policy_changed"]
+            assert all(entry["id"] < cursor for entry in page["history"])
+            all_ids.extend(entry["id"] for entry in page["history"])
+        assert len(all_ids) == 45 and len(set(all_ids)) == 45 and all_ids == sorted(all_ids, reverse=True)
+        for bad in (True, 0, -1, 2**53, 999999999):
+            with pytest.raises(ValueError, match="cursor"):
+                monitor_decision(store, proposal, before=bad)
+        with pytest.raises(ValueError, match="cursor"):
+            monitor_decision(store, proposal, body, before=all_ids[0])
+    finally:
+        service.close()
+        store.db.close()

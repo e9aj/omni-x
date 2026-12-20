@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { requireAppliedMonitor } from "./workforce-applied-monitor";
 import { compareMonitorSnapshots, requireMonitorSnapshot, type MonitorSnapshot } from "./workforce-monitor-drift";
+import { requireMonitorHistoryCursor } from "./workforce-monitor-history";
 
 type Decision = "continue_observation" | "request_rollback_review";
 const reasons = {
@@ -11,11 +12,11 @@ const reasons = {
 type History = { id: number; created: number; decision: Decision; reason: string;
   snapshot: MonitorSnapshot };
 type Review = { recorded: boolean; policy_changed: boolean; history: History[]; history_truncated: boolean;
-  snapshot: MonitorSnapshot | null };
+  older_cursor: number | null; snapshot: MonitorSnapshot | null };
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const validDecision = (value: unknown): value is Decision => value === "continue_observation" || value === "request_rollback_review";
 
-function requireReview(value: unknown, id: string, revision: string): Review {
+function requireReview(value: unknown, id: string, revision: string, before?: number): Review {
   if (!value || typeof value !== "object") throw new Error("Monitoring review is unavailable.");
   const review = value as Review;
   const s = review.snapshot;
@@ -29,6 +30,8 @@ function requireReview(value: unknown, id: string, revision: string): Review {
     throw new Error("Monitoring review is invalid or changed.");
   }
   for (const entry of review.history) requireMonitorSnapshot(entry.snapshot, id, revision);
+  requireMonitorHistoryCursor(review.history, review.history_truncated, review.older_cursor, before);
+  if (before !== undefined && s !== null) throw new Error("Historical monitoring pages cannot authorise a decision.");
   if (s === null && review.history.length > 0) return review;
   if (!s || s.proposal_id !== id || s.revision !== revision || !hash(s.snapshot_sha256) || !hash(s.source_revision) ||
       !s.matched || !hash(s.matched.review_sha256) || s.matched.status !== "matched") throw new Error("Monitoring evidence changed.");
@@ -67,6 +70,7 @@ function MonitorDriftReview({ history, current, proposalId, revision }: {
 
 export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId: string; revision: string }) {
   const [review, setReview] = useState<Review>();
+  const [olderPage, setOlderPage] = useState<Review>();
   const [decision, setDecision] = useState<Decision>("continue_observation");
   const [reason, setReason] = useState<string>("insufficient_evidence");
   const [confirmed, setConfirmed] = useState(false);
@@ -74,10 +78,21 @@ export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId:
   const [notice, setNotice] = useState("");
 
   async function load() {
-    setBusy(true); setConfirmed(false); setReview(undefined); setNotice("");
+    setBusy(true); setConfirmed(false); setReview(undefined); setOlderPage(undefined); setNotice("");
     try {
       setReview(requireReview(await invoke("backend_workforce_monitor_decision", { id: proposalId }), proposalId, revision));
     } catch { setNotice("The exact applied revision or matched evidence is unavailable. Refresh the proposal before reviewing."); }
+    finally { setBusy(false); }
+  }
+  async function loadOlder() {
+    const before = (olderPage ?? review)?.older_cursor;
+    if (busy || !before) return;
+    setBusy(true); setConfirmed(false); setNotice("");
+    try {
+      const page = requireReview(await invoke("backend_workforce_monitor_decision", { id: proposalId, beforeId: before }), proposalId, revision, before);
+      if (page.recorded || page.snapshot !== null) throw new Error();
+      setOlderPage(page);
+    } catch { setNotice("Older monitoring history could not be verified. Reload the current review before trying again."); }
     finally { setBusy(false); }
   }
   async function save() {
@@ -106,13 +121,19 @@ export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId:
           <pre>{JSON.stringify(review.snapshot.matched, null, 2)}</pre>
         </details>
       </> : <p>Current evidence is unavailable for a new decision. Saved decisions remain available.</p>}
-      {review.history.length > 0 && <p>Latest saved disposition · {review.history[0].decision.replaceAll("_", " ")} · {review.history[0].reason.replaceAll("_", " ")} · {new Date(review.history[0].created * 1000).toLocaleString()}{review.history_truncated ? " · Earlier entries omitted" : ""}</p>}
-      {review.history.length > 0 && <details><summary>Inspect latest recorded evidence</summary>
-        <pre>{JSON.stringify(review.history[0].snapshot, null, 2)}</pre>
+      {(olderPage ?? review).history.length > 0 && <p>{olderPage ? "Historical" : "Latest saved"} disposition · {(olderPage ?? review).history[0].decision.replaceAll("_", " ")} · {(olderPage ?? review).history[0].reason.replaceAll("_", " ")} · {new Date((olderPage ?? review).history[0].created * 1000).toLocaleString()}</p>}
+      {(olderPage ?? review).history.length > 0 && <details><summary>Inspect recorded evidence</summary>
+        <pre>{JSON.stringify((olderPage ?? review).history[0].snapshot, null, 2)}</pre>
       </details>}
-      {review.snapshot && review.history.length > 0 && <MonitorDriftReview history={review.history} current={review.snapshot}
+      {(olderPage ?? review).history.length > 1 && <details><summary>Inspect this page of saved dispositions</summary>
+        {(olderPage ?? review).history.map((entry) => <details key={entry.id}><summary>{new Date(entry.created * 1000).toLocaleString()} · {entry.decision.replaceAll("_", " ")}</summary>
+          <pre>{JSON.stringify(entry.snapshot, null, 2)}</pre></details>)}
+      </details>}
+      {(olderPage ?? review).older_cursor && <button type="button" disabled={busy} onClick={() => void loadOlder()}>Load older dispositions</button>}
+      {olderPage && <button type="button" disabled={busy} onClick={() => void load()}>Return to current monitoring review</button>}
+      {review.snapshot && (olderPage ?? review).history.length > 0 && <MonitorDriftReview key={(olderPage ?? review).history[0].id} history={(olderPage ?? review).history} current={review.snapshot}
         proposalId={proposalId} revision={revision} />}
-      {review.snapshot && <><label>Disposition<select value={decision} disabled={busy} onChange={(event) => {
+      {review.snapshot && !olderPage && <><label>Disposition<select value={decision} disabled={busy} onChange={(event) => {
         const next = event.target.value;
         if (!validDecision(next)) return;
         setDecision(next); setReason(reasons[next][0]); setConfirmed(false);

@@ -59,10 +59,12 @@ def _valid_snapshot(snapshot, ident, team_id):
             and _sha({k: v for k, v in snapshot.items() if k != "snapshot_sha256"}) == snapshot["snapshot_sha256"])
 
 
-def monitor_decision(store, ident, body=None):
+def monitor_decision(store, ident, body=None, *, before=None):
     """Inspect or record a disposition. This never edits a team or executes a task."""
     if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
         raise ValueError("Invalid monitoring proposal identifier.")
+    if before is not None and (body is not None or type(before) is not int or not 0 < before <= 2**53 - 1):
+        raise ValueError("Invalid monitoring history cursor.")
     if body is not None and (not isinstance(body, dict)
             or set(body) != {"snapshot_sha256", "decision", "reason", "confirmed"}
             or body["confirmed"] is not True or not isinstance(body["snapshot_sha256"], str)
@@ -79,8 +81,12 @@ def monitor_decision(store, ident, body=None):
                 raise ValueError("Only applied or rolled-back proposals can be monitored.")
             team = db.execute("SELECT name,definition_json FROM workforce WHERE id=?",
                               (proposal["workforce_id"],)).fetchone()
-            events = db.execute("SELECT id,detail,created FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 21",
-                                (ident, KIND)).fetchall()
+            if before is not None and not db.execute("SELECT 1 FROM events WHERE id=? AND task_id=? AND kind=?",
+                                                     (before, ident, KIND)).fetchone():
+                raise ValueError("Invalid monitoring history cursor.")
+            events = db.execute("SELECT id,detail,created FROM events WHERE task_id=? AND kind=? "
+                                "AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT 21",
+                                (ident, KIND, before, before)).fetchall()
             history = []
             for event in events[:20]:
                 try:
@@ -97,6 +103,11 @@ def monitor_decision(store, ident, body=None):
                         or event["created"] <= 0):
                     raise ValueError("The monitoring decision history is invalid.")
                 history.append({"id": event["id"], "created": event["created"], **detail})
+            cursor = history[-1]["id"] if len(events) > 20 else None
+            if before is not None:
+                db.commit()
+                return {"recorded": False, "snapshot": None, "history": history,
+                        "history_truncated": cursor is not None, "older_cursor": cursor, "policy_changed": False}
             current = (proposal["state"] == "applied" and team and
                        store._workforce_revision(team["name"], team["definition_json"]) == proposal["applied_revision"])
             baseline_current = current and store._exact_improvement_evidence(proposal) == proposal["evidence"]
@@ -106,7 +117,7 @@ def monitor_decision(store, ident, body=None):
                     raise ValueError("A current verified matched comparison is required before recording a decision.")
                 db.commit()
                 return {"recorded": False, "snapshot": None, "history": history,
-                        "history_truncated": len(events) > 20, "policy_changed": False}
+                        "history_truncated": cursor is not None, "older_cursor": cursor, "policy_changed": False}
             snapshot = {"proposal_id": ident, "workforce_id": proposal["workforce_id"],
                         "revision": proposal["applied_revision"], "source_revision": proposal["source_revision"],
                         "matched": monitor["matched"], "last_decision_id": history[0]["id"] if history else None}
@@ -129,4 +140,4 @@ def monitor_decision(store, ident, body=None):
             db.rollback()
             raise
     return {"recorded": body is not None, "snapshot": snapshot, "history": history,
-            "history_truncated": len(events) > 20, "policy_changed": False}
+            "history_truncated": cursor is not None, "older_cursor": cursor, "policy_changed": False}

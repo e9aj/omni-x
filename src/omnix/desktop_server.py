@@ -475,10 +475,11 @@ class Handler(BaseHTTPRequestHandler):
                                                             int(query["offset"][0]), query["sha256"][0]))
                         return
                     if parts[6] == "monitor-decision":
-                        if query:
-                            raise ValueError("monitoring decision does not accept parameters")
+                        if query and (set(query) != {"before"} or len(query["before"]) != 1
+                                      or not re.fullmatch(r"[0-9]{1,16}", query["before"][0])):
+                            raise ValueError("monitoring history cursor is invalid")
                         from .workforce_monitor_decision import monitor_decision
-                        self._json(200, monitor_decision(self._store(), parts[5]))
+                        self._json(200, monitor_decision(self._store(), parts[5], before=int(query["before"][0]) if query else None))
                         return
                     if parts[6] == "comparison":
                         if query:

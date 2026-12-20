@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 
 _LEDGER = "proactive_workflow_assistance"
 _ID = re.compile(r"[a-f0-9-]{36}")
 _SHA = re.compile(r"[a-f0-9]{64}")
+_ACTIONS = ("agent", "external_agent", "integration", "approval", "text")
 
 
 class WorkflowRunAlreadyBound(ValueError):
@@ -101,6 +103,42 @@ def _suggestions(db, consent, *, event_id=None, before=None, dismissed=False):
     return result, rows[19]["id"] if len(rows) > 20 else None
 
 
+def _failure_evidence(db, suggestion):
+    """Project the bound saved definition and run onto fixed, non-content metadata."""
+    row = db.execute("""SELECT r.state,r.created,r.finished,w.definition_json
+        FROM workflow_runs r JOIN workflows w ON w.id=r.workflow_id
+        WHERE r.id=? AND r.workflow_id=? AND length(w.definition_json)<=1000000""",
+        (suggestion["run_id"], suggestion["workflow_id"])).fetchone()
+    if (not row or row["state"] != "failed"
+            or any(type(row[key]) not in (int, float) or not math.isfinite(row[key]) or row[key] <= 0
+                   for key in ("created", "finished")) or row["finished"] < row["created"]):
+        raise ValueError("The saved workflow run evidence is unavailable.")
+    definition = json.loads(row["definition_json"])
+    if not isinstance(definition, dict) or workflow_revision(definition) != suggestion["revision"]:
+        raise ValueError("The saved workflow revision changed.")
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list) or not 1 <= len(nodes) <= 100:
+        raise ValueError("The saved workflow structure is invalid.")
+    counts = dict.fromkeys(_ACTIONS, 0)
+    names, dependencies = set(), []
+    for node in nodes:
+        if (not isinstance(node, dict) or not isinstance(node.get("id"), str) or not 1 <= len(node["id"]) <= 100
+                or node["id"] in names or node.get("action", "agent") not in _ACTIONS):
+            raise ValueError("The saved workflow structure is invalid.")
+        names.add(node["id"])
+        counts[node.get("action", "agent")] += 1
+        links = node.get("depends_on", [])
+        if (not isinstance(links, list) or len(links) > 100 or any(not isinstance(link, str) for link in links)
+                or len(set(links)) != len(links)):
+            raise ValueError("The saved workflow dependencies are invalid.")
+        dependencies.extend(links)
+    if any(link not in names for link in dependencies):
+        raise ValueError("The saved workflow dependencies are invalid.")
+    return {"run_id": suggestion["run_id"], "workflow_id": suggestion["workflow_id"],
+            "revision": suggestion["revision"], "started": row["created"], "finished": row["finished"],
+            "planned_steps": len(nodes), "dependency_links": len(dependencies), "actions": counts}
+
+
 def workflow_proactive_request(store, body):
     action = body.get("action") if isinstance(body, dict) else None
     actions = {"workflow_list", "workflow_dismissed", "workflow_consent", "workflow_review", "workflow_dismiss", "workflow_restore"}
@@ -137,7 +175,7 @@ def workflow_proactive_request(store, body):
                 if not matches:
                     raise ValueError("This workflow suggestion is no longer available. Refresh the list.")
                 if action == "workflow_review":
-                    result = {"suggestion": matches[0]}
+                    result = {"suggestion": matches[0], "evidence": _failure_evidence(db, matches[0])}
                 else:
                     kind = "workflow_proactive_restored" if action == "workflow_restore" else "workflow_proactive_dismissed"
                     db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",

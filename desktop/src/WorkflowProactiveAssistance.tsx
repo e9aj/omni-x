@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { requireWorkflowFailureEvidence, sameWorkflowFailureEvidence, type WorkflowFailureEvidence } from "./workflow-proactive-evidence";
 
 type Suggestion = { event_id: number; run_id: string; workflow_id: string; revision: string; kind: "workflow_failure"; draft: string };
 type State = { enabled: boolean; suggestions: Suggestion[]; next_before: number | null };
@@ -26,6 +27,7 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
   const [state, setState] = useState<State | null>(null);
   const [dismissed, setDismissed] = useState<State | null>(null);
   const [selected, setSelected] = useState<Suggestion | null>(null);
+  const [evidence, setEvidence] = useState<WorkflowFailureEvidence | null>(null);
   const [draft, setDraft] = useState("");
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,7 +42,7 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
       if (!validWorkflowState(result)) throw new Error("Invalid workflow suggestion response.");
       if (ticket === generation.current) { setState(result); if (!result.enabled) setDismissed(null); }
     } catch {
-      if (ticket === generation.current) { setState(null); setSelected(null); setConsent(false); setNotice("Workflow suggestions are unavailable."); }
+      if (ticket === generation.current) { setState(null); setSelected(null); setEvidence(null); setConsent(false); setNotice("Workflow suggestions are unavailable."); }
     }
   }, []);
   useEffect(() => {
@@ -61,7 +63,7 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
     try {
       const result = await call(requestBody);
       if (!validWorkflowState(result)) throw new Error("Invalid workflow suggestion response.");
-      before.current = null; setState(result); setDismissed(null); setSelected(null); setDraft(""); setConsent(false);
+      before.current = null; setState(result); setDismissed(null); setSelected(null); setEvidence(null); setDraft(""); setConsent(false);
       window.dispatchEvent(new Event("omnix-proactive-changed"));
       setNotice("Workflow suggestion settings updated.");
     } catch (error) { setNotice(String(error)); }
@@ -77,25 +79,42 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
     } catch (error) { setNotice(String(error)); }
     finally { setBusy(false); }
   }
-  async function stage() {
-    if (busy || !selected || !consent || !draft.trim() || draft.length > 2000) return;
-    ++generation.current; setBusy(true); setNotice("");
+  async function select(item: Suggestion) {
+    if (busy) return;
+    const ticket = ++generation.current;
+    setBusy(true); setNotice(""); setSelected(null); setEvidence(null); setConsent(false);
     try {
-      const result = await invoke<{ suggestion: Suggestion }>("backend_proactive_assistance", {
+      const result = await invoke<{ suggestion: Suggestion; evidence: unknown }>("backend_proactive_assistance", {
+        requestBody: { action: "workflow_review", event_id: item.event_id },
+      });
+      if (!sameWorkflowSuggestion(result.suggestion, item)) throw new Error("The workflow suggestion changed. Refresh and review again.");
+      const checked = requireWorkflowFailureEvidence(result.evidence, item);
+      if (ticket !== generation.current) return;
+      setSelected(item); setEvidence(checked); setDraft(item.draft);
+    } catch (error) { setNotice(String(error)); void refresh(); }
+    finally { setBusy(false); }
+  }
+  async function stage() {
+    if (busy || !selected || !evidence || !consent || !draft.trim() || draft.length > 2000) return;
+    const ticket = ++generation.current; setBusy(true); setNotice("");
+    try {
+      const result = await invoke<{ suggestion: Suggestion; evidence: unknown }>("backend_proactive_assistance", {
         requestBody: { action: "workflow_review", event_id: selected.event_id },
       });
       if (!sameWorkflowSuggestion(result.suggestion, selected)) throw new Error("The workflow suggestion changed. Refresh and review again.");
+      const checked = requireWorkflowFailureEvidence(result.evidence, selected);
+      if (!sameWorkflowFailureEvidence(checked, evidence) || ticket !== generation.current) throw new Error("Saved evidence changed. Refresh and review again.");
       if (!onStage(draft.trim())) throw new Error("Chat has an active or queued draft, or the draft is too long.");
-      setSelected(null); setDraft(""); setConsent(false);
+      setSelected(null); setEvidence(null); setDraft(""); setConsent(false);
       setNotice("Reviewed text added to the unsent Chat draft.");
-    } catch (error) { setNotice(String(error)); setConsent(false); void refresh(); }
+    } catch (error) { setNotice(String(error)); setSelected(null); setEvidence(null); setConsent(false); void refresh(); }
     finally { setBusy(false); }
   }
   function label(item: Suggestion) {
     return <p>Saved workflow <code>{item.workflow_id}</code> · failed run <code>{item.run_id}</code></p>;
   }
   function page(next: number | null) {
-    before.current = next; setSelected(null); setDraft(""); setConsent(false); void refresh();
+    before.current = next; setSelected(null); setEvidence(null); setDraft(""); setConsent(false); void refresh();
   }
   return <section className="candidate" aria-label="Failed workflow suggestions">
     <h4>Saved workflow failures</h4>
@@ -106,7 +125,7 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
         {!state.suggestions.length && <p className="muted">No current workflow suggestions on this page.</p>}
         {state.suggestions.map((item) => <article className="candidate" key={item.event_id}>
           {label(item)}
-          <button type="button" disabled={busy} onClick={() => { setSelected(item); setDraft(item.draft); setConsent(false); setNotice(""); }}>Review workflow draft</button>
+          <button type="button" disabled={busy} onClick={() => void select(item)}>Review workflow draft</button>
           <button type="button" disabled={busy} onClick={() => void change({ action: "workflow_dismiss", event_id: item.event_id })}>Dismiss workflow suggestion</button>
         </article>)}
         {state.next_before && <button type="button" disabled={busy} onClick={() => page(state.next_before)}>Older workflow suggestions</button>}
@@ -118,12 +137,15 @@ export default function WorkflowProactiveAssistance({ onStage }: { onStage: (dra
             <button type="button" disabled={busy} onClick={() => void change({ action: "workflow_restore", event_id: item.event_id })}>Restore for review</button></article>)}
           {dismissed.next_before && <button type="button" disabled={busy} onClick={() => void showDismissed(dismissed.next_before)}>Older dismissed workflows</button>}
         </section>}
-        {selected && state.suggestions.some((item) => sameWorkflowSuggestion(item, selected)) && <fieldset disabled={busy}>
+        {selected && evidence && state.suggestions.some((item) => sameWorkflowSuggestion(item, selected)) && <fieldset disabled={busy}>
           <legend>Review unsent workflow draft</legend>
+          <p>Saved run: {new Date(evidence.started * 1000).toLocaleString()} to {new Date(evidence.finished * 1000).toLocaleString()}.</p>
+          <p>Saved plan: {evidence.planned_steps} steps, {evidence.dependency_links} dependency links. Agent {evidence.actions.agent}, external agent {evidence.actions.external_agent}, integration {evidence.actions.integration}, approval {evidence.actions.approval}, text {evidence.actions.text}.</p>
+          <p className="muted">These counts describe the plan. They do not identify which steps ran or failed. No prompts, results or error details are included.</p>
           <label>Editable Chat draft<textarea maxLength={2000} value={draft} onChange={(event) => { setDraft(event.target.value); setConsent(false); }} /></label>
           <label><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I reviewed this text and intend to append it to the unsent Chat draft.</label>
           <button type="button" disabled={!consent || !draft.trim()} onClick={() => void stage()}>Add reviewed workflow text to Chat</button>
-          <button type="button" onClick={() => { setSelected(null); setDraft(""); setConsent(false); }}>Cancel review</button>
+          <button type="button" onClick={() => { setSelected(null); setEvidence(null); setDraft(""); setConsent(false); }}>Cancel review</button>
         </fieldset>}
       </>}
     </> : <p className="muted">Workflow suggestion status unavailable.</p>}

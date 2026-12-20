@@ -82,6 +82,54 @@ def test_latest_run_and_exact_unchanged_revision_required(store):
     assert first != newer
 
 
+def test_review_projects_only_bound_plan_metadata(store):
+    definition = {"nodes": [
+        {"id": "Private first", "action": "agent", "payload": {"prompt": "Private prompt"}},
+        {"id": "Private second", "action": "approval", "depends_on": ["Private first"]},
+        {"id": "Private third", "action": "text", "depends_on": ["Private first", "Private second"]},
+    ]}
+    ident = store.save_workflow("Private title", definition)
+    call(store, "consent", enabled=True)
+    run_id = run(store, ident, definition)
+    suggestion, = call(store, "list")["suggestions"]
+    result = call(store, "review", event_id=suggestion["event_id"])
+    evidence = result["evidence"]
+    assert evidence["run_id"] == run_id and evidence["workflow_id"] == ident
+    assert evidence["revision"] == workflow_revision(definition)
+    assert 0 < evidence["started"] <= evidence["finished"]
+    assert evidence["planned_steps"] == 3 and evidence["dependency_links"] == 3
+    assert evidence["actions"] == {"agent": 1, "external_agent": 0, "integration": 0, "approval": 1, "text": 1}
+    assert "Private" not in json.dumps(result)
+    store.start_workflow_run(ident)
+    with pytest.raises(ValueError, match="no longer"):
+        call(store, "review", event_id=suggestion["event_id"])
+
+
+@pytest.mark.parametrize("nodes", [
+    [], [{"id": "a", "action": "unknown"}], [{"id": "a"}, {"id": "a"}],
+    [{"id": "a", "depends_on": ["missing"]}], [{"id": "a", "depends_on": ["a", "a"]}],
+])
+def test_invalid_plan_evidence_fails_closed(store, nodes):
+    definition = {"nodes": nodes}
+    ident = store.save_workflow("Fixture", definition)
+    call(store, "consent", enabled=True)
+    run(store, ident, definition)
+    suggestion, = call(store, "list")["suggestions"]
+    with pytest.raises(ValueError, match="structure|dependencies"):
+        call(store, "review", event_id=suggestion["event_id"])
+
+
+def test_missing_or_inverted_run_times_fail_closed(store):
+    ident, definition = workflow(store)
+    call(store, "consent", enabled=True)
+    run_id = run(store, ident, definition)
+    suggestion, = call(store, "list")["suggestions"]
+    with store.db:
+        store.db.execute("UPDATE workflow_runs SET finished=created-1 WHERE id=?", (run_id,))
+    with pytest.raises(ValueError, match="evidence"):
+        call(store, "review", event_id=suggestion["event_id"])
+
+
 def test_unbound_cancelled_and_duplicate_workers_never_suggest(store):
     ident, definition = workflow(store)
     call(store, "consent", enabled=True)

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AppliedMonitor, RestoredMonitor } from "./workforce-applied-monitor";
 import { renderWorkforceMonitorReport } from "./workforce-monitor-report";
 import { WorkforceMonitorDecision } from "./WorkforceMonitorDecision";
+import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
 
 export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonNullable<AppliedMonitor>; proposalId: string }) {
   const m = monitor.matched;
@@ -34,6 +35,7 @@ export function WorkforceAppliedMonitor({ monitor, proposalId }: { monitor: NonN
     <h5>Matched applied revision monitoring</h5>
     {monitor.status === "unverifiable" || !m ? <p>The exact applied definition or saved baseline could not be verified. Reload the proposal and inspect its history.</p> : <>
       <p>Applied revision <code>{monitor.revision}</code>. Matching uses exact verified assignments, recorded provider/model, specialist tools and requested model. Unrecognised prompts, missing usage, external connections and mixed routes are excluded.</p>
+      {monitor.revision && <WorkforceTrialComparison proposalId={proposalId} appliedRevision={monitor.revision} />}
       {m.status === "unavailable" ? <p>The saved baseline changed or could not be verified.</p> :
         <p>{m.matched_per_side} matched task(s) per side · {m.baseline_excluded} baseline and {m.candidate_excluded} applied tasks excluded.</p>}
       {m.status === "matched" && m.baseline && m.candidate && m.deltas ? <>

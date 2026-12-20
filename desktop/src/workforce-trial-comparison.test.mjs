@@ -8,15 +8,18 @@ const module = { exports: {} };
 new Function("module", "exports", script)(module, module.exports);
 const { trialComparisonRows } = module.exports;
 const hash = "a".repeat(64);
-const fixture = { proposal_id: "proposal", trial_id: "trial", snapshot_sha256: hash, approval_review_sha256: hash,
+const trial = "12345678-1234-1234-1234-123456789abc";
+const fixture = { proposal_id: "proposal", trial_id: trial, snapshot_sha256: hash, approval_review_sha256: hash,
   comparison_sha256: hash, provenance: "one_controlled_case_owner_ratings_job_elapsed_provider_reported_usage",
   metrics: { baseline: { quality: 3, duration_seconds: 4, reported_tokens: 8 },
     candidate: { quality: 4, duration_seconds: 2, reported_tokens: 14 } },
   candidate_minus_source: { quality: 1, duration_seconds: -2, reported_tokens: 6 } };
-assert.deepEqual(trialComparisonRows(fixture, "proposal", "trial").map(r => r.delta), ["+1/5", "-2 s", "+6"]);
-assert.throws(() => trialComparisonRows(fixture, "other", "trial"));
-assert.throws(() => trialComparisonRows({ ...fixture, candidate_minus_source: { ...fixture.candidate_minus_source, quality: 0 } }, "proposal", "trial"));
+assert.deepEqual(trialComparisonRows(fixture, "proposal", trial).map(r => r.delta), ["+1/5", "-2 s", "+6"]);
+assert.throws(() => trialComparisonRows(fixture, "other", trial));
+assert.throws(() => trialComparisonRows({ ...fixture, candidate_minus_source: { ...fixture.candidate_minus_source, quality: 0 } }, "proposal", trial));
+assert.throws(() => trialComparisonRows(fixture, "proposal", trial, "b".repeat(64)));
+assert.equal(trialComparisonRows({ ...fixture, applied_revision: hash }, "proposal", trial, hash).length, 3);
 const unknown = { ...fixture, metrics: { ...fixture.metrics, candidate: { ...fixture.metrics.candidate, duration_seconds: null } },
   candidate_minus_source: { ...fixture.candidate_minus_source, duration_seconds: null } };
-assert.equal(trialComparisonRows(unknown, "proposal", "trial")[1].delta, "Unavailable");
+assert.equal(trialComparisonRows(unknown, "proposal", trial)[1].delta, "Unavailable");
 console.log("Workforce controlled comparison checks passed");

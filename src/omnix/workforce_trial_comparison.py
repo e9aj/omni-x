@@ -13,8 +13,25 @@ def trial_comparison(store, ident):
         store.db.execute("BEGIN")
         try:
             proposal = store.workforce_improvement_proposal(ident)
-            if (not proposal or proposal["state"] not in {"pending", "approved"}
-                    or store._current_improvement_evidence(proposal) != proposal["evidence"]):
+            if not proposal or proposal["state"] not in {"pending", "approved", "applied"}:
+                raise ValueError("The proposal evidence is no longer current.")
+            applied_revision = None
+            if proposal["state"] == "applied":
+                from .workforce_applied_monitor import applied_monitor_comparison
+                from .workforce_monitor_rebaseline import monitoring_baseline_current
+                from .workforce_trial_approval import validate_applied_trial_binding
+
+                team = store.db.execute("SELECT name,definition_json FROM workforce WHERE id=?",
+                                        (proposal["workforce_id"],)).fetchone()
+                applied_revision = proposal["applied_revision"]
+                if (not team or store._workforce_revision(team["name"], team["definition_json"]) != applied_revision
+                        or not monitoring_baseline_current(store, proposal)):
+                    raise ValueError("The applied revision or monitoring baseline changed.")
+                monitor = applied_monitor_comparison(store.db, proposal, True)
+                if not monitor or monitor["status"] != "observational":
+                    raise ValueError("The applied definition could not be verified.")
+                validate_applied_trial_binding(store, proposal)
+            elif store._current_improvement_evidence(proposal) != proposal["evidence"]:
                 raise ValueError("The proposal evidence is no longer current.")
             binding = trial_approval_review(store, proposal)
             _, receipt, _ = lineage(store, ident)
@@ -41,6 +58,8 @@ def trial_comparison(store, ident):
                           "candidate_minus_source": {field: delta(field) for field in
                                                      ("quality", "duration_seconds", "reported_tokens")},
                           "provenance": "one_controlled_case_owner_ratings_job_elapsed_provider_reported_usage"}
+            if applied_revision:
+                comparison["applied_revision"] = applied_revision
             comparison["comparison_sha256"] = digest(comparison)
             store.db.commit()
         except Exception:

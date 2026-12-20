@@ -197,3 +197,10 @@ Require actual packaged provider and Guardian boundary tests and comparable cold
 - [ ] Require successful packaged provider and Guardian boot plus filesystem, network, process and synthetic credential denial. Keep restricted execution disabled until production signing and every boundary are independently verified.
 - [ ] Record comparable process-cold and warm accessible-input timings, including outliers and uncontrolled OS caches. The 29,316 ms hosted sample remains above target.
 - [ ] Repeat Brain Save, selective import, profile and Markdown import/export, and shutdown/restart with synthetic data. Require exact foreground ownership throughout.
+
+### 20 December 2026 - native save and startup acceptance
+
+- [ ] Save and reopen reviewed Goal, diagnostics, Screen, backup and migration JSON using the native new-file dialogue. Verify cancellation, duplicate destination refusal and unchanged review requirements.
+- [ ] Confirm native rollback worksheet export cannot install an update or change trusted keys.
+- [ ] Review the packaged narrow worker protocol and adversarial boundary results at the exact head. Keep restricted execution disabled until signed production provenance and all boundaries pass.
+- [ ] Compare the same traced launch's native markers and WebView timings with ordinary cold and warm runs. Record uncontrolled OS caches and outliers.

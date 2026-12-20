@@ -887,3 +887,11 @@ Local f3e8e95 passed 2,445 Python tests with 59 skipped, 475 frontend tests, typ
 **Not release-ready.** [CI](https://github.com/e9aj/omni-x/actions/runs/50402769863) and [Security](https://github.com/e9aj/omni-x/actions/runs/50402769836) passed at da4b399. [Windows](https://github.com/e9aj/omni-x/actions/runs/50402769758) failed strict packaged acceptance and both worker boots; accessible input took 29,316 ms in that run. The trace was capped and inconclusive on its own. Later disposable comparisons and backend-only timing improvements do not establish full production isolation or OS-cold input readiness.
 
 The local e940280 suite passed 2,480 Python tests with 50 skipped, 37 Rust tests with one ignored, Clippy, frontend type checking, production build and 492 frontend tests. A pinned Bandit 1.9.4 scan reported no medium or high findings. Exact-head validation of the newer grouped checkpoint remains required. No release, deployment or data migration is authorised. Roll back source changes with new revert commits and retain user data and backups.
+
+### 20 December 2026 - startup and native export checkpoint
+
+**Not release-ready.** [Windows run 50627064505](https://github.com/e9aj/omni-x/actions/runs/50627064505) failed. Its instrumented input was 1,386 ms; the separate ordinary cold input was 7,256 ms with 6,759 ms in the hidden builder and 46 ms of desktop UI-thread CPU. The traced launch did not capture the same slow run. OS-cold input within three seconds remains unproven.
+
+The full local f4ee812 suite passed 2,508 Python tests with 50 skipped, 38 Rust tests with one ignored, Clippy, frontend type checking, production build and frontend tests. The pinned Bandit completeness check scanned 33,062 lines without medium or high findings. The additional rustfmt check reports pre-existing formatting differences, including the main source at da4b399. Focused native export tests and Clippy passed at 79fef5b. The exact pushed head requires hosted CI, Security and Windows acceptance.
+
+No release, deployment, spending or data migration is authorised. Revert source changes with new commits if needed and retain user data and backups.

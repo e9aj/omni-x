@@ -780,3 +780,11 @@ High - unrestricted shell and browser execution lacked complete OS isolation out
 **High, open.** The [Windows run at da4b399](https://github.com/e9aj/omni-x/actions/runs/50402769758) failed both packaged worker boot checks while the standalone LPAC fixture passed. Its File I/O trace reached the event cap without a classified failure. Disposable source-built comparisons narrowed Python manifest activation; the full workers still failed Winsock initialisation (10107). Signed production provenance and all actual worker boundaries remain unproven. No restricted execution is enabled.
 
 **High, mitigated in source.** MCP executable launch now shares the deny-by-default isolation gate on all platforms. Protocol tests simulate verified isolation explicitly; an unmocked shipping gate remains false. Focused tests passed. No credentials, external targets or permissions were added.
+
+### 20 December 2026 - current isolation and execution risks
+
+**High, open.** [Windows run 50626108684](https://github.com/e9aj/omni-x/actions/runs/50626108684) recorded full worker Winsock initialisation failure 10107 in the disposable manifest-free comparison. Instrumented loopback and child-process checks did not establish denial. The original Python 3.11 comparison also failed access. Narrow package exclusions and signed-candidate checks require hosted validation. Product signing and runtime gates remain disabled.
+
+**Medium, bounded.** Goal actions now recheck durable ownership before dispatch. An action already admitted can race a later pause or cancellation; cooperative cancellation cannot reverse its effects. MCP executable launch requires a dedicated isolated launcher and currently always fails closed.
+
+**Medium, bounded.** Reviewed exports use fixed new-file destinations through the native dialogue. Files may contain private text or paths and remain unencrypted. The format validation does not authenticate imported documents. Existing import and review checks remain required.

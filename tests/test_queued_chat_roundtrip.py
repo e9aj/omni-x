@@ -26,6 +26,16 @@ def test_claimed_fifo_chat_reaches_local_provider_and_completes(tmp_path, monkey
     release = threading.Event()
 
     class Fixture(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            body = b'{"data":[{"id":"fixture-free","free":true,"capabilities":{"tool_calling":true}}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             if self.path != "/v1/chat/completions":
                 self.send_error(404)

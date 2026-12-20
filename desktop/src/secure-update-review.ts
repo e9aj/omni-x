@@ -32,7 +32,7 @@ function hex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function parsePublicKey(bytes: ArrayBuffer): Uint8Array<ArrayBuffer> {
+export function parsePublicKey(bytes: ArrayBuffer): Uint8Array<ArrayBuffer> {
   let pem: string;
   try { pem = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
   catch { throw new Error("The public key must be an Ed25519 SPKI PEM file."); }

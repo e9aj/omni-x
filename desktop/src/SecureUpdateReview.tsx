@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MAX_UPDATE_ARTIFACT_BYTES, normaliseUpdateFingerprint, verifyLocalUpdate, type UpdateManifest } from "./secure-update-review";
 import { compareUpdateVersion } from "./update-version-comparison";
 import { compareVerifiedUpdates, type VerifiedUpdateRecord } from "./update-review-comparison";
+import UpdateKeyTransitionReview from "./UpdateKeyTransitionReview";
 
 type FileKind = "manifest" | "signature" | "publicKey" | "artifact";
 const fileLabels: Record<FileKind, { label: string; accept: string }> = {
@@ -112,5 +113,6 @@ export default function SecureUpdateReview() {
         <p className="muted">Both updates were verified locally. This comparison cannot establish which release is current or whether either key has been revoked.</p>
       </section>}
     </div>}
+    <UpdateKeyTransitionReview />
   </section>;
 }

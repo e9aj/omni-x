@@ -785,3 +785,7 @@ Restricted execution remains disabled. Actual packaged LPAC boundaries, complete
 ### 20 December 2026 - memory-aware dispatch gate
 
 Local synthetic tests verify bounded dispatch and recovery. The measured memory reduction trades throughput for lower Python allocations under simulated pressure. No native-memory or inference improvement is established. Production LPAC isolation, full Windows acceptance and OS-cold startup remain open. Roll back by reverting the implementation commit. No migration or deployment is required.
+
+### 20 December 2026 - offline signing-key transition gate
+
+Focused cryptographic tests and frontend validation cover local transition review. Production signing, key custody, revocation and release approval remain owner-controlled and unverified. Revert the feature commit to roll back. No deployment or migration is required.

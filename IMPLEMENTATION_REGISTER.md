@@ -1098,3 +1098,7 @@ Subsequent commits add governed tool-free Strict Free Workforce trials (9587a79)
 ### 20 December 2026 - memory-aware dispatch
 
 The durable dispatcher samples aggregate physical memory at most every two seconds and halves new concurrency at 90% load, restoring it at 85%. At least one worker can progress. Failed telemetry leaves normal scheduling. Existing claims, permissions and priority remain authoritative. Synthetic paired benchmark, three rounds, six jobs: median 311.192 ms / 8,440,117 peak Python bytes normally versus 572.590 ms / 4,226,534 bytes under simulated pressure. Native memory and real inference are excluded. Focused queue and resource tests passed.
+
+### 20 December 2026 - offline signing-key transition
+
+The local update review now verifies a canonical transition statement signed by both independently fingerprint-pinned Ed25519 keys. Synthetic tests cover swapped keys, changed statements, invalid signatures and bounded reads. No trusted key is changed and no installation occurs.

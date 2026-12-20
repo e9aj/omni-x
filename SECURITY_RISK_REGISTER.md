@@ -630,3 +630,7 @@ The queue projection now selects only eligible IDs for available worker slots. E
 ### 20 December 2026 - memory-aware dispatch risk
 
 Medium, open. Aggregate host memory can be affected by unrelated applications and is not a per-worker limit. Scheduling may slow under sustained pressure. Telemetry contains no user data, never authorises work and does not stop running jobs. Production resource use requires observation.
+
+### 20 December 2026 - signing-key transition risk
+
+Medium, open. Dual signatures establish possession only. The owner must independently establish key custody and revocation status. This review does not provide release freshness, Windows code-signing validation or installation authorisation.

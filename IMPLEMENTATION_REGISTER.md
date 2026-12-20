@@ -1326,3 +1326,11 @@ Brain search now supports bounded extended read-only traversal. Interrupted queu
 The [1ad1399 Windows trace](https://github.com/e9aj/omni-x/actions/runs/50636039186) mapped and unmapped python313.dll for both workers. Thirty DLL candidate completions matched; the only reported failing file status was a missing worker-profile entry. The trace did not identify a denied DLL file operation. Code Integrity cache status 0xc0000225 does not establish a policy block.
 
 The [native load comparison](scripts/check_lpac_pyinstaller_native_load.py) reproduces PyInstaller's process-local DLL directory and altered-search-path load in a fresh disposable process with a host control. It does not execute Python exports. Hosted validation at e5a1564 is pending. The exact 394058d local run passed 2,597 Python tests with 51 skipped.
+
+### 20 December 2026 - exact-head validation and implementation
+
+[4d866c8 CI](https://github.com/e9aj/omni-x/actions/runs/50675984402) and [Security](https://github.com/e9aj/omni-x/actions/runs/50675984368) passed. [Windows](https://github.com/e9aj/omni-x/actions/runs/50675984377) failed its packaged acceptance and LPAC worker gates. The native trace found that removing the Python DLL manifest allowed a diagnostic copy to load in LPAC. The original remained denied. This does not establish production worker compatibility. The next hosted comparison exercises the actual workers with narrowly changed manifest variants.
+
+Goal allowance approval now binds settled task evidence and displays outcome counts. Guardian retest comparisons can prepare a revalidated metadata-only local task draft. Migration coverage can be saved through a native create-only dialog. Screen region redaction exports a verified new PNG. Offline recovery is deferred from the initial bundle. The paired build reduced initial JavaScript by 251 bytes (179 compressed), with no measured startup latency claim.
+
+Fresh-profile input samples at 4d866c8 were 1247, 1182 and 1233 ms. Reused-profile samples were 1221, 1196 and 1226 ms. A separate cold probe took 6481 ms, including 6010 ms in the hidden builder. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.

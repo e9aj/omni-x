@@ -820,3 +820,9 @@ P0-06 remains blocked for OS-cold startup. The hosted 7,629 ms sample included 6
 ### Loader evidence limits
 
 P0-05 remains blocked. The 1ad1399 image trace establishes mapping followed by unloading, and packaged boot diagnostics report access denied. The trace did not establish the denied operation or a missing capability. The new native comparison is supplemental evidence and cannot replace actual worker protocol and boundary acceptance. No restricted execution is enabled.
+
+### 20 December 2026 - hosted isolation and startup evidence
+
+P0-05 remains high risk and blocked. The [4d866c8 Windows run](https://github.com/e9aj/omni-x/actions/runs/50675984377) found that a manifest-removed diagnostic copy loaded inside LPAC while the original failed with access denied. The modified image has an invalidated signature and is never distributed. The actual provider and Guardian worker boundaries remain unproven. Production gates and signing admission remain disabled.
+
+P0-06 remains open. Three fresh-profile input samples were 1182-1247 ms and three reused-profile samples were 1196-1226 ms. A separate probe reached 6481 ms, including 6010 ms in hidden WebView creation. Profile freshness does not establish OS-cold conditions. The offline UI bundle split has no proven latency benefit.

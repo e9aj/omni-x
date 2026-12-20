@@ -6,6 +6,20 @@ from scripts import check_lpac_surgical_manifest as diagnostic
 from scripts import check_lpac_packaged_backend_candidate as backend
 
 
+@pytest.mark.parametrize(("result", "expected"), [(True, True), (None, True), (False, False), (0, False)])
+def test_independent_control_preserves_failure(result, expected):
+    assert diagnostic.run_control("synthetic", lambda: result) is expected
+
+
+def test_independent_control_redacts_exceptions(capsys):
+    def fail():
+        raise RuntimeError("private synthetic diagnostic")
+
+    assert diagnostic.run_control("synthetic", fail) is False
+    output = capsys.readouterr().out
+    assert "failed" in output and "private" not in output
+
+
 def test_surgical_copy_preserves_original_and_other_files(tmp_path, monkeypatch):
     source = tmp_path / "source"
     internal = source / "_internal"

@@ -1675,7 +1675,7 @@ jobs:
       - name: Compare packaged workers with disposable manifest-only DLL copies
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-surgical-manifest]') }}
         shell: pwsh
-        timeout-minutes: 12
+        timeout-minutes: 25
         env:
           OMNIX_LPAC_SURGICAL_DIAGNOSTIC: '1'
           OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'

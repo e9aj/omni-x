@@ -23,7 +23,7 @@ _PROBE_REASONS = {"dll_load", "missing_module", "missing_symbol", "unclassified"
 
 
 def _bootstrap_probe_error(sample: str) -> tuple[str, str]:
-    """Read the innermost fixed diagnostic emitted by the hosted importer."""
+    """Read the first fixed importer observation, which may have been caught."""
     for target, reason in re.findall(r"(?m)^omnix_lpac_importer_error:([a-z0-9_]{1,40}):([a-z_]{1,40})\r?$", sample):
         if target in _PROBE_TARGETS | {"unavailable"} and reason in _PROBE_REASONS:
             return target, reason
@@ -174,6 +174,67 @@ def _extension_load_cause(sample: str) -> str:
             "193": "bad_image_format", "1114": "dll_initialisation_failed"}.get(code.group(1), "unclassified") if code else "unclassified"
 
 
+def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> dict[str, str]:
+    """Classify the final traceback separately from caught importer probes.
+
+    A traceback without the bootloader's unhandled-exception notice remains
+    unconfirmed. No frame names or exception text are returned verbatim.
+    """
+    result = {"fatal_traceback": "absent", "fatal_error": "unavailable", "fatal_site": "unavailable",
+              "fatal_operation": "unavailable", "fatal_target": "unavailable",
+              "fatal_extension_cause": "unavailable", "fatal_winerror": "unavailable",
+              "fatal_probe_correlation": "unavailable"}
+    if at_limit:
+        result["fatal_traceback"] = "at_limit"
+        return result
+    headers = list(re.finditer(r"(?m)^traceback \(most recent call last\):\s*$", sample))
+    if not headers:
+        return result
+    trace = sample[headers[-1].end():]
+    result["fatal_traceback"] = ("unhandled" if re.search(
+        r"failed to execute script[^\r\n]{0,160}unhandled exception", sample) else "unconfirmed")
+    errors = {"importerror", "modulenotfounderror", "permissionerror", "oserror", "filenotfounderror",
+              "runtimeerror", "valueerror", "systemerror", "keyerror", "attributeerror", "typeerror",
+              "indexerror", "nameerror", "unboundlocalerror", "assertionerror", "recursionerror",
+              "eoferror", "unicodedecodeerror", "unicodeencodeerror", "syntaxerror", "memoryerror"}
+    error_lines = [(match.group(1), match.group(0)) for match in re.finditer(r"(?m)^([a-z]+error|[a-z]+exception):[^\r\n]*", trace)]
+    if not error_lines:
+        return result
+    kind, line = error_lines[0]
+    if kind not in errors:
+        return result
+    result["fatal_error"] = kind
+    frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line \d+(?:, in ([^\r\n]{1,80}))?', trace[:trace.find(line)])
+    if frames:
+        path, operation = frames[-1]
+        path = path.replace("\\", "/")
+        sites = {"pyimod01_archive.py": "archive", "pyimod02_importers.py": "importer",
+                 "pyimod03_ctypes.py": "ctypes_hook", "pyiboot01_bootstrap.py": "boot_script",
+                 "omnix_backend_entry.py": "backend_entry", "provider_worker.py": "provider_worker",
+                 "lpac_provider_worker.py": "provider_worker", "guardian_isolated_worker.py": "guardian_worker",
+                 "worker_parent_watch.py": "parent_watch", "process_identity.py": "process_identity",
+                 "<frozen importlib._bootstrap>": "importlib_bootstrap",
+                 "<frozen importlib._bootstrap_external>": "importlib_external"}
+        result["fatal_site"] = sites.get(path.rsplit("/", 1)[-1], "other")
+        operations = {"<module>": "module", "install": "install", "exec_module": "exec_module",
+                      "create_module": "create_module", "_find_and_load": "find_and_load",
+                      "_find_and_load_unlocked": "find_and_load_unlocked", "_load_unlocked": "load_unlocked",
+                      "worker_main": "worker_main", "watch_parent": "watch_parent"}
+        result["fatal_operation"] = operations.get(operation, "unavailable")
+    target = re.search(r"while importing (_ctypes|_socket|_ssl|_hashlib|_struct|zlib)\b|"
+                       r"no module named ['\"](_ctypes|_socket|_ssl|_hashlib|_struct|zlib)['\"]", line)
+    if target:
+        result["fatal_target"] = target.group(1) or target.group(2)
+        if probe_target in _PROBE_TARGETS:
+            result["fatal_probe_correlation"] = "same_target" if result["fatal_target"] == probe_target else "different_target"
+    result["fatal_extension_cause"] = _extension_load_cause(line)
+    code = re.search(r"\[winerror (2|3|5|32|80|126|127|193|577|1114|14000|14001)\]|"
+                     r"dll load failed with error code (2|3|5|32|80|126|127|193|577|1114|14000|14001)\b", line)
+    if code:
+        result["fatal_winerror"] = code.group(1) or code.group(2)
+    return result
+
+
 def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str) -> dict[str, object]:
     """Return only allowlisted labels/counts; never return worker output or paths."""
     if not isinstance(stderr, bytes) or not isinstance(stdout, bytes):
@@ -230,7 +291,8 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
     bootstrap_site, bootstrap_missing = _bootstrap_context(sample)
     bootstrap_reason, bootstrap_target, bootstrap_importer_line = _bootstrap_import_diagnosis(sample)
     probe_target, probe_reason = _bootstrap_probe_error(sample)
-    return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
+    return {**_fatal_bootstrap_trace(sample, len(stderr) >= _MAX_CAPTURE, probe_target),
+            "phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
             "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
             "bootstrap_module": bootstrap_module, "bootstrap_error": bootstrap_error,

@@ -143,3 +143,35 @@ def test_importer_diagnosis_rejects_unknown_lines_and_non_importer_frames():
     assert result["bootstrap_importer_line"] == result["bootstrap_target"] == "unavailable"
     result = classify_lpac_boot(b'File "private.py", line 27\nImportError: cannot import name x', b"", 1, "exit")
     assert result["bootstrap_reason"] == result["bootstrap_importer_line"] == "unavailable"
+
+
+def test_fatal_trace_does_not_treat_caught_optional_import_as_fatal():
+    trace = (b"OMNIX_LPAC_IMPORTER_ERROR:_ctypes:dll_load\n"
+             b"[PYI-123:ERROR] Failed to execute script 'private' due to unhandled exception!\n"
+             b"Traceback (most recent call last):\n"
+             b'  File "C:\\private\\guardian_isolated_worker.py", line 8, in worker_main\n'
+             b"ValueError: private source\n")
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["bootstrap_probe_target"] == "_ctypes"
+    assert result["fatal_traceback"] == "unhandled"
+    assert result["fatal_error"] == "valueerror"
+    assert result["fatal_site"] == "guardian_worker"
+    assert result["fatal_target"] == result["fatal_probe_correlation"] == "unavailable"
+    assert "private" not in str(result)
+
+
+def test_fatal_trace_uses_last_chained_traceback_and_correlates_only_named_target():
+    trace = (b"OMNIX_LPAC_IMPORTER_ERROR:_ctypes:dll_load\n"
+             b"Traceback (most recent call last):\nImportError: DLL load failed while importing _ctypes: Access is denied.\n"
+             b"The above exception was the direct cause of the following exception:\n"
+             b"Traceback (most recent call last):\n"
+             b'  File "private/process_identity.py", line 4, in <module>\n'
+             b"ImportError: DLL load failed while importing _socket: [WinError 126] private\n")
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["fatal_traceback"] == "unconfirmed"
+    assert result["fatal_site"] == "process_identity"
+    assert result["fatal_target"] == "_socket" and result["fatal_winerror"] == "126"
+    assert result["fatal_probe_correlation"] == "different_target"
+    assert "private" not in str(result)
+    limited = classify_lpac_boot(trace + b"x" * 4096, b"", 1, "exit")
+    assert limited["fatal_traceback"] == "at_limit" and limited["fatal_target"] == "unavailable"

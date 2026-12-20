@@ -237,6 +237,20 @@ def check_protected_workers(destination: Path, environment: dict[str, str]) -> s
 def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
     """Project fixed labels from bounded diagnostic JSON, never raw worker output."""
     allowed = {
+        "fatal_traceback": {"absent", "at_limit", "unhandled", "unconfirmed"},
+        "fatal_error": {"importerror", "modulenotfounderror", "permissionerror", "oserror", "filenotfounderror",
+                        "runtimeerror", "valueerror", "systemerror", "keyerror", "attributeerror", "typeerror",
+                        "indexerror", "nameerror", "unboundlocalerror", "assertionerror", "recursionerror",
+                        "eoferror", "unicodedecodeerror", "unicodeencodeerror", "syntaxerror", "memoryerror", "unavailable"},
+        "fatal_site": {"archive", "importer", "ctypes_hook", "boot_script", "backend_entry", "provider_worker",
+                       "guardian_worker", "parent_watch", "process_identity", "importlib_bootstrap", "importlib_external", "other", "unavailable"},
+        "fatal_operation": {"module", "install", "exec_module", "create_module", "find_and_load", "find_and_load_unlocked",
+                            "load_unlocked", "worker_main", "watch_parent", "unavailable"},
+        "fatal_target": {"_ctypes", "_socket", "_ssl", "_hashlib", "_struct", "zlib", "unavailable"},
+        "fatal_extension_cause": {"access_denied", "module_not_found", "procedure_not_found", "dll_initialisation_failed",
+                                  "bad_image_format", "unclassified", "unavailable"},
+        "fatal_winerror": {"2", "3", "5", "32", "80", "126", "127", "193", "577", "1114", "14000", "14001", "unavailable"},
+        "fatal_probe_correlation": {"same_target", "different_target", "unavailable"},
         "stage": {"bootloader", "pre_protocol", "worker_protocol", "unexpected_stdout"},
         "stderr_category": {"python_runtime_load", "bundle_or_archive", "python_import", "access_denied",
                             "dependency_load", "pyinstaller_bootloader", "unclassified"},

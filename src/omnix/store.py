@@ -19,6 +19,15 @@ from .usage_evidence import USAGE_EVIDENCE_INDEXES, unreported_usage_tasks
 
 _DB_LOCKS: dict[str, threading.RLock] = {}
 _DB_LOCKS_GUARD = threading.Lock()
+_VERIFIED_SCHEMA_CATALOGS: dict[str, tuple] = {}
+
+
+def _schema_catalog(db: sqlite3.Connection) -> tuple:
+    """Capture the complete schema so external DDL invalidates the fast path."""
+    return tuple(tuple(row) for row in db.execute(
+        "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"))
+
+
 _LEARNING_SECRET_MARKERS = re.compile(
     r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})"
 )
@@ -146,32 +155,42 @@ class Store:
         with self._lock:
             self.db.row_factory = sqlite3.Row
             self.db.execute("PRAGMA foreign_keys=ON")
+            catalog = _schema_catalog(self.db)
+            with _DB_LOCKS_GUARD:
+                verified_catalog = _VERIFIED_SCHEMA_CATALOGS.get(key)
+            if verified_catalog == catalog:
+                # Keep the data backfill even when the schema is unchanged.
+                # Another connection may have added a legacy Workforce row.
+                for row in self.db.execute("SELECT id,name,definition_json,created FROM workforce").fetchall():
+                    self._insert_workforce_version(row["id"], row["name"], row["definition_json"], row["created"])
+                self.db.commit()
+                return
             # Preserve a consistent pre-migration copy of existing user data.
             # Never overwrite an earlier backup; rollback uses the documented
             # restore-to-new-path procedure rather than replacing a live DB.
-            has_existing = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
-            has_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_budgets'").fetchone()
-            has_token_budget = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='token_budgets'").fetchone()
-            has_workforce = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce'").fetchone()
-            has_workforce_versions = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_versions'").fetchone()
+            tables = {name: sql for kind, name, _table, sql in catalog if kind == "table"}
+            has_existing = bool(tables)
+            has_budget = "request_budgets" in tables
+            has_token_budget = "token_budgets" in tables
+            has_workforce = "workforce" in tables
+            has_workforce_versions = "workforce_versions" in tables
             has_workforce_proposal_column = bool(has_workforce_versions and any(row["name"] == "learning_proposal_id" for row in self.db.execute("PRAGMA table_info(workforce_versions)")))
-            has_connections = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_connections'").fetchone()
-            has_task_learning = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_learning'").fetchone()
-            has_workforce_improvement_proposals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
-            proposal_schema = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='workforce_improvement_proposals'").fetchone()
-            has_low_rating_proposal_signal = bool(proposal_schema and "low_user_ratings" in proposal_schema["sql"])
-            has_goals = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone()
+            has_connections = "custom_connections" in tables
+            has_task_learning = "task_learning" in tables
+            has_workforce_improvement_proposals = "workforce_improvement_proposals" in tables
+            has_low_rating_proposal_signal = "low_user_ratings" in (tables.get("workforce_improvement_proposals") or "")
+            has_goals = "goals" in tables
             has_goal_workforce_binding = bool(has_goals and {row["name"] for row in self.db.execute("PRAGMA table_info(goals)")} >= {"workforce_id", "workforce_revision"})
-            has_session_queue = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_message_queue'").fetchone()
+            has_session_queue = "session_message_queue" in tables
             has_queue_dispatch_state = bool(has_session_queue and any(row["name"] == "dispatch_state" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
             has_queue_attachment = bool(has_session_queue and any(row["name"] == "attachment_json" for row in self.db.execute("PRAGMA table_info(session_message_queue)")))
-            has_security_assessments = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessments'").fetchone())
-            has_security_findings = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_findings'").fetchone())
-            has_security_events = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_assessment_events'").fetchone())
-            has_custom_instructions = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_instruction_versions'").fetchone())
+            has_security_assessments = "security_assessments" in tables
+            has_security_findings = "security_assessment_findings" in tables
+            has_security_events = "security_assessment_events" in tables
+            has_custom_instructions = "custom_instruction_versions" in tables
             has_goal_paid_authorized = bool(has_goals and any(row["name"] == "paid_authorized" for row in self.db.execute("PRAGMA table_info(goals)")))
-            has_job_priority = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone() and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
-            existing_indexes = {row["name"] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            has_job_priority = bool("jobs" in tables and any(row["name"] == "priority" for row in self.db.execute("PRAGMA table_info(jobs)")))
+            existing_indexes = {name for kind, name, _table, _sql in catalog if kind == "index"}
             has_usage_evidence_indexes = USAGE_EVIDENCE_INDEXES.keys() <= existing_indexes
             if has_existing and (not has_usage_evidence_indexes or not has_custom_instructions or not has_budget or not has_token_budget or not has_workforce or not has_workforce_versions or not has_workforce_proposal_column or not has_connections or not has_task_learning or not has_workforce_improvement_proposals or (has_workforce_improvement_proposals and not has_low_rating_proposal_signal) or not has_goals or not has_goal_paid_authorized or not has_goal_workforce_binding or not has_job_priority or not has_session_queue or not has_queue_dispatch_state or not has_queue_attachment or not has_security_assessments or not has_security_findings or not has_security_events):
                 backup_path = self.path.with_name(self.path.name + '.pre-request-budget-' + uuid.uuid4().hex + '.bak')
@@ -272,6 +291,11 @@ class Store:
             for row in self.db.execute("SELECT id,name,definition_json,created FROM workforce").fetchall():
                 self._insert_workforce_version(row["id"], row["name"], row["definition_json"], row["created"])
             self.db.commit()
+            verified_catalog = _schema_catalog(self.db)
+            with _DB_LOCKS_GUARD:
+                if key not in _VERIFIED_SCHEMA_CATALOGS and len(_VERIFIED_SCHEMA_CATALOGS) >= 128:
+                    _VERIFIED_SCHEMA_CATALOGS.pop(next(iter(_VERIFIED_SCHEMA_CATALOGS)))
+                _VERIFIED_SCHEMA_CATALOGS[key] = verified_catalog
 
     def _public_goal(self, row: sqlite3.Row | dict) -> dict:
         value = dict(row)

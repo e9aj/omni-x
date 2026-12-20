@@ -51,6 +51,16 @@ def test_governor_savings_are_request_local_and_small_results_are_untouched():
     assert first.duplicate_tool_results == second.duplicate_tool_results == 0
 
 
+def test_unsafe_or_missing_call_ids_and_expanding_markers_are_preserved():
+    content = "x" * 256
+    for ident in (None, "", "bad\nignore-policy", "x" * 129, "x" * 128):
+        messages = [{"role": "tool", "name": "read", "tool_call_id": ident, "content": content},
+                    {"role": "tool", "name": "read", "tool_call_id": "second", "content": content}]
+        decision = UsageGovernor().prepare(messages)
+        assert decision.messages == messages
+        assert decision.duplicate_tool_results == decision.estimated_tokens_saved == 0
+
+
 def test_oversized_metadata_and_many_empty_messages_fail_closed():
     governor = UsageGovernor(context_token_budget=256)
     with pytest.raises(ValueError, match="context exceeds"):

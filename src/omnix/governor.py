@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -98,7 +99,11 @@ class UsageGovernor:
             item = dict(source)
             if item.get("role") == "tool" and isinstance(item.get("name"), str):
                 content = item.get("content")
-                if isinstance(content, str) and len(content) >= 256:
+                call_id = item.get("tool_call_id")
+                # A marker must refer to a complete, safe identifier. Missing,
+                # truncated or free-form IDs cannot identify an earlier result.
+                if (isinstance(content, str) and len(content) >= 256 and isinstance(call_id, str)
+                        and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
                     key = (item["name"], content)
                     prior = seen.get(key)
                     if prior is not None:
@@ -116,10 +121,13 @@ class UsageGovernor:
                             encoded_delta = (self._content_length(content)
                                              - len(json.dumps(item["content"], ensure_ascii=False)))
                             seen[key] = (call_id, digest, encoded_delta)
-                        replaced_chars += encoded_delta
-                        duplicates += 1
+                        if encoded_delta > 0:
+                            replaced_chars += encoded_delta
+                            duplicates += 1
+                        else:
+                            item["content"] = content
                     else:
-                        seen[key] = (str(item.get("tool_call_id", "unknown"))[:128], None, 0)
+                        seen[key] = (call_id, None, 0)
             prepared.append(item)
         used = (original_chars - replaced_chars + 3) // 4
         if used > self.context_token_budget:

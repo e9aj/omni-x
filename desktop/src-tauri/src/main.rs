@@ -6,6 +6,7 @@ mod workspace_profile_export;
 mod unsent_draft_export;
 mod migration_markdown_export;
 mod meeting_json_export;
+mod update_rollback_export;
 #[cfg(windows)]
 mod startup_io;
 #[cfg(windows)]
@@ -4423,6 +4424,7 @@ fn main() {
             workspace_profile_export::save_workspace_profile_export,
             migration_markdown_export::save_reviewed_migration_markdown,
             meeting_json_export::save_reviewed_meeting_json,
+        update_rollback_export::save_update_rollback_worksheet,
             unsent_draft_export::save_unsent_chat_draft,
             local_resource_metrics,
             frontend_ready,

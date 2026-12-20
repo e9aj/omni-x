@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { VerifiedUpdateRecord } from "./update-review-comparison";
 import { requireRollbackCandidate, rollbackReviewRecord, type RollbackChecks } from "./update-rollback-review";
 
@@ -9,16 +10,19 @@ export default function UpdateRollbackReview({ reference, candidate, installedVe
   // The parent keys this component by both verified records and installed version.
   const [checks, setChecks] = useState<RollbackChecks>({ release: false, recovery: false, compatibility: false });
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const record = plan && rollbackReviewRecord(plan, checks);
   if (!plan) return null;
-  function exportReview() {
-    if (!record) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: "application/json;charset=utf-8" }));
+  async function exportReview() {
+    if (!record || saving.current) return;
+    saving.current = true; setBusy(true); setNotice("");
     try {
-      const link = document.createElement("a");
-      link.href = url; link.download = "omnix-offline-rollback-review.json"; link.click();
-      setNotice("Unsigned review worksheet prepared locally. It does not authorise installation.");
-    } finally { URL.revokeObjectURL(url); }
+      const saved = await invoke<boolean>("save_update_rollback_worksheet", { json: JSON.stringify(record, null, 2) });
+      setNotice(saved ? "Unsigned worksheet saved as a new local file. No installation was authorised." : "Save cancelled.");
+    } catch {
+      setNotice("The worksheet could not be confirmed saved. Check the selected destination before retrying.");
+    } finally { saving.current = false; setBusy(false); }
   }
   return <section className="candidate" aria-label="Local rollback review">
     <h4>Review an older signed version</h4>
@@ -30,12 +34,12 @@ export default function UpdateRollbackReview({ reference, candidate, installedVe
     {([ ["release", "I independently checked release policy, signing-key ownership and revocation."],
       ["recovery", "I reviewed a usable data backup and recovery plan."],
       ["compatibility", "I reviewed application and data compatibility for this downgrade."] ] as const).map(([field, label]) => <label key={field}>
-      <input type="checkbox" checked={checks[field]} onChange={event => {
+      <input type="checkbox" disabled={busy} checked={checks[field]} onChange={event => {
         const checked = event.target.checked;
         setChecks(current => ({ ...current, [field]: checked })); setNotice("");
       }} /> {label}
     </label>)}
-    <button type="button" disabled={!record} onClick={exportReview}>Export unsigned review worksheet</button>
+    <button type="button" disabled={!record || busy} onClick={() => void exportReview()}>Export unsigned review worksheet</button>
     {notice && <p role="status">{notice}</p>}
     <p className="muted">No files are installed, trust settings changed or rollback authorised here.</p>
   </section>;

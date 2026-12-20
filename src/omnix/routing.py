@@ -21,7 +21,7 @@ class Route:
 
 
 class Router:
-    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, model_health_lookup=None, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
+    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, model_health_lookup=None, model_health_batch=None, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
         self.settings = settings
         self.plan_usage_authorized = plan_usage_authorized is True
         self.plan_account_id = plan_account_id
@@ -30,6 +30,7 @@ class Router:
         self.failure_recorder = failure_recorder
         self.model_health_provider = model_health_provider or (lambda: {})
         self.model_health_lookup = model_health_lookup
+        self.model_health_batch = model_health_batch
         self.reserve_attempt = None
         self.reserve_tokens = None
         self.reserve_budget = None
@@ -41,6 +42,9 @@ class Router:
     def _health_for_models(self, models):
         """Read only relevant evidence for small sets, or one catalogue for large sets."""
         models = list(dict.fromkeys(models))
+        if self.model_health_batch is not None and 3 < len(models) <= 2001 and all(_valid_model_id(m) for m in models):
+            rows = self.model_health_batch(models)
+            return rows if isinstance(rows, dict) else {}
         if self.model_health_lookup is None or len(models) > 3 or not all(_valid_model_id(m) for m in models):
             health = self.model_health_provider()
             return health if isinstance(health, dict) else {}

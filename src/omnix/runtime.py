@@ -62,7 +62,8 @@ class AgentRuntime:
         try:
             self.router = Router(settings, self.store.provider_health, self.store.record_provider_health,
                                  self.store.record_provider_failure, self.store.model_health,
-                                 model_health_lookup=self.store.model_health)
+                                 model_health_lookup=self.store.model_health,
+                                 model_health_batch=getattr(self.store, "model_health_for", None))
         except TypeError:
             # Preserve the small Router seam used by embedders and tests written
             # against the original one-argument constructor.

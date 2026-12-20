@@ -1070,3 +1070,9 @@ Exact a87e686 passed frontend tests, type checking, production build, 33 Rust te
 Exact a87e686 passed 1,990 Python tests with 47 skipped, including provider-process tests. Its frontend tests, type checking and production build passed. Exact b8bbe89 passed frontend tests, type checking and build. Its full Python run is pending.
 
 Small route sets now use scoped evidence for initial and tool ranking as well as fresh checks before each attempt. Large sets retain a single catalogue read for ranking. Focused routing and zero-price tests passed.
+
+### 20 December 2026 — bounded model evidence batches
+
+Route ranking now queries only selected model records in a single indexed SQLite query for larger bounded sets. Small sets retain individual indexed reads and each tool attempt still rechecks its own current evidence. Focused routing, task binding and batch tests passed.
+
+The [synthetic benchmark](scripts/benchmark_routing_health_lookup.py) measured 37.913 ms for a full catalogue, 2.520 ms for individual reads and 1.622 ms for one batch selecting 500 of 20,000 models. Results matched across all methods. These local medians cover ten alternating samples and do not measure provider latency.

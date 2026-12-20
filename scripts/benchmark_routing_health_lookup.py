@@ -31,6 +31,25 @@ def main():
     print("20,000 synthetic models, five fresh checks per sample, 20 alternating samples")
     for label, values in samples.items():
         print(f"{label}: median {statistics.median(values):.3f} ms")
+    selected = [f"fixture-{i}" for i in range(0, 20_000, 40)]
+    def catalogue():
+        rows = store.model_health()
+        return {model: rows[model] for model in selected}
+    def individual():
+        return {model: store.model_health(model)[model] for model in selected}
+    def batch():
+        return store.model_health_for(selected)
+    assert catalogue() == individual() == batch()
+    samples = {"catalogue": [], "individual": [], "batch": []}
+    operations = [("catalogue", catalogue), ("individual", individual), ("batch", batch)]
+    for index in range(10):
+        for label, operation in operations if index % 2 == 0 else reversed(operations):
+            start = time.perf_counter()
+            operation()
+            samples[label].append((time.perf_counter() - start) * 1000)
+    print("500 selected of 20,000 synthetic models, 10 alternating samples")
+    for label, values in samples.items():
+        print(f"{label}: median {statistics.median(values):.3f} ms")
     store.db.close()
 
 

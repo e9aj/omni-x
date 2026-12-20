@@ -5515,6 +5515,18 @@ class Store:
         return {row["model"]: dict(row) for row in rows}
 
     @_locked
+    def model_health_for(self, models: list[str]) -> dict[str, dict[str, object]]:
+        """Read only requested model evidence in one indexed SQLite query."""
+        if (not isinstance(models, list) or len(models) > 2001 or
+                any(not isinstance(model, str) or not 0 < len(model) <= 200 for model in models)):
+            raise ValueError("invalid model evidence selection")
+        if not models:
+            return {}
+        rows = self.db.execute("SELECT * FROM model_health WHERE model IN "
+                               "(SELECT value FROM json_each(?))", (json.dumps(models),)).fetchall()
+        return {row["model"]: dict(row) for row in rows}
+
+    @_locked
     def record_model_tool_result(self, model: str, success: bool) -> None:
         """Promote only an actually executed tool result to tool evidence."""
         with self._lock:

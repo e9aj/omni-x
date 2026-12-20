@@ -2140,6 +2140,14 @@ class Handler(BaseHTTPRequestHandler):
             # TaskService is the server's authoritative persistence owner.
             task_service = getattr(self.server, "tasks", None)
             store = task_service.store if task_service is not None else self._store()
+            chat_options = {}
+            if body.get("instruction_selection") is not None:
+                from .custom_instructions import chat_instruction_context
+                try:
+                    chat_options["user_context"] = chat_instruction_context(store, body["instruction_selection"])
+                except ValueError:
+                    self._json(409, {"error": "Selected instructions changed or are invalid. Review them again before sending."})
+                    return
             approver = (lambda action, deadline=None: self.server.approvals.request(action, cancel_event=cancel, deadline=deadline)) if hasattr(self.server, "approvals") else (lambda _: False)
             # OMNI-X is the sole desktop execution authority. Legacy Hermes
             # settings are migrated to the native runtime by configuration
@@ -2177,9 +2185,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.state.stream_events.append(status[:120])
 
             if stream_id:
-                answer, result_session = runtime.run(prompt, session_id, on_delta=on_delta, on_event=on_event)
+                answer, result_session = runtime.run(prompt, session_id, on_delta=on_delta, on_event=on_event, **chat_options)
             else:
-                answer, result_session = runtime.run(prompt, session_id)
+                answer, result_session = runtime.run(prompt, session_id, **chat_options)
             task_id = getattr(runtime, "last_task_id", None)
             usage = []
             tool_events = []

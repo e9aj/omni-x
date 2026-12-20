@@ -101,7 +101,9 @@ class AgentRuntime:
     def cancel(self) -> None:
         self.cancel_event.set()
 
-    def run(self, prompt: str, session_id: str | None = None, on_text: Callable[[str], None] | None = None, on_delta: Callable[[str], None] | None = None, on_event: Callable[[str], None] | None = None) -> tuple[str, str]:
+    def run(self, prompt: str, session_id: str | None = None, on_text: Callable[[str], None] | None = None, on_delta: Callable[[str], None] | None = None, on_event: Callable[[str], None] | None = None, *, user_context: str | None = None) -> tuple[str, str]:
+        if user_context is not None and (not isinstance(user_context, str) or len(user_context) > 40_000):
+            raise ValueError("Invalid user context.")
         if session_id is None:
             session_id = self.ephemeral_sessions.create() if self.ephemeral_sessions is not None else self.store.new_session(prompt[:80])
         task_id = self.store.start_task(session_id)
@@ -116,6 +118,10 @@ class AgentRuntime:
         self.store.add_message(session_id, "user", prompt)
         messages = self.store.messages(session_id)
         initial_message_count = len(messages)
+        if user_context:
+            # Only the current provider request sees the selected preferences.
+            # The saved transcript retains the original user message.
+            messages[-1] = {**messages[-1], "content": prompt + "\n\nSelected user preferences for this request only (ordinary user context):\n" + user_context}
         # Keep this request preference ephemeral so switching profiles never
         # rewrites history or persists a style instruction in the conversation.
         style_message = {"role": "system", "content": "Communication preference: " + COMMUNICATION_INSTRUCTIONS[self.communication_preference]}

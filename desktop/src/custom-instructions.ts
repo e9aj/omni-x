@@ -1,6 +1,18 @@
 export const instructionLevels = ["Global", "Workspace", "Project", "Team", "Agent", "Task"] as const;
 export type InstructionEntry = { level: string; scope: string[]; revision: number; content: string; content_sha256: string };
 export type InstructionResolution = { scope: string[]; entries: InstructionEntry[]; resolution_sha256: string; draft: string };
+export type ChatInstructionSelection = { scope: string[]; resolution_sha256: string };
+
+export function chatInstructionSelection(result: InstructionResolution, scope: string[]): ChatInstructionSelection {
+  if (!sameInstructionScope(result.scope, scope) || !/^[a-f0-9]{64}$/.test(result.resolution_sha256) ||
+      typeof result.draft !== "string" || !result.draft || !Array.isArray(result.entries) ||
+      result.entries.length !== scope.length + 1 || result.entries.some((entry, index) =>
+        !sameInstructionScope(entry.scope, scope.slice(0, index)) || entry.level !== instructionLevels[index].toLowerCase() ||
+        typeof entry.content !== "string" || !Number.isInteger(entry.revision) || entry.revision < 0)) {
+    throw new Error("No valid saved preferences were returned for this scope.");
+  }
+  return { scope: [...scope], resolution_sha256: result.resolution_sha256 };
+}
 export type InstructionVersion = { revision: number; content: string; content_sha256: string; restored_from: number | null; created: number };
 export type InstructionEdit = { scope: string[]; expected_revision: number; content: string; restored_from: number | null; review_sha256: string };
 export type InstructionHistory = { scope: string[]; versions: InstructionVersion[]; next_before: number | null };

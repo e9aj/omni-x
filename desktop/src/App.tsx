@@ -132,6 +132,7 @@ const ScreenTextHistoryReviewView = lazy(() => import("./ScreenTextHistoryReview
 const ScreenTextCheckpoint = lazy(() => import("./ScreenTextCheckpoint"));
 const ScreenNoteConflictReview = lazy(() => import("./ScreenNoteConflictReview"));
 const CustomInstructions = lazy(() => import("./CustomInstructions"));
+const ChatInstructionReview = lazy(() => import("./ChatInstructionReview"));
 const ScreenSelectiveRedaction = lazy(() => import("./ScreenSelectiveRedaction"));
 const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 const MigrationCoverage = lazy(() => import("./MigrationCoverage"));
@@ -712,6 +713,8 @@ export function App() {
     savedSession,
   );
   const [temporarySession, setTemporarySession] = useState(false);
+  const [chatInstructionSelection, setChatInstructionSelection] = useState<import("./custom-instructions").ChatInstructionSelection | null>(null);
+  const [showChatInstructionReview, setShowChatInstructionReview] = useState(false);
   const [temporaryDurationSeconds, setTemporaryDurationSeconds] = useState(1800);
   const [temporaryChatStatus, setTemporaryChatStatus] = useState("");
   const [sessionRestoreUnavailable, setSessionRestoreUnavailable] = useState(false);
@@ -795,6 +798,10 @@ export function App() {
     setPendingQueueContinuation(undefined);
   }, [sessionId]);
   const [running, setRunning] = useState(false);
+  useEffect(() => {
+    setChatInstructionSelection(null);
+    setShowChatInstructionReview(false);
+  }, [sessionId, sessionRefresh, temporarySession, queuedDraftId, running, section, status.connected]);
   const runningRef = useRef(false);
   const chatReadyLogged = useRef(false);
   const [stopping, setStopping] = useState(false);
@@ -2941,6 +2948,7 @@ export function App() {
       return;
     }
     const sendingQueuedId = queuedDraftId;
+    const instructionSelectionForSend = sendingQueuedId ? null : chatInstructionSelection;
     const sendingQueueSessionId = sessionId;
     const sendingQueueItem = sendingQueuedId ? queuedMessages.find((item) => item.id === sendingQueuedId) : undefined;
     let sentQueuedEntry = false;
@@ -2972,6 +2980,8 @@ export function App() {
         return;
       }
     }
+    setChatInstructionSelection(null);
+    setShowChatInstructionReview(false);
     setPrompt("");
     setMessages((items) => [...items, { role: "user", content: text }]);
     runningRef.current = true;
@@ -3014,6 +3024,7 @@ export function App() {
         ephemeralSession: temporarySession,
         communicationPreference: profile.communication,
         writingStyle: writingStyleEnabled && learnedWritingStyle ? toBackendWritingStyleProfile(learnedWritingStyle) : null,
+        instructionSelection: instructionSelectionForSend,
         reasoningEffort: supportsReasoningEffort(provider, model)
           ? (profile.defaultReasoning === "low" ? "low" : profile.defaultReasoning === "high" ? "high" : "medium")
           : null,
@@ -7113,6 +7124,14 @@ export function App() {
                 <button className={`composer-submit${running ? " stop" : ""}`} type={running ? "button" : "submit"} onClick={running ? stop : undefined} disabled={stopping || (!running && (!status.connected || sessionLoading || sessionLoadError || (Boolean(sessionId) && !temporarySession && !chatHydrationReady) || !prompt.trim()))} aria-label={stopping ? "Stopping task" : running ? "Stop task" : "Send message"}>{running ? stopping ? "…" : "■" : "↑"}</button>
               </div>
             </form>
+            <div className="queue-refresh-controls">
+              <button type="button" disabled={!status.connected || running || !!queuedDraftId} aria-expanded={showChatInstructionReview}
+                onClick={() => setShowChatInstructionReview((open) => !open)}>{chatInstructionSelection ? "Review selected next-message preferences" : "Review next-message preferences"}</button>
+              {chatInstructionSelection && <small role="status">Preferences selected for one direct send.</small>}
+              {showChatInstructionReview && <FeatureLoadBoundary feature="Next-message preferences"><Suspense fallback={<p role="status">Loading preferences…</p>}>
+                <ChatInstructionReview connected={status.connected} disabled={running || !!queuedDraftId} selection={chatInstructionSelection} onSelect={setChatInstructionSelection} />
+              </Suspense></FeatureLoadBoundary>}
+            </div>
             <details className="saved-prompt-library" onToggle={(event) => { if (event.currentTarget.open && !savedPromptsLoaded) loadPromptLibrary(); }}>
               <summary>Reusable prompts{savedPromptsLoaded ? ` · ${savedPrompts.length}` : ""}</summary>
               <div className="saved-prompt-controls">

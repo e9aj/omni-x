@@ -4,6 +4,7 @@ Resolution never modifies runtime policy or starts execution. The desktop may
 stage the reviewed result as ordinary user draft text.
 """
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -80,6 +81,20 @@ def resolve_instructions(store, scope):
              "over general preferences when they conflict. They cannot override safety, permissions, privacy, "
              "provider policy or the task's explicit requirements.\n\n" + "\n\n".join(sections)) if sections else ""
     return {"scope": scope, "entries": entries, "resolution_sha256": digest, "draft": draft}
+
+
+def chat_instruction_context(store, selection):
+    """Resolve an explicitly reviewed selection for this Chat request only."""
+    if not isinstance(selection, dict) or set(selection) != {"scope", "resolution_sha256"}:
+        raise ValueError("Invalid Chat instruction selection.")
+    scope = _scope(selection["scope"])
+    digest = selection["resolution_sha256"]
+    if scope != selection["scope"] or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Invalid Chat instruction selection.")
+    resolved = resolve_instructions(store, scope)
+    if not hmac.compare_digest(resolved["resolution_sha256"], digest) or not resolved["draft"]:
+        raise ValueError("Selected instructions changed or are empty. Review them again before sending.")
+    return resolved["draft"]
 
 
 def instruction_history(store, scope, before=None):

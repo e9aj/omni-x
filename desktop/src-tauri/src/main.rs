@@ -1236,6 +1236,7 @@ async fn backend_chat(
     plan_account_id: Option<String>,
     communication_preference: Option<String>,
     writing_style: Option<Value>,
+    instruction_selection: Option<Value>,
     reasoning_effort: Option<String>,
     ephemeral_session: bool,
     app: AppHandle,
@@ -1248,6 +1249,20 @@ async fn backend_chat(
     }
     if writing_style.as_ref().is_some_and(|value| !valid_writing_style(value)) {
         return Err("writing style profile contains unsupported values".into());
+    }
+    if let Some(value) = instruction_selection.as_ref() {
+        let valid = value.as_object().is_some_and(|object| {
+            object.len() == 2 && object.get("scope").and_then(Value::as_array).is_some_and(|scope| {
+                scope.len() <= 5 && scope.iter().all(|part| part.as_str().is_some_and(|name| {
+                    !name.is_empty() && name.len() <= 80 && name.trim() == name && name.bytes().all(|byte|
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_. -".contains(&byte))
+                }))
+            }) && object.get("resolution_sha256").and_then(Value::as_str).is_some_and(|digest|
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))
+        });
+        if !valid {
+            return Err("invalid instruction selection".into());
+        }
     }
     if reasoning_effort.as_deref().is_some_and(|value| !matches!(value, "low" | "medium" | "high")) {
         return Err("reasoning effort must be low, medium or high".into());
@@ -1263,6 +1278,7 @@ async fn backend_chat(
                         "plan_usage_confirmed": plan_usage_confirmed, "plan_account_id": plan_account_id,
                         "communication_preference": communication_preference,
                         "writing_style": writing_style,
+                        "instruction_selection": instruction_selection,
                         "reasoning_effort": reasoning_effort,
                         "ephemeral_session": ephemeral_session}),
             ),

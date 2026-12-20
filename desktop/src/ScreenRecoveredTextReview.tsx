@@ -63,7 +63,8 @@ export default function ScreenRecoveredTextReview({ checkpoint, revision, curren
       <button type="button" disabled={disabled || !consent} onClick={stage}>Open reviewed recovery in Studio</button>
       <button type="button" disabled={disabled} onClick={() => { setReview(null); setConsent(false); }}>Discard handoff preview</button>
     </section>}
-    <ScreenCheckpointComparison baseline={draft.text} current={currentText} disabled={disabled} onStage={onStage} />
+    <ScreenCheckpointComparison baseline={draft.text} current={currentText} disabled={disabled} onStage={onStage}
+      onApply={text => { typing.current = false; edit(text); setNotice("Selected current changes applied to this recovered draft only. Earlier text remains in temporary history."); }} />
     <button type="button" disabled={disabled} onClick={onClear}>Clear recovered text and temporary revisions</button>
     {notice && <p role="status">{notice}</p>}
   </section>;

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { compareScreenText, screenComparisonMatches, type ScreenTextComparison, type ScreenTextSelection } from "./screen-text-comparison";
 import { confirmCheckpointChanges, prepareCheckpointChanges } from "./screen-checkpoint-comparison";
+import ScreenRecoveredMergeReview from "./ScreenRecoveredMergeReview";
 
 const PAGE_SIZE = 15;
 
-export default function ScreenCheckpointComparison({ baseline, current, disabled, onStage }: {
-  baseline: string; current: string; disabled: boolean; onStage: (content: string, title: string) => boolean;
+export default function ScreenCheckpointComparison({ baseline, current, disabled, onStage, onApply }: {
+  baseline: string; current: string; disabled: boolean; onStage: (content: string, title: string) => boolean; onApply: (text: string) => void;
 }) {
   const [comparison, setComparison] = useState<ScreenTextComparison | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -63,6 +64,7 @@ export default function ScreenCheckpointComparison({ baseline, current, disabled
         </>}
       </>}
     </fieldset>
+    <ScreenRecoveredMergeReview baseline={baseline} current={current} disabled={disabled} onApply={onApply} />
     {notice && <p role="status">{notice}</p>}
   </details>;
 }

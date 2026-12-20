@@ -1334,3 +1334,11 @@ The [native load comparison](scripts/check_lpac_pyinstaller_native_load.py) repr
 Goal allowance approval now binds settled task evidence and displays outcome counts. Guardian retest comparisons can prepare a revalidated metadata-only local task draft. Migration coverage can be saved through a native create-only dialog. Screen region redaction exports a verified new PNG. Offline recovery is deferred from the initial bundle. The paired build reduced initial JavaScript by 251 bytes (179 compressed), with no measured startup latency claim.
 
 Fresh-profile input samples at 4d866c8 were 1247, 1182 and 1233 ms. Reused-profile samples were 1221, 1196 and 1226 ms. A separate cold probe took 6481 ms, including 6010 ms in the hidden builder. OS caches and runner load were uncontrolled. The three-second OS-cold target remains unverified.
+
+### 20 December 2026 - additional functional checkpoints
+
+The Goal allowance review binds settled task content even when timestamps are unchanged. AI Migration excludes hidden message and content flags before preview, review and create-only import. Screen comparisons filter by text and change type while retaining canonical selections. Focused tests passed, including 15 Goal tests and 45 conversation migration tests. Screen comparison tests, TypeScript checks and the frontend production build passed.
+
+Provider inference now checks paid-use admission at the direct client boundary. ChatGPT plan use requires request-scoped authorisation through the owned worker. The OpenRouter free Nemotron Ultra route is blocked for ordinary workspace inference because its published terms prohibit personal and confidential data. Catalogue review remains available. No live inference or spending was performed.
+
+[2e31f82 Security](https://github.com/e9aj/omni-x/actions/runs/50678103670) passed. [CI](https://github.com/e9aj/omni-x/actions/runs/50678103656) and [Windows](https://github.com/e9aj/omni-x/actions/runs/50678103652) were still running at this checkpoint. The new code requires exact-head hosted validation.

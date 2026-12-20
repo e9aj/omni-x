@@ -219,7 +219,7 @@ _CREDENTIAL_UNSET = object()
 
 
 class ModelClient:
-    def __init__(self, settings: Settings, *, plan_account_id: str | None = None,
+    def __init__(self, settings: Settings, *, plan_account_id: str | None = None, plan_usage_authorized: bool = False,
                  credential_override: str | None | object = _CREDENTIAL_UNSET):
         if settings.provider not in PROVIDERS:
             raise ProviderError(f"Unknown provider '{settings.provider}'. Supported: {', '.join(PROVIDERS)}")
@@ -245,6 +245,7 @@ class ModelClient:
         if self.provider.name == "nvidia" and settings.model != NVIDIA_NEMOTRON_MODEL:
             raise ProviderError("NVIDIA inference is limited to the reviewed Nemotron 3 Ultra model")
         self.plan_account_id = plan_account_id
+        self.plan_usage_authorized = plan_usage_authorized is True
         # Provider credentials must not follow a user-supplied endpoint to a
         # different origin. OmniRoute is an explicitly configured gateway with
         # its own credential; direct providers use their canonical origin.
@@ -269,6 +270,8 @@ class ModelClient:
             raise ProviderError("NVIDIA hosted inference is disabled until account pricing and enforceable budget admission are verified")
         if restricted_hosted_model(self.provider.name, self.settings.model):
             raise ProviderError("This hosted model is disabled because its terms prohibit personal or confidential data")
+        if self.provider.kind == "chatgpt" and (self.settings.mode == "FREE" or not self.plan_usage_authorized):
+            raise ProviderError("ChatGPT plan inference requires request-level financial authorisation and is blocked in Strict Free mode")
         if self.provider.name == "nemotron-local" and self.settings.mode == "FREE":
             raise ProviderError("Strict Free mode blocks local Nemotron because zero-cost eligibility is not verified")
         if self.provider.name == "nemotron-local" and self.settings.allow_paid is not True:

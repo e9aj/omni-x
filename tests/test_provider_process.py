@@ -116,14 +116,15 @@ def test_worker_protocol_emits_stream_and_result_without_external_access(monkeyp
 
 def test_worker_protocol_preserves_chatgpt_account_pin(monkeypatch):
     request = {"parent_pid": 123, "settings": asdict(Settings(provider="chatgpt", model="fixture", mode="SMART")),
-               "messages": [], "tools": [], "stream": False, "plan_account_id": "oaiapp_fixture", "credential": None}
+               "messages": [], "tools": [], "stream": False, "plan_account_id": "oaiapp_fixture", "plan_usage_authorized": True, "credential": None}
     stdin = type("Input", (), {"buffer": io.BytesIO(json.dumps(request).encode() + b"\n")})()
     stdout = io.StringIO()
     observed = []
 
     class FakeClient:
-        def __init__(self, _settings, *, plan_account_id=None, credential_override=None):
+        def __init__(self, _settings, *, plan_account_id=None, plan_usage_authorized=False, credential_override=None):
             observed.append(plan_account_id)
+            assert plan_usage_authorized is True
             assert credential_override is None
         def complete(self, *_args):
             return {"choices": [{"message": {"content": "fixture"}}]}
@@ -134,6 +135,14 @@ def test_worker_protocol_preserves_chatgpt_account_pin(monkeypatch):
     monkeypatch.setattr("sys.stdout", stdout)
     assert worker_main() == 0
     assert observed == ["oaiapp_fixture"]
+
+
+@pytest.mark.parametrize("mode,authorized", [("SMART", False), ("SMART", 1), ("FREE", True)])
+def test_chatgpt_plan_without_request_authorisation_never_starts_worker(monkeypatch, mode, authorized):
+    monkeypatch.setattr("omnix.provider_process.subprocess.Popen", lambda *_a, **_k: pytest.fail("worker started"))
+    with pytest.raises(ProviderError, match="request-level financial authorisation"):
+        execute_provider(Settings(provider="chatgpt", mode=mode, allow_paid=True), [], None, None,
+                         None, threading.Event(), plan_usage_authorized=authorized)
 
 
 def test_worker_protocol_rejects_invalid_input_without_echoing_it(monkeypatch):
@@ -304,7 +313,7 @@ def test_provider_worker_request_carries_only_the_pinned_chatgpt_account(monkeyp
     monkeypatch.setattr("omnix.provider_process.subprocess.Popen", FakeProcess)
     monkeypatch.setattr("omnix.provider_process.OwnedProcessJob", _FakeOwnedProcessJob)
     execute_provider(Settings(provider="chatgpt", model="fixture", mode="SMART"), [], None, None,
-                     None, threading.Event(), plan_account_id="oaiapp_fixture")
+                     None, threading.Event(), plan_account_id="oaiapp_fixture", plan_usage_authorized=True)
     assert json.loads(processes[0].stdin.sent)["plan_account_id"] == "oaiapp_fixture"
     with pytest.raises(ProviderError, match="account selection is invalid"):
         execute_provider(Settings(provider="omniroute"), [], None, None, None, threading.Event(),

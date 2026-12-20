@@ -43,7 +43,7 @@ def worker_main() -> int:
             raise ProviderError("ChatGPT account selection is invalid")
         if "credential" not in request:
             raise ProviderError("Provider request is invalid")
-        client = ModelClient(settings, plan_account_id=plan_account_id,
+        client = ModelClient(settings, plan_account_id=plan_account_id, plan_usage_authorized=request.get("plan_usage_authorized") is True,
                              credential_override=request["credential"])
         if request.get("stream"):
             result = client.stream(request["messages"], request.get("tools"), request.get("parameters"),

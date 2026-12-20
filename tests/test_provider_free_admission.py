@@ -28,6 +28,20 @@ def test_nemotron_free_endpoint_blocks_private_context_before_transport(monkeypa
         getattr(client, method)([{"role": "user", "content": "synthetic private context"}])
 
 
+@pytest.mark.parametrize("method", ["complete", "stream"])
+def test_direct_chatgpt_requires_request_authorisation(monkeypatch, method):
+    monkeypatch.setattr("omnix.chatgpt_plan.stream", lambda *_a, **_k: pytest.fail("plan inference sent"))
+    settings = Settings(provider="chatgpt", model="fixture", mode="SMART", allow_paid=True)
+    with pytest.raises(ProviderError, match="request-level financial authorisation"):
+        getattr(ModelClient(settings), method)([])
+    client = ModelClient(settings, plan_usage_authorized=True, plan_account_id="oaiapp_fixture")
+    monkeypatch.setattr("omnix.chatgpt_plan.stream", lambda *_a, **kwargs: kwargs)
+    assert getattr(client, method)([])["account_id"] == "oaiapp_fixture"
+    settings.mode = "FREE"
+    with pytest.raises(ProviderError, match="Strict Free"):
+        getattr(client, method)([])
+
+
 @pytest.mark.parametrize("provider,model,base", [
     ("openai", "gpt-test", ""),
     ("anthropic", "claude-test", ""),

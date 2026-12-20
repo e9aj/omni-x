@@ -80,7 +80,7 @@ def _stop_worker(process: subprocess.Popen) -> bool:
 
 def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                      parameters: dict[str, Any] | None, on_delta, cancel_event, *, deadline: float | None = None,
-                     plan_account_id: str | None = None) -> dict[str, Any]:
+                     plan_account_id: str | None = None, plan_usage_authorized: bool = False) -> dict[str, Any]:
     """Run network I/O in an owned child so cancellation can stop blocked reads."""
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Task cancelled")
@@ -90,6 +90,8 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
         provider = PROVIDERS.get(settings.provider)
         if provider is None:
             raise ProviderError("Provider route is invalid")
+        if provider.kind == "chatgpt" and (settings.mode == "FREE" or plan_usage_authorized is not True):
+            raise ProviderError("ChatGPT plan inference requires request-level financial authorisation and is blocked in Strict Free mode")
         try:
             credential = (None if provider.kind == "chatgpt" or provider.name == "nemotron-local" else
                           get_secret(provider.key_name) or os.environ.get(provider.key_name))
@@ -110,6 +112,7 @@ def execute_provider(settings: Settings, messages: list[dict[str, Any]], tools: 
                               "settings": core_settings, "messages": messages, "tools": tools,
                               "parameters": parameters, "stream": on_delta is not None,
                               "plan_account_id": plan_account_id,
+                              "plan_usage_authorized": plan_usage_authorized is True,
                               "credential": credential}, ensure_ascii=True).encode() + b"\n"
         timeout = max(1.0, float(settings.agent_execution_timeout_seconds))
     except (OSError, TypeError, ValueError) as exc:

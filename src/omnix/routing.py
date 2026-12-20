@@ -226,10 +226,11 @@ class Router:
                     provider_args = {"deadline": deadline}
                     if chatgpt_plan:
                         provider_args["plan_account_id"] = self.plan_account_id
+                        provider_args["plan_usage_authorized"] = self.plan_usage_authorized is True
                     result = execute_provider(selected_settings, messages, tools, parameters,
                                               emit if on_delta is not None else None, cancel_event, **provider_args)
                 else:
-                    client = (ModelClient(selected_settings, plan_account_id=self.plan_account_id)
+                    client = (ModelClient(selected_settings, plan_account_id=self.plan_account_id, plan_usage_authorized=True)
                               if chatgpt_plan else ModelClient(selected_settings))
                     if on_delta is not None:
                         result = client.stream(messages, tools, parameters, emit, None)

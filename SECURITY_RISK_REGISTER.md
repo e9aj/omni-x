@@ -826,3 +826,9 @@ P0-05 remains blocked. The 1ad1399 image trace establishes mapping followed by u
 P0-05 remains high risk and blocked. The [4d866c8 Windows run](https://github.com/e9aj/omni-x/actions/runs/50675984377) found that a manifest-removed diagnostic copy loaded inside LPAC while the original failed with access denied. The modified image has an invalidated signature and is never distributed. The actual provider and Guardian worker boundaries remain unproven. Production gates and signing admission remain disabled.
 
 P0-06 remains open. Three fresh-profile input samples were 1182-1247 ms and three reused-profile samples were 1196-1226 ms. A separate probe reached 6481 ms, including 6010 ms in hidden WebView creation. Profile freshness does not establish OS-cold conditions. The offline UI bundle split has no proven latency benefit.
+
+### 20 December 2026 - provider admission and migration privacy
+
+Direct provider calls now enforce paid-use admission, and ChatGPT plan requests require explicit request-level authorisation even at the owned worker boundary. The NVIDIA free Ultra route on OpenRouter is blocked for general inference because its [published endpoint terms](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free) prohibit personal and confidential information. Hidden migration messages are excluded before review and save. These controls have focused local regression coverage. No external inference was performed.
+
+P0-05 remains high risk until the actual packaged workers demonstrate all isolation boundaries. P0-06 remains open until comparable OS-cold measurements establish the startup target.

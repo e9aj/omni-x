@@ -736,3 +736,9 @@ Guardian duplicate checking uses exact reviewed fields under the existing SQLite
 High - [Windows run 50612409738](https://github.com/e9aj/omni-x/actions/runs/50612409738) failed production worker isolation. File error 2 indicates a missing fixture and cannot establish access denial. The corrected diagnostic uses the host staging root and tests native child creation without running the child. Network and credential boundaries still require independent proof. Restricted execution remains disabled.
 
 Local Nemotron thinking controls are omitted by default and bound to an explicitly reviewed local endpoint and model. Goal resume rechecks existing policy and allowance. Migration recovery creates a new note only. Trial line comparison uses bounded, locally held results and does not grant approval or alter instructions. No new dependency, credential or external call is introduced.
+
+### 20 December 2026 — queue and worker evidence
+
+Automatic Strict Free queue sends now recheck a digest of current route, permission and limit settings in the backend before execution. No credentials are included in the digest input. Manual send and existing provider and Guardian checks remain in force. Focused local rejection tests passed.
+
+High risk remains open for production Windows isolation. The isolated worker trace is hosted-only and uses fixed synthetic inputs. Restricted execution remains disabled pending actual packaged filesystem, network, process and credential boundary evidence. Startup resource observations are post-input process CPU and summed working sets, which may double-count shared pages.

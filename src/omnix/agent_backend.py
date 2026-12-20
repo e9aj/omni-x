@@ -21,6 +21,23 @@ from typing import Any, Callable
 
 from .hermes_bridge import extract_tool_calls
 from .optimize import compress_terminal_output
+
+
+def _router_option_names(complete, option_names):
+    """Resolve the router's supported options once per execution.
+
+    The legacy three-argument seam remains available when inspection or
+    binding fails. Provider exceptions are never interpreted as a reason to
+    replay a request.
+    """
+    try:
+        signature = inspect.signature(complete)
+        accepts_extra = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values())
+        names = {name for name in option_names if accepts_extra or name in signature.parameters}
+        signature.bind(None, None, None, **dict.fromkeys(names))
+        return names
+    except (TypeError, ValueError):
+        return None
 from .governor import UsageGovernor
 
 
@@ -81,6 +98,11 @@ class AgentExecutionBackend:
         saw_tool_result = False
         unresolved_tool_errors: set[bytes] = set()
         saw_assistant_turn = False
+        complete = self.router.complete
+        option_names = {"requires_tools", "cancel_event", "deadline", "parameters"}
+        if on_delta is not None:
+            option_names.add("on_delta")
+        router_options = _router_option_names(complete, option_names)
 
         for step in range(self.max_steps):
             if self.cancel_event.is_set():
@@ -114,16 +136,12 @@ class AgentExecutionBackend:
                 on_delta("")  # Start a new provisional provider turn.
                 options["on_delta"] = on_delta
             recorder = lambda r, u, latency: self.record_usage(task_id, r, u, latency)
-            try:
-                signature = inspect.signature(self.router.complete)
-                accepts_extra = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in signature.parameters.values())
-                supported = {key: value for key, value in options.items() if accepts_extra or key in signature.parameters}
-                signature.bind(messages, schemas, recorder, **supported)
-            except (TypeError, ValueError):
+            if router_options is None:
                 # Older embedders may provide the original three-argument seam.
-                response, route = self.router.complete(messages, schemas, recorder)
+                response, route = complete(messages, schemas, recorder)
             else:
-                response, route = self.router.complete(messages, schemas, recorder, **supported)
+                supported = {key: value for key, value in options.items() if key in router_options}
+                response, route = complete(messages, schemas, recorder, **supported)
             if self.cancel_event.is_set():
                 raise RuntimeError("Task cancelled")
             if time.monotonic() > deadline:

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { requireAppliedMonitor } from "./workforce-applied-monitor";
 import { compareMonitorSnapshots, requireMonitorSnapshot, type MonitorSnapshot } from "./workforce-monitor-drift";
 import { requireMonitorHistoryCursor } from "./workforce-monitor-history";
+import { WorkforceRequestedRollback } from "./WorkforceRequestedRollback";
 
 type Decision = "continue_observation" | "request_rollback_review";
 const reasons = {
@@ -12,7 +13,7 @@ const reasons = {
 type History = { id: number; created: number; decision: Decision; reason: string;
   snapshot: MonitorSnapshot };
 type Review = { recorded: boolean; policy_changed: boolean; history: History[]; history_truncated: boolean;
-  older_cursor: number | null; snapshot: MonitorSnapshot | null };
+  older_cursor: number | null; snapshot: MonitorSnapshot | null; rollback_review?: unknown };
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const validDecision = (value: unknown): value is Decision => value === "continue_observation" || value === "request_rollback_review";
 
@@ -103,7 +104,9 @@ export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId:
         snapshotSha256: review.snapshot.snapshot_sha256, confirmed: true });
       if (!result.recorded || result.policy_changed !== false) throw new Error("Decision could not be confirmed.");
       setReview(undefined); setConfirmed(false);
-      setNotice("Owner disposition recorded. No task, instruction or permission changed.");
+      setNotice(decision === "request_rollback_review"
+        ? "Rollback review requested. Reload the monitoring review to compare the saved versions. No configuration changed."
+        : "Owner disposition recorded. No task, instruction or permission changed.");
     } catch {
       setReview(undefined); setConfirmed(false);
       setNotice("The evidence changed or the decision could not be recorded. Reload before reviewing again.");
@@ -143,6 +146,7 @@ export function WorkforceMonitorDecision({ proposalId, revision }: { proposalId:
       </select></label>
       <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} /> I reviewed this exact evidence and the limitations of the comparison.</label>
       <button type="button" disabled={busy || !confirmed} onClick={() => void save()}>Record owner disposition</button></>}
+      {review.snapshot && !olderPage && <WorkforceRequestedRollback value={review.rollback_review} proposalId={proposalId} revision={revision} />}
       <button type="button" disabled={busy} onClick={() => { setReview(undefined); setConfirmed(false); }}>Cancel review</button>
     </>}
     <p role="status">{notice}</p>

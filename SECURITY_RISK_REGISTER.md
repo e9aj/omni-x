@@ -571,3 +571,10 @@ Medium - Portable migration plans contain an export fingerprint, positions and d
 ### 20 December 2026 - protected importer evidence
 
 High - [Windows run 50568131550](https://github.com/e9aj/omni-x/actions/runs/50568131550) did not prove production isolation. Native boundary checks passed, while both protected workers failed during PyInstaller importer bootstrap in the disposable manifest-free comparison. Original workers remained denied. No modified image is distributed and restricted execution remains disabled. The exact importer failure reason is still unverified.
+
+
+### 20 December 2026 — LPAC diagnostic and acceptance evidence
+
+High risk remains open for production worker isolation. Hosted run 50570246906 passed the synthetic native access fixture but actual packaged provider and Guardian workers failed bootstrap. A disposable, pinned importer build now records allowlisted operation markers. The shipped runtime is unchanged, and restricted execution remains disabled pending actual worker boundary proof.
+
+The Windows layout comparison now uses UI Automation coordinates consistently and retains its existing thresholds. The cause of the earlier hosted failure remains unconfirmed. Local Bandit medium/high and npm production audit passed at f37ff47. Hosted validation remains required.

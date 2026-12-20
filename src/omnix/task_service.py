@@ -908,7 +908,7 @@ class TaskService:
 
     def restore_workforce(self, ident: str, version_revision: str, expected_revision: str,
                           rollback_proposal_id: str | None = None,
-                          rollback_review_sha256: str | None = None) -> dict:
+                          rollback_review_sha256: str | None = None, rollback_requested: bool = False) -> dict:
         if not isinstance(version_revision, str) or len(version_revision) != 64 or any(c not in "0123456789abcdef" for c in version_revision):
             raise ValueError("invalid Workforce history revision")
         history = self.store.workforce_history(ident)
@@ -920,7 +920,7 @@ class TaskService:
         self.store.update_workforce(ident, name, tasks, context, expected_revision,
             rollback_applied_proposals=True, rollback_proposal_id=rollback_proposal_id,
             rollback_review_sha256=rollback_review_sha256,
-            rollback_source_revision=version_revision)
+            rollback_source_revision=version_revision, rollback_requested=rollback_requested)
         return next(item for item in self.store.workforce() if item["id"] == ident)
 
     def _external_specialist_connection(self, ident: str) -> dict:

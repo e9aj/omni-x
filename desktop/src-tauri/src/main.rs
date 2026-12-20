@@ -2790,6 +2790,22 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_restore_requested(id: String, version_revision: String, expected_revision: String,
+        proposal_id: String, review_sha256: String, confirmed: bool) state {
+        if !confirmed || id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            || proposal_id.is_empty() || proposal_id.len() > 64
+            || !proposal_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            || [version_revision.as_str(), expected_revision.as_str(), review_sha256.as_str()].iter()
+                .any(|revision| revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())) {
+            return Err("invalid requested rollback binding".into());
+        }
+        request(&state, "POST", &format!("/v1/workforce/{id}"), Some(json!({
+            "action": "restore_requested", "version_revision": version_revision, "expected_revision": expected_revision,
+            "proposal_id": proposal_id, "review_sha256": review_sha256, "confirmed": confirmed})))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_restore_recommended(id: String, version_revision: String, expected_revision: String,
         proposal_id: String, review_sha256: String) state {
         if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') { return Err("invalid workforce identifier".into()); }
@@ -3873,6 +3889,7 @@ fn main() {
             backend_workforce_update,
             backend_workforce_restore,
             backend_workforce_restore_recommended,
+            backend_workforce_restore_requested,
             backend_task_action,
             backend_skills,
             backend_skill_draft,

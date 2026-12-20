@@ -1015,3 +1015,12 @@ Exact 0d72117 passed 1,832 Python tests with 47 skipped. Exact 4cbc62c passed 31
 [Windows run 50568131550](https://github.com/e9aj/omni-x/actions/runs/50568131550) at 160b41d failed packaged smoke and actual worker checks. The native fixture passed. The disposable manifest-free host controls passed, but the protected workers reached pyimod02_importers and failed with ImportError. The fixed C runtime dependency comparison changed no manifests. Python 3.11 workers also failed runtime loading. The comparison is diagnostic only and does not establish product isolation.
 
 The same run measured 8,173 ms process-cold accessible input and 7,055 ms for the window builder, with 93 ms desktop CPU during the build. The renderer started at 6,534 ms. OS caches and antivirus were uncontrolled. These observations do not establish the cause or the three-second target. Exact 0429a0b passed 1,844 Python tests with 47 skipped, 31 Rust tests with one ignored, and Clippy. The frontend build and typecheck passed. All 287 frontend tests passed after correcting explicit TypeScript import resolution in test loaders. The Security workflow now runs both frontend test directories.
+
+
+### 20 December 2026 — packaged acceptance and product journeys
+
+Exact 07591c9 passed hosted Security. Its Windows run 50570246906 passed the native access fixture and failed the actual provider and Guardian boot checks. The importer reason remained unclassified. The separate pinned importer instrumentation is hosted-only and does not change the shipped runtime or enable restricted execution.
+
+The responsive check now compares UI Automation rectangles in their own coordinate system, retaining the original thresholds, minimum Chat width and overlap checks. The prior failure does not establish DPI as its cause. Exact 9f39076 passed 1,868 Python tests with 47 skipped. At f37ff47, 289 frontend tests, type checking, production build, 31 Rust tests and Clippy passed, with one Rust benchmark ignored.
+
+Recent batches add manual Guardian finding correction, migration skipped-row review and transitive Goal evidence handoff. Profile settings now load when opened. A paired build against bf7b102 measured initial JavaScript and CSS at 791,098 bytes versus 782,647 bytes, or 216,934 versus 215,025 gzip bytes. This is an asset measurement, not a Windows startup timing. Exact-head packaged acceptance and production isolation remain unverified.

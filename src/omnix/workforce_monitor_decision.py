@@ -14,6 +14,47 @@ REASONS = {
 KIND = "workforce_monitor_decision"
 
 
+def requested_rollback_review(store, ident):
+    """Bind an explicit owner request to current matched evidence, inside a transaction.
+
+    This is a review capability only. It never restores a team or executes work.
+    """
+    if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f-]{36}", ident):
+        return None
+    db = store.db
+    proposal = store.workforce_improvement_proposal(ident)
+    if not proposal or proposal["state"] != "applied":
+        return None
+    team = db.execute("SELECT name,definition_json FROM workforce WHERE id=?", (proposal["workforce_id"],)).fetchone()
+    if (not team or store._workforce_revision(team["name"], team["definition_json"]) != proposal["applied_revision"]
+            or store._exact_improvement_evidence(proposal) != proposal["evidence"]):
+        return None
+    event = db.execute("SELECT id,detail FROM events WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                       (ident, KIND)).fetchone()
+    if not event:
+        return None
+    try:
+        detail = json.loads(event["detail"])
+        saved = detail["snapshot"]
+        if (set(detail) != {"decision", "reason", "snapshot"} or detail["decision"] != "request_rollback_review"
+                or detail["reason"] not in REASONS["request_rollback_review"]
+                or not _valid_snapshot(saved, ident, proposal["workforce_id"])
+                or saved["revision"] != proposal["applied_revision"] or saved["source_revision"] != proposal["source_revision"]):
+            return None
+        monitor = applied_monitor_comparison(db, proposal, True)
+        if (not monitor or monitor["status"] != "observational" or not monitor["matched"]
+                or monitor["matched"]["status"] != "matched" or monitor["matched"] != saved["matched"]):
+            return None
+        review = {"proposal_id": ident, "workforce_id": proposal["workforce_id"],
+                  "source_revision": proposal["source_revision"], "applied_revision": proposal["applied_revision"],
+                  "decision_id": event["id"], "decision_reason": detail["reason"],
+                  "matched_review_sha256": saved["matched"]["review_sha256"]}
+        review["review_sha256"] = _sha(review)
+        return review
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
 def _sha(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
@@ -135,9 +176,10 @@ def monitor_decision(store, ident, body=None, *, before=None):
                 detail["snapshot"] = snapshot
                 db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
                            (ident, KIND, json.dumps(detail, sort_keys=True), time.time()))
+            rollback_review = requested_rollback_review(store, ident) if body is None else None
             db.commit()
         except Exception:
             db.rollback()
             raise
-    return {"recorded": body is not None, "snapshot": snapshot, "history": history,
+    return {"recorded": body is not None, "snapshot": snapshot, "history": history, "rollback_review": rollback_review,
             "history_truncated": cursor is not None, "older_cursor": cursor, "policy_changed": False}

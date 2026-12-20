@@ -6,7 +6,7 @@ import pytest
 from omnix.config import Settings
 from omnix.store import Store
 from omnix.task_service import TaskService
-from omnix.workforce_monitor_decision import monitor_decision
+from omnix.workforce_monitor_decision import monitor_decision, requested_rollback_review
 
 
 def applied_fixture(tmp_path):
@@ -117,6 +117,63 @@ def test_monitor_history_pages_are_exclusive_and_do_not_authorise_decisions(tmp_
                 monitor_decision(store, proposal, before=bad)
         with pytest.raises(ValueError, match="cursor"):
             monitor_decision(store, proposal, body, before=all_ids[0])
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_requested_rollback_requires_latest_exact_review_and_explicit_restore(tmp_path):
+    store, service, proposal, team, record = applied_fixture(tmp_path)
+    try:
+        applied = team()["revision"]
+        source = store.workforce_improvement_proposal(proposal)["source_revision"]
+        children = [record(team(), "completed", 4) for _ in range(3)]
+        assert requested_rollback_review(store, proposal) is None
+        snapshot = monitor_decision(store, proposal)["snapshot"]
+        body = {"snapshot_sha256": snapshot["snapshot_sha256"], "decision": "request_rollback_review",
+                "reason": "quality_concern", "confirmed": True}
+        monitor_decision(store, proposal, body)
+        review = monitor_decision(store, proposal)["rollback_review"]
+        assert review["source_revision"] == source and review["applied_revision"] == applied
+        assert team()["revision"] == applied
+        with pytest.raises(ValueError, match="changed"):
+            service.restore_workforce(team()["id"], source, applied, proposal, "0" * 64, True)
+        with store.db:
+            store.db.execute("UPDATE task_learning SET rating=3 WHERE task_id=?", (children[0],))
+        assert requested_rollback_review(store, proposal) is None
+        with pytest.raises(ValueError, match="changed"):
+            service.restore_workforce(team()["id"], source, applied, proposal, review["review_sha256"], True)
+        fresh = monitor_decision(store, proposal)["snapshot"]
+        monitor_decision(store, proposal, body | {"snapshot_sha256": fresh["snapshot_sha256"]})
+        review = monitor_decision(store, proposal)["rollback_review"]
+        with pytest.raises(ValueError, match="changed"):
+            service.restore_workforce(team()["id"], applied, applied, proposal, review["review_sha256"], True)
+        restored = service.restore_workforce(team()["id"], source, applied, proposal, review["review_sha256"], True)
+        assert restored["revision"] not in {source, applied}
+        assert store.workforce_improvement_proposal(proposal)["state"] == "rolled_back"
+        assert requested_rollback_review(store, proposal) is None
+    finally:
+        service.close()
+        store.db.close()
+
+
+def test_later_observation_decision_revokes_requested_rollback(tmp_path):
+    store, service, proposal, team, record = applied_fixture(tmp_path)
+    try:
+        for _ in range(3):
+            record(team(), "completed", 4)
+        snapshot = monitor_decision(store, proposal)["snapshot"]
+        body = {"snapshot_sha256": snapshot["snapshot_sha256"], "decision": "request_rollback_review",
+                "reason": "resource_concern", "confirmed": True}
+        monitor_decision(store, proposal, body)
+        review = monitor_decision(store, proposal)["rollback_review"]
+        current = monitor_decision(store, proposal)["snapshot"]
+        monitor_decision(store, proposal, body | {"snapshot_sha256": current["snapshot_sha256"],
+                         "decision": "continue_observation", "reason": "acceptable_tradeoff"})
+        assert requested_rollback_review(store, proposal) is None
+        with pytest.raises(ValueError, match="changed"):
+            service.restore_workforce(team()["id"], review["source_revision"], team()["revision"],
+                                      proposal, review["review_sha256"], True)
     finally:
         service.close()
         store.db.close()

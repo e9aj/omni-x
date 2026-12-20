@@ -1900,7 +1900,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path.startswith("/v1/workforce/"):
                 ident = self.path.rsplit("/", 1)[-1]
                 body = self._body()
-                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or body.get("action") not in ("delete", "update", "restore", "restore_recommended"):
+                if not ident or len(ident) > 64 or any(char not in "0123456789abcdef-" for char in ident) or body.get("action") not in ("delete", "update", "restore", "restore_recommended", "restore_requested"):
                     raise ValueError("invalid workforce action")
                 if body["action"] == "delete":
                     self._json(200, {"deleted": self.server.tasks.store.delete_workforce(ident)})
@@ -1908,11 +1908,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.tasks.update_workforce(ident, body.get("name"), body.get("tasks"), body.get("shared_context", ""), body.get("revision"), body.get("learning_proposal_id"))
                     self._json(200, {"updated": True})
                 else:
-                    if body["action"] == "restore_recommended":
-                        if set(body) != {"action", "version_revision", "expected_revision", "proposal_id", "review_sha256"}:
+                    if body["action"] in {"restore_recommended", "restore_requested"}:
+                        fields = {"action", "version_revision", "expected_revision", "proposal_id", "review_sha256"}
+                        if body["action"] == "restore_requested":
+                            fields.add("confirmed")
+                        if set(body) != fields or body["action"] == "restore_requested" and body["confirmed"] is not True:
                             raise ValueError("recommended rollback fields are invalid")
                         team = self.server.tasks.restore_workforce(ident, body["version_revision"], body["expected_revision"],
-                            rollback_proposal_id=body["proposal_id"], rollback_review_sha256=body["review_sha256"])
+                            rollback_proposal_id=body["proposal_id"], rollback_review_sha256=body["review_sha256"],
+                            rollback_requested=body["action"] == "restore_requested")
                     else:
                         if set(body) != {"action", "version_revision", "expected_revision"}:
                             raise ValueError("Workforce restore fields are invalid")

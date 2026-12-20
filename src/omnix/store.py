@@ -3119,7 +3119,7 @@ class Store:
     def update_workforce(self, ident: str, name: str, tasks: list[dict], shared_context: str, expected_revision: str,
                          learning_proposal_id: str | None = None, rollback_applied_proposals: bool = False,
                          rollback_proposal_id: str | None = None, rollback_review_sha256: str | None = None,
-                         rollback_source_revision: str | None = None) -> None:
+                         rollback_source_revision: str | None = None, rollback_requested: bool = False) -> None:
         """Atomically reject stale edits, even across separate SQLite connections."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -3131,15 +3131,25 @@ class Store:
             if rollback_proposal_id is not None:
                 if not rollback_applied_proposals or not isinstance(rollback_review_sha256, str) or len(rollback_review_sha256) != 64:
                     raise ValueError('recommended rollback review is invalid')
-                current = next((item for item in self.workforce_learning_overview()["improvement_proposals"]
-                                if item["id"] == rollback_proposal_id), None)
-                if (not current or current["workforce_id"] != ident or current["state"] != "applied"
-                        or current["applied_revision"] != expected_revision
-                        or current["source_revision"] != rollback_source_revision
-                        or current["active_on_current_revision"] is not True
-                        or current["deterioration_signal"] is not True
-                        or current["rollback_review_sha256"] != rollback_review_sha256):
-                    raise ValueError('recommended rollback evidence changed; refresh and review before restoring')
+                if rollback_requested:
+                    from .workforce_monitor_decision import requested_rollback_review
+                    review = requested_rollback_review(self, rollback_proposal_id)
+                    if (not review or review['workforce_id'] != ident or review['applied_revision'] != expected_revision
+                            or review['source_revision'] != rollback_source_revision
+                            or review['review_sha256'] != rollback_review_sha256):
+                        raise ValueError('requested rollback evidence changed; refresh and review before restoring')
+                else:
+                    current = next((item for item in self.workforce_learning_overview()["improvement_proposals"]
+                                    if item["id"] == rollback_proposal_id), None)
+                    if (not current or current["workforce_id"] != ident or current["state"] != "applied"
+                            or current["applied_revision"] != expected_revision
+                            or current["source_revision"] != rollback_source_revision
+                            or current["active_on_current_revision"] is not True
+                            or current["deterioration_signal"] is not True
+                            or current["rollback_review_sha256"] != rollback_review_sha256):
+                        raise ValueError('recommended rollback evidence changed; refresh and review before restoring')
+            elif rollback_requested:
+                raise ValueError('requested rollback proposal is required')
             generated_proposal = None
             if learning_proposal_id is not None:
                 generated_proposal = self.db.execute("SELECT * FROM workforce_improvement_proposals WHERE id=?", (learning_proposal_id,)).fetchone()

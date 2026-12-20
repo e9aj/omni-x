@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { saveReviewedJson } from "./save-reviewed-json";
+import MigrationCoverageWorklist from "./MigrationCoverageWorklist";
 import { MIGRATION_EXCLUSION_LABELS, migrationCoverageReport, parseMigrationCoverage, truncatedMigrationConversation, type MigrationCoverage as Coverage, type MigrationExclusion } from "./migration-coverage";
 
 const reasonKeys = Object.keys(MIGRATION_EXCLUSION_LABELS) as MigrationExclusion[];
@@ -120,5 +121,6 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
         </li>)}</ul>
       </details>}
     </>}
+    <MigrationCoverageWorklist path={path} source={source} disabled={disabled || busy || saving} />
   </section>;
 }

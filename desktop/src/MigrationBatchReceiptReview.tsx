@@ -1,0 +1,102 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { MigrationBatchReceipt, MigrationBatchAudit } from "./migration-batch-audit";
+import { auditRestoredMigrationBatch, decodeMigrationBatchReceipt, encodeMigrationBatchReceipt,
+  MIGRATION_BATCH_RECEIPT_LIMIT, type MigrationBatchReceiptPlan } from "./migration-batch-receipt-plan";
+
+const LABELS: Record<MigrationBatchAudit["state"], string> = {
+  exact: "Exact reviewed text", different: "Saved note differs", missing: "Saved note missing",
+  source_unverified: "Original source could not be verified", note_unavailable: "Saved note could not be checked",
+};
+
+export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, receipts, disabled }: {
+  sourcePath: string; sourceHash: string; receipts?: MigrationBatchReceipt[]; disabled: boolean;
+}) {
+  const context = JSON.stringify([sourcePath, sourceHash, receipts]);
+  const live = useRef({ context, disabled });
+  live.current = { context, disabled };
+  const generation = useRef(0);
+  const [exportText, setExportText] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [plan, setPlan] = useState<MigrationBatchReceiptPlan>();
+  const [results, setResults] = useState<MigrationBatchAudit[]>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setBusy(false); setNotice("");
+    return () => { generation.current++; };
+  }, [context]);
+  const current = (ticket: number) => ticket === generation.current && live.current.context === context && !live.current.disabled;
+
+  async function prepare() {
+    if (disabled || busy || !receipts?.length) return;
+    const ticket = ++generation.current;
+    setBusy(true); setExportText(""); setConsent(false); setNotice("");
+    try {
+      const text = await encodeMigrationBatchReceipt(sourceHash, receipts);
+      if (current(ticket)) setExportText(text);
+    } catch { if (current(ticket)) setNotice("The batch receipt could not be prepared."); }
+    finally { if (ticket === generation.current) setBusy(false); }
+  }
+  function download() {
+    if (disabled || busy || !consent || !exportText || live.current.context !== context) return;
+    const url = URL.createObjectURL(new Blob([exportText], { type: "application/json;charset=utf-8" }));
+    try {
+      const link = document.createElement("a");
+      link.href = url; link.download = "omnix-migration-batch-receipt.json"; link.click();
+    } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    setNotice("Reviewed receipt download requested.");
+  }
+  async function open(file?: File) {
+    if (disabled || busy || !file) return;
+    const ticket = ++generation.current;
+    setBusy(true); setPlan(undefined); setResults(undefined); setNotice("");
+    try {
+      if (!file.size || file.size > MIGRATION_BATCH_RECEIPT_LIMIT) throw new Error();
+      const decoded = await decodeMigrationBatchReceipt(new Uint8Array(await file.arrayBuffer()));
+      if (!current(ticket)) return;
+      if (decoded.source_sha256 !== sourceHash) throw new Error();
+      setPlan(decoded); setNotice("Receipt metadata loaded. Review the destinations before checking.");
+    } catch { if (current(ticket)) setNotice("The receipt is invalid or belongs to a different export. Inspect the exact original export first."); }
+    finally { if (ticket === generation.current) setBusy(false); }
+  }
+  async function verify() {
+    if (disabled || busy || !plan || plan.source_sha256 !== sourceHash) return;
+    const ticket = ++generation.current;
+    setBusy(true); setResults(undefined); setNotice("Checking the exact source and saved notes locally…");
+    try {
+      const result = await auditRestoredMigrationBatch(plan, sourcePath, sourceHash,
+        offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
+        (path, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path, conversationId, sourceSha256 }),
+        path => invoke("backend_brain_note", { path }), () => current(ticket));
+      if (current(ticket)) { setResults(result); setNotice("Read-only receipt check finished. No notes or recovery locks changed."); }
+    } catch { if (current(ticket)) setNotice("The receipt could not be verified. Reinspect the original export and retry."); }
+    finally { if (ticket === generation.current) setBusy(false); }
+  }
+  return <details className="candidate">
+    <summary>Save or reopen batch verification receipts</summary>
+    <p className="muted">Receipts contain source and note fingerprints, export positions and Brain destination paths. They exclude conversation text, titles, IDs and source paths. Paths and fingerprints may reveal private information. Checksums detect changes and do not authenticate the sender.</p>
+    <fieldset disabled={disabled || busy}><legend>Portable batch receipt</legend>
+      {!!receipts?.length && <>
+        <button type="button" onClick={() => void prepare()}>Prepare current batch receipt</button>
+        {exportText && <>
+          <label>Exact receipt JSON<textarea className="document-preview" readOnly value={exportText} /></label>
+          <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> I reviewed the paths and fingerprints.</label>
+          <button type="button" disabled={!consent} onClick={download}>Download reviewed receipt</button>
+          <button type="button" onClick={() => { setExportText(""); setConsent(false); }}>Discard receipt preview</button>
+        </>}
+      </>}
+      <label>Choose a local batch receipt<input type="file" accept=".json,application/json" onChange={event => {
+        const file = event.target.files?.[0]; event.target.value = ""; void open(file);
+      }} /></label>
+      {plan && <>
+        <p>Exact source fingerprint <code>{plan.source_sha256}</code></p>
+        <ul>{plan.entries.map(entry => <li key={entry.position}>Export row {entry.position + 1} → {entry.path} · {entry.message_count} messages{entry.import_truncated ? " · truncated" : ""} · <code>{entry.content_sha256}</code></li>)}</ul>
+        <button type="button" onClick={() => void verify()}>Verify reviewed receipt against Brain</button>
+        <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); }}>Discard loaded receipt</button>
+      </>}
+      {results && <ul>{results.map(result => <li key={result.path}>{result.path} · {LABELS[result.state]}</li>)}</ul>}
+    </fieldset>
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}

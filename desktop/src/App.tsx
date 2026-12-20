@@ -158,6 +158,7 @@ const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
 const SkillImportedRevisionReview = lazy(() => import("./SkillImportedRevisionReview"));
 const MigrationSavedNoteCheck = lazy(() => import("./MigrationSavedNoteCheck"));
 const MigrationBatchAudit = lazy(() => import("./MigrationBatchAudit"));
+const MigrationBatchReceiptReview = lazy(() => import("./MigrationBatchReceiptReview"));
 const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowPanel = lazy(() => import("./WorkflowPanel"));
@@ -7735,6 +7736,10 @@ export function App() {
               {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
               {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}
               {migrationSourceHash && <Suspense fallback={<p role="status">Loading export coverage…</p>}><MigrationCoverage key={`${migrationPath.trim()}:${migrationSourceHash}`} path={migrationPath.trim()} source={migrationSourceHash} disabled={!status.connected || migrationBusy || !migrationSourceVerified} onOpenPage={(offset, id) => void inspectConversationExport(offset, id)} /></Suspense>}
+              {migrationSourceHash && <Suspense fallback={<p role="status">Loading batch receipt tools…</p>}><MigrationBatchReceiptReview
+                sourcePath={migrationPath.trim()} sourceHash={migrationSourceHash}
+                receipts={migrationBatchAudit?.sourcePath === migrationPath.trim() && migrationBatchAudit.sourceHash === migrationSourceHash ? migrationBatchAudit.receipts : undefined}
+                disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
               {migrationSourceHash && <Suspense fallback={<p role="status">Loading local text search…</p>}><MigrationVisibleSearch key={`${migrationPath.trim()}:${migrationSourceHash}`} path={migrationPath.trim()} source={migrationSourceHash} disabled={!status.connected || migrationBusy || !migrationSourceVerified} onOpen={(offset, id) => void inspectConversationExport(offset, id)} /></Suspense>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">
                 <h4>Find by conversation title</h4>

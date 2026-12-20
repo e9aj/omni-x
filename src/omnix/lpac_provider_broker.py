@@ -33,6 +33,17 @@ class ProviderBrokerError(RuntimeError):
     """A fixed, non-sensitive broker failure."""
 
 
+class _CombinedCancellation:
+    """Expose caller cancellation and broker revocation to the owned transport."""
+
+    def __init__(self, caller, revoked: threading.Event):
+        self._caller = caller
+        self._revoked = revoked
+
+    def is_set(self) -> bool:
+        return self._revoked.is_set() or not _BROKERED_LPAC_PROVIDER_ENABLED or self._caller.is_set()
+
+
 def _json_bytes(value: object) -> bytes:
     try:
         return json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=True,
@@ -94,6 +105,7 @@ class LpacProviderBroker:
         self._id = secrets.token_urlsafe(32)
         self._admit = admit
         self._lock = threading.Lock()
+        self._revoked = threading.Event()
         self._used = False
 
     def request_id(self) -> str:
@@ -101,8 +113,9 @@ class LpacProviderBroker:
         return self._id
 
     def revoke(self) -> None:
-        with self._lock:
-            self._used = True
+        # Admission may itself be waiting on policy checks. Revocation must
+        # remain observable without acquiring the admission lock.
+        self._revoked.set()
 
     def dispatch(self, frame: bytes, send_frame: Callable[[bytes], None], *, cancel_event,
                  deadline: float, on_delta=None, trusted_transport=None) -> dict:
@@ -114,7 +127,7 @@ class LpacProviderBroker:
         owned-process transport. It is never supplied by the worker.
         """
         with self._lock:
-            if not _BROKERED_LPAC_PROVIDER_ENABLED or self._used:
+            if not _BROKERED_LPAC_PROVIDER_ENABLED or self._used or self._revoked.is_set():
                 raise ProviderBrokerError("Provider broker request is unavailable")
             self._used = True
             requested_id = _request_frame(frame)
@@ -130,6 +143,7 @@ class LpacProviderBroker:
             if not admitted:
                 raise ProviderBrokerError("Provider broker request was not authorised")
 
+        cancel_event = _CombinedCancellation(cancel_event, self._revoked)
         payload = json.loads(self._payload)
         # Only the existing trusted transport obtains credentials and performs
         # network I/O. Keep its process ownership, deadline and cancellation.

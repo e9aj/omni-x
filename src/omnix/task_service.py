@@ -350,6 +350,25 @@ class TaskService:
             return False
         return self.store.pause_blocked_goal_continuation(goal["id"], index, steps[index]["id"])
 
+    def _reconcile_goal_descendant(self, job_id: str) -> None:
+        """Wake an opted-in Goal check when its last specialist settles."""
+        from .goal_tree_settlement import goal_for_settled_descendant
+        try:
+            binding = goal_for_settled_descendant(self.store, job_id)
+            if not binding:
+                return
+            goal_id, root_id = binding
+            goal = self.store.advance_goal_after_completed_job(root_id)
+            if goal and goal["id"] == goal_id:
+                try:
+                    self._queue_goal_cursor_if_ready(goal)
+                except Exception:
+                    self._pause_blocked_goal_cursor(self.store.get_goal(goal_id))
+        except Exception:
+            # A failed reconciliation must never alter a settled job or
+            # dispatch a replacement. Restart or explicit Resume can retry.
+            return
+
     def _recover_goal_execution(self) -> None:
         """Resume only goals already explicitly started; never retry uncertain failed calls."""
         with self._goal_activation_lock:
@@ -1048,6 +1067,8 @@ class TaskService:
         cancelled = self.store.cancel_job(job_id)
         for ident in cancelled:
             self._cancel.setdefault(ident, threading.Event()).set()
+        if cancelled:
+            self._reconcile_goal_descendant(job_id)
         self._wake.set()
         return job_id in cancelled
 
@@ -1522,6 +1543,7 @@ class TaskService:
         monitor_stop = threading.Event()
         monitor: threading.Thread | None = None
         claimed = False
+        row = {}
         try:
             if not db.claim_job(job_id):
                 return
@@ -1596,6 +1618,10 @@ class TaskService:
                 monitor.join()
             if claimed:
                 self._cancel.pop(job_id, None)
+            if not claimed or row.get("parent_job_id"):
+                # A claim may itself cancel a queued child whose parent has
+                # already settled. That terminal transition also wakes Goal.
+                self._reconcile_goal_descendant(job_id)
             db.db.close()
             with self._inflight_lock: self._inflight.discard(job_id)
             self._wake.set()

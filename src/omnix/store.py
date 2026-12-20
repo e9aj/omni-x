@@ -2353,6 +2353,10 @@ class Store:
             if configured_goal_json_check(result, config) != "matched":
                 from .goal_failed_check_review import pause_failed_check
                 return pause_failed_check(self, ident, step["id"], step["job_id"], hashlib.sha256(result.encode()).hexdigest())
+            from .goal_tree_settlement import prepare_goal_tree
+            tree = prepare_goal_tree(self, ident, step["id"], step["job_id"])
+            if tree != "settled":
+                return self.get_goal(ident) if tree in {"failed", "unavailable"} else None
             excerpt = result[:500]
             if _LEARNING_SECRET_MARKERS.search(excerpt):
                 return None
@@ -2421,6 +2425,7 @@ class Store:
                        "excerpt_start": position, "excerpt_length": len(result_excerpt)}
             if _automatic_check:
                 from .goal_result_check import configured_goal_json_check, configured_goal_json_criterion
+                from .goal_tree_settlement import goal_tree_status
                 config = step.get("automatic_json_check")
                 policy = json.loads(job["policy_json"] or "{}")
                 if (row["state"] != "active" or job["parent_job_id"] is not None
@@ -2428,7 +2433,8 @@ class Store:
                         or not isinstance(config, dict)
                         or step.get("criterion_ids") != [config.get("criterion_id")]
                         or criteria[step_index]["text"] != configured_goal_json_criterion(config)
-                        or configured_goal_json_check(job["result"], config) != "matched"):
+                        or configured_goal_json_check(job["result"], config) != "matched"
+                        or goal_tree_status(self, ident, expected_step_id, expected_job_id) != "settled"):
                     raise ValueError("automatic goal verification no longer matches its approved checkpoint")
                 binding["automatic_check_sha256"] = hashlib.sha256(json.dumps(config, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             allowed = set(step["criterion_ids"])
@@ -2439,6 +2445,7 @@ class Store:
             if accepted & already:
                 raise ValueError("an acceptance criterion was already accepted")
             step.update({"state": "accepted", "evidence": evidence.strip(), "accepted_criteria": sorted(accepted), "accepted_at": time.time()})
+            step.pop("automatic_tree_review", None)
             step["result_binding"] = binding
             covered = already | accepted
             finished = all(item["id"] in covered for item in criteria) and all(item.get("state") in {"accepted", "completed"} for item in steps)

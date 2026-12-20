@@ -7,6 +7,7 @@ import { GoalFutureRevision } from "./GoalFutureRevision";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number; depends_on?: string[];
   automatic_json_check?: object;
+  automatic_tree_review?: string;
   removed_milestones?: Array<{ step: { id: string; title: string }; criterion: { text: string }; reason: string; restored_at?: number }> };
 
 export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, cursor, steps, connected, onSaved }: {
@@ -21,10 +22,13 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
     !steps.some((other) => other.depends_on?.includes(step.id)));
   const restorable = archive.filter((entry) => !entry.restored_at);
   const current = steps[cursor];
+  const treeReview = state === "paused" && current?.state === "completed" && current.automatic_tree_review ?
+    <p role="status">Automatic verification paused because the specialist tree {current.automatic_tree_review === "failed" ?
+      "contains a failed or cancelled task" : "could not be verified within the safety limits"}. Review the saved specialist results before accepting evidence manually.</p> : null;
   const checkReview = (state === "active" || state === "paused") && current?.state === "completed" &&
     current.job_id && current.automatic_json_check ? <GoalFailedCheckReview key={`${goalId}:${current.id}:${current.job_id}`}
       goalId={goalId} index={cursor} stepId={current.id} jobId={current.job_id} connected={connected} onSaved={onSaved} /> : null;
-  if (state !== "paused" && !archive.length) return checkReview;
+  if (state !== "paused" && !archive.length) return <>{treeReview}{checkReview}</>;
 
   async function update(id: string, restore: boolean) {
     if (!connected || busy || state !== "paused" || (!restore && (!candidates.some((step) => step.id === id) || reason.trim().length < 20))) return;
@@ -42,7 +46,7 @@ export function GoalFutureMilestones<T extends { id: string }>({ goalId, state, 
     finally { setBusy(false); }
   }
 
-  return <>{checkReview}<section className="candidate" aria-label="Review future milestones">
+  return <>{treeReview}{checkReview}<section className="candidate" aria-label="Review future milestones">
     <h4>Review future milestones</h4>
     <p className="muted">Only untouched, unreferenced future work can be archived while paused. Completed evidence and budgets remain unchanged.</p>
     {state === "paused" && <GoalDependencyImpact steps={steps} />}

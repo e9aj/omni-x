@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { GoalDependencyRemovalReview } from "./GoalDependencyRemovalReview";
 
 type Step = { id: string; title: string; state: string; job_id?: string | null; attempts: number;
   depends_on?: string[]; evidence?: string | null; accepted_at?: number | null; prior_job_ids?: string[];
@@ -81,6 +82,8 @@ export function GoalDependencyAddition<T extends { id: string }>({ goalId, state
   return <section className="candidate" aria-label="Link existing goal milestones">
     <h4>Link existing milestones</h4>
     <p className="muted">Add a prerequisite to untouched future work. Earlier evidence will be included in the dependent milestone’s handoff.</p>
+    {state === "paused" && <GoalDependencyRemovalReview goalId={goalId} state={state} cursor={cursor} steps={steps}
+      connected={connected} onSaved={onSaved} />}
     {state === "draft" && <p className="muted">Review links before starting. Remove all links before replacing the draft plan.</p>}
     {state === "draft" && steps.filter((step) => step.depends_on?.length).map((step) => <div key={step.id}>
       {(step.depends_on ?? []).map((id) => <p key={id}>

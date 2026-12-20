@@ -107,7 +107,7 @@ Local changes extend paged visible-message migration, metadata-only backup-plan 
 
 ### 20 December 2026 - evidence supplement
 
-P0-05 remains Blocked. [The f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468) failed actual protected worker boot. Product rejection checks and candidate bundle identity passed, but instrumented boundary proof did not complete. Signed inventory validation is implemented locally with synthetic tests and no provisioned production key.
+P0-05 remains Blocked. [The f7212b9 Windows run](https://github.com/e9aj/omni-x/actions/runs/50598587468) failed original-runtime protected worker boot. Source-built narrow candidate valid/forged-parent protocols, native access, product rejection checks and bundle identity passed, but instrumented boundary proof did not complete. Signed inventory validation is implemented locally with synthetic tests and no provisioned production key.
 
 P0-06 remains Blocked for OS-cold input. [The asset measurement](../desktop/scripts/measure-startup-recovery-split.mjs) confirms deferred conversation recovery and 1,212 fewer initial gzip-9 JavaScript bytes across clean cf8da6a and dcf3f17 builds. This does not measure WebView or accessible input.
 

@@ -671,6 +671,6 @@ The Workforce review index migration creates a private verified database backup 
 
 ### 20 December 2026 - hosted candidate failure
 
-High, open. The f7212b9 hosted Windows run failed actual protected worker boot. Signed inventory preparation and verification do not prove LPAC isolation. No production pin or trusted signed runtime has been provisioned. Require exact packaged worker boundary evidence and a reviewed signing process before any enablement.
+High, open. The f7212b9 hosted Windows run failed original-runtime protected worker boot. Source-built narrow candidate protocols and native access passed, but instrumented boundaries did not complete. Signed inventory preparation and verification do not prove LPAC isolation. No production pin or trusted signed runtime has been provisioned. Require exact packaged worker boundary evidence and a reviewed signing process before any enablement.
 
 Medium, open. Deferred Brain recovery fails closed if its code or local storage is unavailable. Verify packaged recovery and retry behaviour on Windows. The measured asset reduction provides no guarantee about WebView creation or accessible-input latency.

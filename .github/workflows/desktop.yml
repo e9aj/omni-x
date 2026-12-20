@@ -1055,7 +1055,8 @@ jobs:
           }
           $desktop.Refresh()
           $shutdownTargetHandle = [OmnixWindowCapture]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X')
-          $shutdownCloseAccepted = $desktop.CloseMainWindow()
+          $shutdownCloseAccepted = [OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')
+          if (-not $shutdownCloseAccepted) { throw 'Could not request close on the exact visible OMNI-X window' }
           Write-Host "Recovered desktop close request: pid=$($desktop.Id) hwnd=$shutdownTargetHandle accepted=$shutdownCloseAccepted title=[$($desktop.MainWindowTitle)]"
           if (-not $desktop.WaitForExit(15000)) {
             $desktop.Refresh()
@@ -1189,11 +1190,11 @@ jobs:
             if ($shutdownWorkers.Count -eq 0) { throw 'Provider worker was not observed before shutdown' }
             for ($attempt = 0; $attempt -lt 100; $attempt++) {
               $desktop.Refresh()
-              if ($desktop.MainWindowHandle -ne [IntPtr]::Zero -or $desktop.HasExited) { break }
+              if ($desktop.HasExited -or [OmnixInputWindow]::FindVisibleProcessWindow($desktop.Id, 'OMNI-X') -ne [IntPtr]::Zero) { break }
               Start-Sleep -Milliseconds 100
             }
-            if ($desktop.HasExited -or $desktop.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Application window unavailable before stalled-chat shutdown' }
-            $desktop.CloseMainWindow() | Out-Null
+            if ($desktop.HasExited) { throw 'Application exited before stalled-chat shutdown' }
+            if (-not [OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')) { throw 'Exact visible OMNI-X window unavailable before stalled-chat shutdown' }
             if (-not $desktop.WaitForExit(20000)) { $desktop.Kill(); throw 'OMNI-X did not shut down during stalled chat' }
             if (-not (Wait-Job -Job $shutdownJob -Timeout 10)) { throw 'Foreground chat did not finish during shutdown' }
             $shutdownResult = Receive-Job -Job $shutdownJob -ErrorAction Stop

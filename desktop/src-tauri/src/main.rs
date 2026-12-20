@@ -2392,6 +2392,13 @@ blocking_backend_command! {
                 && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
                     fields.len() == 2 && fields.contains_key("before") && fields.get("expected_updated").and_then(Value::as_f64).is_some()))
                 => ("POST", format!("/v1/security/assessments/{}/timeline", assessment_id.as_deref().unwrap_or_default()), payload),
+            "report_history" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none()
+                && payload.as_ref().is_some_and(|body| body.as_object().is_some_and(|fields|
+                    fields.len() == 4 && fields.get("expected_updated").and_then(Value::as_f64).is_some_and(|v| v > 0.0)
+                    && fields.get("target").and_then(Value::as_str).is_some_and(|v| !v.is_empty() && v.len() <= 400)
+                    && ["baseline_id", "current_id"].iter().all(|key| fields.get(*key).is_some_and(|v|
+                        v.is_null() || v.as_u64().is_some_and(|id| id > 0 && id < (1u64 << 53)))))) =>
+                ("POST", format!("/v1/security/assessments/{}/report-history", assessment_id.as_deref().unwrap_or_default()), payload),
             "transition" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/state", assessment_id.as_deref().unwrap_or_default()), payload),
             "renew_authorization" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/authorization-renewal", assessment_id.as_deref().unwrap_or_default()), payload),
             "authorise_draft" if assessment_id.as_deref().is_some_and(valid_id) && finding_id.is_none() && payload.is_some() => ("POST", format!("/v1/security/assessments/{}/draft-authorization", assessment_id.as_deref().unwrap_or_default()), payload),

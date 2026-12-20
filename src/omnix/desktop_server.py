@@ -1572,6 +1572,9 @@ class Handler(BaseHTTPRequestHandler):
                 assessment_id = parts[4]
                 if len(parts) == 6 and parts[5] == "timeline":
                     self._json(200, self._store().security_assessment_timeline(assessment_id, self._body()))
+                elif len(parts) == 6 and parts[5] == "report-history":
+                    from .guardian_report_history import read_report_history
+                    self._json(200, read_report_history(self._store(), assessment_id, self._body()))
                 elif len(parts) == 6 and parts[5] == "state":
                     body = self._body()
                     if (not isinstance(body, dict) or set(body) != (

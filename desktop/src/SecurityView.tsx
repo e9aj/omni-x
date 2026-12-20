@@ -16,6 +16,7 @@ import { GuardianCoverageComparison } from "./GuardianCoverageComparison";
 import { GuardianFindingComparison } from "./GuardianFindingComparison";
 import { GuardianCarryForward } from "./GuardianCarryForward";
 import GuardianAssessmentTimeline from "./GuardianAssessmentTimeline";
+import GuardianReportHistory from "./GuardianReportHistory";
 import GuardianFindingHistory from "./GuardianFindingHistory";
 import GuardianFindingCorrection from "./GuardianFindingCorrection";
 import { GuardianTaskDraft } from "./GuardianTaskDraft";
@@ -354,6 +355,7 @@ export default function SecurityView({
                     <small>Only files within the bounded scan are compared. Skipped files or truncated traversal mean coverage is partial, even when the digest matches. This check does not change findings or verify a fix.</small>
                   </section>}
                   <GuardianAssessmentTimeline key={`timeline-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessmentId={selectedSecurityAssessment.id} updated={selectedSecurityAssessment.updated} disabled={!status.connected || securityBusy} />
+                  <GuardianReportHistory key={`report-history-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} disabled={!status.connected || securityBusy} />
                   <GuardianScopeCoverageReview key={`${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} disabled={!status.connected || securityBusy} onStage={stageGuardianTask} />
                   <GuardianCarryForward key={`carry-${selectedSecurityAssessment.id}`} destination={selectedSecurityAssessment} assessments={securityAssessments} disabled={!status.connected || securityBusy} onRecorded={() => refreshSecurityAssessments(selectedSecurityAssessment.id)} />
                   <GuardianFindingComparison key={`finding-comparison-${selectedSecurityAssessment.id}:${selectedSecurityAssessment.updated}`} assessment={selectedSecurityAssessment} assessments={securityAssessments} disabled={!status.connected || securityBusy} onFocus={focusSecurityFinding} />

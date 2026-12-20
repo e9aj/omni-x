@@ -28,6 +28,17 @@ def _schema_catalog(db: sqlite3.Connection) -> tuple:
         "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"))
 
 
+def _apply_initial_schema(db: sqlite3.Connection, schema: str) -> None:
+    """Commit the fixed initial DDL together, or leave none of it applied."""
+    try:
+        # executescript commits any pending transaction before executing its
+        # input. Include the transaction in the script itself.
+        db.executescript("BEGIN IMMEDIATE;\n" + schema + "\nCOMMIT;")
+    except Exception:
+        db.rollback()
+        raise
+
+
 _LEARNING_SECRET_MARKERS = re.compile(
     r"(?i)(?:\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})"
 )
@@ -203,11 +214,9 @@ class Store:
                         raise RuntimeError('pre-migration backup failed integrity check')
                 finally:
                     target.close()
-            self.db.execute("CREATE TABLE IF NOT EXISTS request_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0 AND used <= limit_count), created REAL NOT NULL)")
-            self.db.execute("CREATE TABLE IF NOT EXISTS token_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), reserved INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, unreported INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL)")
-            self.db.commit()
-
-            self.db.executescript("""
+            _apply_initial_schema(self.db, """
+            CREATE TABLE IF NOT EXISTS request_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0 AND used <= limit_count), created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS token_budgets (id TEXT PRIMARY KEY, limit_count INTEGER NOT NULL CHECK(limit_count > 0), reserved INTEGER NOT NULL DEFAULT 0, reported INTEGER NOT NULL DEFAULT 0, unreported INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, key TEXT NOT NULL, value TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(key));
@@ -1871,7 +1880,7 @@ class Store:
             window = dispatch_window(steps)
             if window and ((row["state"] != "draft" and window["started_at"] is None)
                            or (window["started_at"] is not None and dispatch_expired(steps, time.time()))):
-                raise ValueError("goal dispatch window has expired or is invalid; create a new goal")
+                raise ValueError("goal dispatch window has expired or is invalid; review the paused goal window")
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
                 if "_retry_restore" in current and not self._valid_goal_retry_marker_locked(ident, current):

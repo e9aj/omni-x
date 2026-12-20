@@ -2,8 +2,35 @@ import json
 import sqlite3
 import uuid
 
-from omnix.store import Store
+import pytest
+
+from omnix.store import Store, _apply_initial_schema
 from omnix.usage_evidence import USAGE_EVIDENCE_INDEXES
+
+
+def test_initial_schema_commits_all_ddl_together():
+    db = sqlite3.connect(":memory:")
+    try:
+        _apply_initial_schema(db, "CREATE TABLE first (id INTEGER); CREATE TABLE second (id INTEGER);")
+        assert not db.in_transaction
+        assert {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"first", "second"}
+    finally:
+        db.close()
+
+
+def test_initial_schema_rolls_back_partial_ddl_on_failure():
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE existing (id INTEGER)")
+        db.execute("INSERT INTO existing VALUES (42)")
+        db.commit()
+        with pytest.raises(sqlite3.DatabaseError):
+            _apply_initial_schema(db, "CREATE TABLE partial (id INTEGER); INVALID SQL;")
+        assert not db.in_transaction
+        assert db.execute("SELECT id FROM existing").fetchall() == [(42,)]
+        assert db.execute("SELECT name FROM sqlite_master WHERE name='partial'").fetchone() is None
+    finally:
+        db.close()
 
 
 def test_reopen_preserves_legacy_workforce_backfill(tmp_path):

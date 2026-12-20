@@ -3,13 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import { parseMigrationBranches, parseMigrationBranchPreview, type MigrationBranch, type BranchPreview } from "./migration-branches";
 
-export default function MigrationBranchReview({ path, conversationId, source, title, disabled, onStage }: {
+export default function MigrationBranchReview({ path, conversationId, source, title, disabled, onStage, onImport }: {
   path: string; conversationId: string; source: string; title: string; disabled: boolean;
   onStage: (content: string, title: string) => boolean;
+  onImport: (preview: BranchPreview, destination: string) => Promise<boolean>;
 }) {
   const context = JSON.stringify([path, conversationId, source]);
-  const live = useRef({ context, disabled, onStage });
-  live.current = { context, disabled, onStage };
+  const live = useRef({ context, disabled, onStage, onImport });
+  live.current = { context, disabled, onStage, onImport };
   const generation = useRef(0);
   const [branches, setBranches] = useState<MigrationBranch[]>();
   const [selected, setSelected] = useState("");
@@ -17,12 +18,14 @@ export default function MigrationBranchReview({ path, conversationId, source, ti
   const [page, setPage] = useState(0);
   const [highest, setHighest] = useState(0);
   const [reviewed, setReviewed] = useState(false);
+  const [destination, setDestination] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     ++generation.current;
     setBranches(undefined); setSelected(""); setPreview(undefined); setPage(0); setHighest(0);
-    setReviewed(false); setBusy(false); setNotice("");
+    setReviewed(false); setDestination(""); setConfirmed(false); setBusy(false); setNotice("");
     return () => { ++generation.current; };
   }, [context]);
 
@@ -36,7 +39,7 @@ export default function MigrationBranchReview({ path, conversationId, source, ti
   async function list() {
     if (disabled || busy) return;
     const ticket = ++generation.current;
-    setBusy(true); setBranches(undefined); setPreview(undefined); setSelected(""); setReviewed(false); setNotice("");
+    setBusy(true); setBranches(undefined); setPreview(undefined); setSelected(""); setReviewed(false); setConfirmed(false); setNotice("");
     try {
       const result = parseMigrationBranches(await request("list"), expected);
       if (current(ticket)) { setBranches(result); setNotice(result.length ? "Choose an alternate visible branch." : "No distinct alternate visible branches were found."); }
@@ -48,7 +51,7 @@ export default function MigrationBranchReview({ path, conversationId, source, ti
     const branch = branches?.find(item => item.branch_id === selected);
     if (!branch || disabled || busy) return;
     const ticket = ++generation.current;
-    setBusy(true); setPreview(undefined); setReviewed(false); setPage(0); setHighest(0); setNotice("");
+    setBusy(true); setPreview(undefined); setReviewed(false); setConfirmed(false); setPage(0); setHighest(0); setNotice("");
     try {
       const result = await parseMigrationBranchPreview(await request("preview", branch.branch_id), expected, branch);
       if (current(ticket)) { setPreview(result); setNotice("Review every page of this exact bounded branch before staging."); }
@@ -70,14 +73,25 @@ export default function MigrationBranchReview({ path, conversationId, source, ti
     } catch { if (current(ticket)) setNotice("The source changed or could not be verified. Nothing was staged."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
+  async function importBranch() {
+    if (!preview || !reviewed || !confirmed || !destination.trim() || disabled || busy ||
+        !migrationFullReviewPagesShown(preview.content, highest)) return;
+    setBusy(true); setConfirmed(false); setNotice("");
+    try {
+      const imported = await live.current.onImport(preview, destination.trim());
+      setNotice(imported ? "The reviewed branch was created and verified." : "Import did not complete. Check the migration status and recovery journal before retrying.");
+      if (imported) { setPreview(undefined); setReviewed(false); setDestination(""); }
+    } catch { setNotice("The import outcome could not be confirmed. Check the migration recovery journal."); }
+    finally { setBusy(false); }
+  }
   const shown = preview ? migrationFullReviewPage(preview.content, page) : undefined;
   return <details className="candidate">
     <summary>Review alternate visible branches</summary>
-    <p>Inspect other terminal branches of this ChatGPT conversation locally. Hidden and internal messages remain excluded. This does not change the export or create a Brain note.</p>
+    <p>Inspect other terminal branches of this ChatGPT conversation locally. Hidden and internal messages remain excluded. Review first, then choose an unsaved Studio draft or a new Brain note.</p>
     <button type="button" disabled={disabled || busy} onClick={() => void list()}>Find alternate branches</button>
     {branches && branches.length > 0 && <>
       <label>Alternate branch<select value={selected} disabled={disabled || busy} onChange={event => {
-        setSelected(event.target.value); setPreview(undefined); setReviewed(false); setNotice("");
+        setSelected(event.target.value); setPreview(undefined); setReviewed(false); setConfirmed(false); setNotice("");
       }}><option value="">Choose a branch</option>{branches.map((item, index) =>
         <option key={item.branch_id} value={item.branch_id}>Branch {index + 1} · {item.message_count} messages{item.import_truncated ? " · bounded" : ""}</option>)}</select></label>
       <button type="button" disabled={disabled || busy || !selected} onClick={() => void inspect()}>Preview selected branch</button>
@@ -96,6 +110,12 @@ export default function MigrationBranchReview({ path, conversationId, source, ti
       {preview.content.length > 100_000 && <p role="alert">This note exceeds the Studio draft size limit.</p>}
       <button type="button" disabled={disabled || busy || !reviewed || preview.content.length > 100_000}
         onClick={() => void stage()}>Recheck and stage unsaved Studio draft</button>
+      <label>New Brain note path<input maxLength={400} value={destination} disabled={disabled || busy}
+        onChange={event => { setDestination(event.target.value); setConfirmed(false); }} placeholder="imports/alternate.md" /></label>
+      <label className="checkbox-row"><input type="checkbox" checked={confirmed} disabled={disabled || busy || !reviewed || !destination.trim()}
+        onChange={event => setConfirmed(event.target.checked)} /> Create this exact reviewed branch at the new path.</label>
+      <button type="button" disabled={disabled || busy || !reviewed || !confirmed || !destination.trim()}
+        onClick={() => void importBranch()}>Create and verify new Brain note</button>
     </>}
     <p role="status">{notice}</p>
   </details>;

@@ -6,6 +6,7 @@ import re
 
 from .conversation_migration import (
     ConversationImportError, _conversation_source_note, _conversations, _load_export, _parse_conversation,
+    _require_reviewed_content,
 )
 
 MAX_LEAVES = 16
@@ -107,3 +108,19 @@ def review_migration_branches(extractor, body: dict) -> dict:
         raise ConversationImportError("Selected branch is no longer available.")
     return {"source_sha256": body["source_sha256"], "conversation_id": body["conversation_id"],
             **option, "content_sha256": hashlib.sha256(option["content"].encode("utf-8")).hexdigest()}
+
+
+def import_migration_branch(extractor, vault, body: dict) -> dict:
+    """Create a new note only from the exact reviewed branch of an unchanged export."""
+    required = {"path", "conversation_id", "source_sha256", "branch_id", "content_sha256", "destination"}
+    if (not isinstance(body, dict) or set(body) != required or not isinstance(body["destination"], str)
+            or not 1 <= len(body["destination"]) <= 400):
+        raise ConversationImportError("Invalid branch import request.")
+    preview = review_migration_branches(extractor, {
+        "action": "preview", **{key: body[key] for key in ("path", "conversation_id", "source_sha256", "branch_id")},
+    })
+    _require_reviewed_content(preview["content"], body["content_sha256"])
+    target = vault() if callable(vault) else vault
+    saved = target.create(body["destination"], preview["content"])
+    return {"path": saved, "source_sha256": preview["source_sha256"], "note_sha256": preview["content_sha256"],
+            "size": len(preview["content"].encode("utf-8"))}

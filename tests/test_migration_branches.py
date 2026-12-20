@@ -2,9 +2,10 @@ import json
 
 import pytest
 
+from omnix.brain import MarkdownVault, VaultError
 from omnix.conversation_migration import ConversationImportError, inspect_export
 from omnix.document_intelligence import DocumentExtractor
-from omnix.migration_branches import review_migration_branches
+from omnix.migration_branches import import_migration_branch, review_migration_branches
 
 
 def node(parent, role, text, **metadata):
@@ -75,3 +76,34 @@ def test_large_branch_count_and_missing_active_pointer_are_rejected(tmp_path):
     page = inspect_export(extractor, path.name)
     with pytest.raises(ConversationImportError, match="active"):
         review_migration_branches(extractor, {**request, "source_sha256": page["source_sha256"]})
+
+
+def test_import_creates_only_exact_reviewed_branch_and_never_overwrites(tmp_path):
+    extractor, path, _, request = fixture(tmp_path)
+    branch = review_migration_branches(extractor, request)["branches"][0]["branch_id"]
+    preview = review_migration_branches(extractor, {**request, "action": "preview", "branch_id": branch})
+    body = {key: request[key] for key in ("path", "conversation_id", "source_sha256")}
+    body.update(branch_id=branch, content_sha256=preview["content_sha256"], destination="recovered/branch.md")
+    vault = MarkdownVault(tmp_path / "vault")
+    result = import_migration_branch(extractor, vault, body)
+    assert result["path"] == body["destination"]
+    assert vault.read(body["destination"]) == preview["content"]
+    assert result["size"] == len(preview["content"].encode("utf-8"))
+    with pytest.raises(VaultError):
+        import_migration_branch(extractor, vault, body)
+    assert vault.read(body["destination"]) == preview["content"]
+
+
+def test_import_rechecks_digest_and_source_before_opening_vault(tmp_path):
+    extractor, path, _, request = fixture(tmp_path)
+    branch = review_migration_branches(extractor, request)["branches"][0]["branch_id"]
+    preview = review_migration_branches(extractor, {**request, "action": "preview", "branch_id": branch})
+    body = {key: request[key] for key in ("path", "conversation_id", "source_sha256")}
+    body.update(branch_id=branch, content_sha256=preview["content_sha256"], destination="branch.md")
+    def unexpected():
+        pytest.fail("Vault must remain unopened on invalid review")
+    with pytest.raises(ConversationImportError):
+        import_migration_branch(extractor, unexpected, {**body, "content_sha256": "0" * 64})
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ConversationImportError):
+        import_migration_branch(extractor, unexpected, body)

@@ -80,6 +80,7 @@ type Props = {
   markSingleConversationReviewed: () => Promise<void>;
   studioSaving: boolean;
   stageReviewedLocalDraft: (content: string, title?: string) => boolean;
+  importReviewedBranch: (preview: import("./migration-branches").BranchPreview, destination: string) => Promise<boolean>;
   importReviewedConversationExcerpt: (preview: import("./migration-excerpt").MigrationExcerpt, destination: string) => Promise<void>;
   importReviewedRedactedConversation: (preview: RedactedMigrationDraft, destination: string) => Promise<void>;
   importReviewedMessageWindow: (draft: WindowDraft, destination: string) => Promise<void>;
@@ -173,6 +174,7 @@ export default function MigrationConversationView({
   markSingleConversationReviewed,
   studioSaving,
   stageReviewedLocalDraft,
+  importReviewedBranch,
   importReviewedConversationExcerpt,
   importReviewedRedactedConversation,
   importReviewedMessageWindow,
@@ -247,11 +249,11 @@ export default function MigrationConversationView({
                 {migrationItems.find((item) => item.id === migrationSelection) && <textarea className="document-preview" aria-label="Selected conversation preview" readOnly value={migrationItems.find((item) => item.id === migrationSelection)?.preview ?? ''} />}
                 <button type="button" disabled={!status.connected || migrationBusy || !migrationSourceVerified || !migrationSelection || !migrationSourceHash} onClick={() => void inspectFullConversation()}>Review full bounded note text locally</button>
                 {migrationReviewError && <p role="alert" aria-live="assertive">{migrationReviewError}</p>}
-                {migrationSelection && migrationSourceVerified && migrationSourceHash && <Suspense fallback={<p role="status">Loading branch review…</p>}>
+                {migrationFullReview?.conversation_id === migrationSelection && migrationSourceVerified && migrationSourceHash && <Suspense fallback={<p role="status">Loading branch review…</p>}>
                   <MigrationBranchReview key={`${migrationPath.trim()}:${migrationSourceHash}:${migrationSelection}`}
                     path={migrationPath.trim()} conversationId={migrationSelection} source={migrationSourceHash}
                     title={migrationItems.find(item => item.id === migrationSelection)?.title ?? "Conversation"}
-                    disabled={!status.connected || migrationBusy || studioSaving} onStage={stageReviewedLocalDraft} />
+                    disabled={!status.connected || migrationBusy || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedBranch} />
                 </Suspense>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && !migrationBatchSelected.some((item) => item.id === migrationSelection) && <div className="candidate"><p className="muted">Exact note text, including the source footer, from the inspected export. This local review creates no note or task and sends nothing to a provider.</p>{renderMigrationFullReviewPages("Full selected conversation note review")}<button type="button" disabled={migrationBusy || !migrationSourceVerified || !migrationFullReviewPagesShown(migrationFullReview.content, migrationHighestReviewPageShown)} onClick={markSingleConversationReviewed}>Mark exact note reviewed</button><button type="button" onClick={() => setMigrationFullReview(undefined)}>Clear full review from this window</button><Suspense fallback={<p role="status">Loading excerpt review…</p>}><MigrationExcerpt key={`${migrationFullReview.source_sha256}:${migrationFullReview.conversation_id}`} path={migrationPath.trim()} source={migrationFullReview} disabled={migrationBusy || !migrationSourceVerified || studioSaving} onStage={stageReviewedLocalDraft} onImport={importReviewedConversationExcerpt} onImportRedacted={importReviewedRedactedConversation} onImportWindow={importReviewedMessageWindow} onImportMultiWindow={importReviewedMultiWindow} onImportFragment={importReviewedLongMessage} /></Suspense></div>}
                 {migrationFullReview?.conversation_id === migrationSelection && migrationFullReview.source_sha256 === migrationSourceHash && <Suspense fallback={<p role="status">Loading saved-note check…</p>}><MigrationSavedNoteCheck key={`${migrationPath.trim()}:${migrationSourceHash}:${migrationSelection}`} source={migrationFullReview} sourcePath={migrationPath.trim()} disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}

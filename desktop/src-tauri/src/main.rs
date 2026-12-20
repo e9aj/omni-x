@@ -2104,6 +2104,24 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_migration_branch(path: String, conversation_id: String, source_sha256: String,
+        branch_id: String, content_sha256: String, destination: String) state {
+        let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220
+            || !valid_hash(&source_sha256) || !valid_hash(&branch_id) || !valid_hash(&content_sha256)
+            || destination.trim().is_empty() || destination.len() > 400
+        {
+            return Err("invalid branch import".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/branches/import", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
+            "branch_id": branch_id, "content_sha256": content_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_migration_branches(action: String, path: String, conversation_id: String,
         source_sha256: String, branch_id: Option<String>) state {
         let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
@@ -4329,6 +4347,7 @@ fn main() {
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
             backend_brain_migration_branches,
+            backend_brain_import_migration_branch,
             backend_brain_inspect_message_fragment,
             backend_brain_inspect_message_window,
             backend_brain_locate_reviewed_conversation,

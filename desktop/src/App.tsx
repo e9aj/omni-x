@@ -4554,6 +4554,53 @@ export function App() {
 
   const migrationRedactedContext = useRef({ full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue });
   migrationRedactedContext.current = { full: migrationFullReview, path: migrationPath.trim(), hash: migrationSourceHash, verified: migrationSourceVerified, issue: migrationRecoveryIssue };
+  async function importReviewedBranch(preview: import("./migration-branches").BranchPreview, destination: string): Promise<boolean> {
+    const context = migrationRedactedContext.current;
+    const current = () => {
+      const latest = migrationRedactedContext.current;
+      return !latest.issue && latest.verified && latest.path === context.path && latest.hash === preview.source_sha256 &&
+        latest.full?.conversation_id === preview.conversation_id && latest.full.source_sha256 === preview.source_sha256;
+    };
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || !migrationTools || !current() ||
+        !destination || destination.length > 400 || /[\u0000-\u001f\u007f]/u.test(destination) ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationTools.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes)) {
+      setMigrationStatus("The reviewed branch or destination is no longer available. Review it again."); return false;
+    }
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let writeStarted = false;
+    try {
+      const digest = await migrationTools.noteDigest(preview.content);
+      if (digest !== preview.content_sha256) throw new Error("The reviewed branch changed.");
+      await migrationTools.requireMissingMigrationDestinations([destination], path => invoke<unknown>("backend_brain_note", { path }));
+      if (!current()) throw new Error("The migration review changed. No import was attempted.");
+      const pending = { path: destination, conversation_id: preview.conversation_id,
+        source_sha256: preview.source_sha256, content_sha256: digest };
+      try { journalMigrationNotes([pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      writeStarted = true;
+      const result = await invoke<{ path: string; source_sha256: string; note_sha256: string; size: number }>(
+        "backend_brain_import_migration_branch", { path: context.path, conversationId: preview.conversation_id,
+          sourceSha256: preview.source_sha256, branchId: preview.branch_id, contentSha256: digest, destination });
+      if (!result || result.path !== destination || result.source_sha256 !== preview.source_sha256 ||
+          result.note_sha256 !== digest || result.size !== new TextEncoder().encode(preview.content).length) {
+        throw new Error("Branch import confirmation was invalid.");
+      }
+      await migrationTools.verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
+      try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
+      catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      setMigrationImportedPath(destination);
+      if (current()) setMigrationFullReview(undefined);
+      setMigrationStatus("Created and verified the exact reviewed alternate branch. No provider was called.");
+      noteListRevision.current++;
+      setNotes(items => [...items.filter(item => item.path !== destination), { path: destination, size: result.size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+      return true;
+    } catch (error) {
+      if (writeStarted && current()) setMigrationSourceVerified(false);
+      setMigrationStatus(writeStarted ? `The branch import outcome could not be confirmed: ${String(error)} Check the exact Brain note before retrying.` : String(error));
+      return false;
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function importReviewedMultiWindow(draft: import("./migration-multi-window").MultiWindowDraft, destination: string) {
     const context = migrationRedactedContext.current;
     const first = draft.pages[0]?.window;
@@ -7730,6 +7777,7 @@ export function App() {
   markSingleConversationReviewed,
   studioSaving,
   stageReviewedLocalDraft,
+  importReviewedBranch,
   importReviewedConversationExcerpt,
   importReviewedRedactedConversation,
   importReviewedMessageWindow,

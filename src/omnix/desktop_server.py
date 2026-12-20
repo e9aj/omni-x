@@ -1202,6 +1202,11 @@ class Handler(BaseHTTPRequestHandler):
                     body["conversation_id"], body["source_sha256"], body["start"], body["end"],
                     body["note_sha256"], body["destination"], body.get("ranges"))
                 self._json(201, result)
+            elif self.path == "/v1/brain/import/conversations/branches/import":
+                from .migration_branches import import_migration_branch
+                from .document_intelligence import DocumentExtractor
+                vault = lambda: _markdown_vault(Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain"))))
+                self._json(201, import_migration_branch(DocumentExtractor(workspace_dir()), vault, self._body()))
             elif self.path == "/v1/brain/import/conversations/branches":
                 from .migration_branches import review_migration_branches
                 from .document_intelligence import DocumentExtractor

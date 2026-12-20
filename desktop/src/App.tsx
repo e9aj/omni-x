@@ -143,6 +143,7 @@ const MigrationPortablePlan = lazy(() => import("./MigrationPortablePlan"));
 const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowTextPreview = lazy(() => import("./WorkflowTextPreview").then((module) => ({ default: module.WorkflowTextPreview })));
 const MeetingMinutesReview = lazy(() => import("./MeetingMinutesReview").then((module) => ({ default: module.MeetingMinutesReview })));
+const VoiceTranscriptMergeReview = lazy(() => import("./VoiceTranscriptMergeReview").then((module) => ({ default: module.VoiceTranscriptMergeReview })));
 const MeetingActionRegister = lazy(() => import("./MeetingActionRegister").then((module) => ({ default: module.MeetingActionRegister })));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
 const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
@@ -4685,14 +4686,6 @@ export function App() {
     } catch (error) { setVoiceTranscriptStatus(String(error)); }
     finally { voiceTranscriptionActiveRef.current = false; setVoiceBusy(false); }
   }
-  function applyVoiceTranscriptReview() {
-    if (!voiceTranscriptReview || voiceBusy || voiceMeetingSaving) return;
-    if (voiceText.trim() && voiceText !== voiceTranscriptReview.text &&
-        !window.confirm("Replace the current editable transcript with the reviewed local transcription?")) return;
-    updateVoiceTranscript(voiceTranscriptReview.text);
-    setVoiceTranscriptReview(null);
-    setVoiceTranscriptStatus("Reviewed local transcription applied. Nothing was sent or saved.");
-  }
   function updateVoiceTranscript(value: string) {
     setVoiceText(value);
     setVoiceMeetingReview(null);
@@ -7309,12 +7302,11 @@ export function App() {
             <section>
             <h3>Speech and voice notes</h3>
             {voiceTranscriptStatus && <p role="status" aria-live="polite">{voiceTranscriptStatus}</p>}
-            {voiceTranscriptReview && <div className="candidate" role="group" aria-label="Review local transcription">
-              <p>Source: {voiceTranscriptReview.source}. Review this local text before replacing the editable transcript.</p>
-              <textarea aria-label="Proposed local transcription" readOnly rows={6} value={voiceTranscriptReview.text} />
-              <button type="button" disabled={voiceBusy || voiceMeetingSaving} onClick={applyVoiceTranscriptReview}>Apply reviewed transcription</button>
-              <button type="button" disabled={voiceBusy} onClick={() => { setVoiceTranscriptReview(null); setVoiceTranscriptStatus("Proposed transcription discarded. The editable transcript was preserved."); }}>Discard transcription</button>
-            </div>}
+            <Suspense fallback={<p role="status">Loading local transcript review…</p>}>
+              <VoiceTranscriptMergeReview review={voiceTranscriptReview} transcript={voiceText} disabled={voiceBusy || voiceMeetingSaving}
+                onApply={text => { updateVoiceTranscript(text); setVoiceTranscriptStatus("Reviewed local transcript updated. Nothing was sent or saved."); }}
+                onDiscard={() => setVoiceTranscriptReview(null)} />
+            </Suspense>
             <label>Transcription or text to speak<textarea value={voiceText} disabled={voiceMeetingSaving || voiceBusy} onChange={(event) => updateVoiceTranscript(event.target.value)} rows={4} /></label>
             <button type="button" disabled={!voiceText.trim() || voiceText.length > 20_000} onClick={useVoiceTranscriptInChat}>Use transcript in chat</button>
             <section className="candidate meeting-drafts" aria-label="Meeting draft tools">

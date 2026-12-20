@@ -1404,3 +1404,9 @@ The combined focused Python run passed 34 tests with one skipped. Passage-plan a
 ### 20 December 2026 - Goal successor queue failure
 
 After a successful automatic check, a failed queue attempt pauses only the exact immediate unbound successor. A concurrently queued milestone is preserved. Two additional race cases passed in the 10-test settlement suite.
+
+### 20 December 2026 - Hosted activation and dialog evidence
+
+[7448729 Windows](https://github.com/e9aj/omni-x/actions/runs/50686915057) confirmed that native Python loading and resource-2 activation-context creation succeed on the host and return access denied under LPAC. The packaged worker gates and profile dialog journey failed. The native filename helper now reports fixed failure categories after retaining all ownership and foreground checks. Local PowerShell parsing, C# compilation and synthetic rejection checks passed. Hosted verification is pending.
+
+The same run measured 9625 ms accessible input and 9011 ms hidden builder for a slow sample. Desktop UI thread CPU was 46 ms during the builder interval. Paired fresh-profile product/control medians were 899/724 ms input and 474/500 ms builder. The control ran later, so these figures cannot establish the cause of the outlier. [CI](https://github.com/e9aj/omni-x/actions/runs/50686915066) and [Security](https://github.com/e9aj/omni-x/actions/runs/50686915078) passed.

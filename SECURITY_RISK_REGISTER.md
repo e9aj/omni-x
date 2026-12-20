@@ -848,3 +848,7 @@ The Python 3.11 comparison is opt-in diagnostic work. The actual packaged worker
 ### 20 December 2026 - Guardian closure evidence
 
 The reviewed closure digest now covers scope, finding content, remediation, retest and bounded audit records. A same-timestamp change invalidates the review. Only a digest and counts are returned or stored in the closure acknowledgement. The focused assessment suite passed 92 tests. This is local record integrity, not independent verification of remediation. Production LPAC isolation remains unverified and disabled.
+
+### 20 December 2026 - LPAC activation-context evidence
+
+P0-05 remains high and blocked. The [7448729 hosted comparison](https://github.com/e9aj/omni-x/actions/runs/50686915057) confirms access denied during creation of the Python DLL resource-2 activation context under LPAC. The precise denied resource or Windows policy is unknown. Source-built no-manifest comparisons are diagnostic only. Production execution remains disabled pending signed product-bundle admission and independent filesystem, network, process and credential verification. P0-06 remains open after a 9011 ms WebView builder outlier; the available samples do not establish OS-cold performance or its cause.

@@ -149,11 +149,20 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
       Add-Type -Path (Join-Path $PSScriptRoot 'OmnixOwnedDialogFilename.cs')
     }
     if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
-        [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle -or
-        -not [OmnixOwnedDialogFilename]::SetVerified($owner, $handle, $title, $path) -or
-        [OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
         [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
-      throw 'The owned native dialog filename could not be verified'
+      throw 'The owned native dialog changed before filename verification'
+    }
+    $nativeResult = [OmnixOwnedDialogFilename]::SetVerified($owner, $handle, $title, $path)
+    if ($nativeResult -ne 'verified') {
+      # Fixed categories only. Never include the filename or window text.
+      $category = if ($nativeResult -in @('invalid_value', 'dialog_identity', 'edit_missing', 'edit_ambiguous',
+          'identity_before_write', 'write_failed', 'identity_after_write', 'read_failed', 'value_mismatch',
+          'identity_after_read')) { $nativeResult } else { 'unavailable' }
+      throw "The owned native dialog filename could not be verified ($category)"
+    }
+    if ([OmnixUiNativeWindow]::FindOwnedDialog($owner, $title) -ne $handle -or
+        [OmnixUiNativeWindow]::GetForegroundWindow() -ne $handle) {
+      throw 'The owned native dialog changed after filename verification'
     }
     return
   }

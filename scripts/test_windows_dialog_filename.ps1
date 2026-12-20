@@ -102,7 +102,8 @@ if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'ComboBox')) 
 if (-not [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'ComboBoxEx32')) { throw 'Nested filename combo rejected' }
 if ([OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1148, 'Other') -or
     [OmnixOwnedDialogFilename]::IsFilenameControl(1001, 1153, 'ComboBox') -or
-    [OmnixOwnedDialogFilename]::SetVerified([IntPtr]::Zero, [IntPtr]::Zero, 'Save', 'synthetic.json')) {
+    [OmnixOwnedDialogFilename]::SetVerified([IntPtr]::Zero, [IntPtr]::Zero, 'Save', 'synthetic.json') -ne 'dialog_identity' -or
+    [OmnixOwnedDialogFilename]::SetVerified([IntPtr]::Zero, [IntPtr]::Zero, 'Save', '') -ne 'invalid_value') {
   throw 'Unrelated or unowned native control accepted'
 }
 Write-Host 'Native filename identity checks passed'

@@ -78,32 +78,36 @@ public static class OmnixOwnedDialogFilename
              string.Equals(parentClass, "ComboBoxEx32", StringComparison.OrdinalIgnoreCase)));
     }
 
-    private static IntPtr FindEdit(IntPtr dialog, uint pid)
+    private static IntPtr FindEdit(IntPtr dialog, uint pid, out int count)
     {
         var matches = new List<IntPtr>();
         EnumChildWindows(dialog, delegate(IntPtr child, IntPtr unused) {
             if (EditMatches(child, dialog, pid)) matches.Add(child);
             return true;
         }, IntPtr.Zero);
-        return matches.Count == 1 ? matches[0] : IntPtr.Zero;
+        count = matches.Count;
+        return count == 1 ? matches[0] : IntPtr.Zero;
     }
 
-    public static bool SetVerified(IntPtr owner, IntPtr dialog, string title, string path)
+    public static string SetVerified(IntPtr owner, IntPtr dialog, string title, string path)
     {
-        if (string.IsNullOrEmpty(path) || path.Length > 1024 || path.IndexOf('\0') >= 0 ||
-            !DialogMatches(owner, dialog, title, out var pid)) return false;
-        var edit = FindEdit(dialog, pid);
-        if (edit == IntPtr.Zero || !DialogMatches(owner, dialog, title, out _) ||
-            !EditMatches(edit, dialog, pid) || FindEdit(dialog, pid) != edit) return false;
+        if (string.IsNullOrEmpty(path) || path.Length > 1024 || path.IndexOf('\0') >= 0) return "invalid_value";
+        if (!DialogMatches(owner, dialog, title, out var pid)) return "dialog_identity";
+        var edit = FindEdit(dialog, pid, out var count);
+        if (edit == IntPtr.Zero) return count == 0 ? "edit_missing" : "edit_ambiguous";
+        if (!DialogMatches(owner, dialog, title, out _) || !EditMatches(edit, dialog, pid) ||
+            FindEdit(dialog, pid, out _) != edit) return "identity_before_write";
         const uint flags = 0x0002 | 0x0020; // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
         if (SendMessageTimeoutW(edit, 0x000C, UIntPtr.Zero, path, flags, 1000, out var set) == IntPtr.Zero ||
-            set == UIntPtr.Zero) return false; // WM_SETTEXT
+            set == UIntPtr.Zero) return "write_failed"; // WM_SETTEXT
         if (!DialogMatches(owner, dialog, title, out _) || !EditMatches(edit, dialog, pid) ||
-            FindEdit(dialog, pid) != edit) return false;
+            FindEdit(dialog, pid, out _) != edit) return "identity_after_write";
         var result = new StringBuilder(1025);
         if (SendMessageTimeoutW(edit, 0x000D, new UIntPtr((uint)result.Capacity), result, flags, 1000, out _) == IntPtr.Zero)
-            return false; // WM_GETTEXT
-        return result.ToString() == path && DialogMatches(owner, dialog, title, out _) &&
-            EditMatches(edit, dialog, pid) && FindEdit(dialog, pid) == edit;
+            return "read_failed"; // WM_GETTEXT
+        if (result.ToString() != path) return "value_mismatch";
+        if (!DialogMatches(owner, dialog, title, out _) || !EditMatches(edit, dialog, pid) ||
+            FindEdit(dialog, pid, out _) != edit) return "identity_after_read";
+        return "verified";
     }
 }

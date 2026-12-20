@@ -35,6 +35,26 @@ except ImportError:
     from verify_packaged_isolated_worker import verify_archive
 
 
+_STAGES = frozenset({"copy_backend", "copy_isolated", "copy_boundary", "replace_backend",
+                     "replace_isolated", "replace_boundary", "verify_backend", "verify_isolated",
+                     "verify_boundary", "verify_archive", "host_control"})
+
+
+def run_stage(stage, operation):
+    """Report fixed setup categories without printing paths or native messages."""
+    if stage not in _STAGES:
+        raise ValueError("unknown diagnostic stage")
+    try:
+        return operation()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        category = ("os_error" if isinstance(error, OSError) else
+                    "invalid" if isinstance(error, ValueError) else "runtime")
+        code = getattr(error, "winerror", None)
+        code = code if type(code) is int and 0 <= code <= 65535 else 0
+        print(f"LPAC candidate setup: stage={stage} result=failed category={category} code={code}", flush=True)
+        raise
+
+
 REQUIRED = {
     "python313.dll": {"Py_Initialize", "Py_GetVersion", "Py_FinalizeEx", "PyImport_ImportModule"},
     "_socket.pyd": {"PyInit__socket"},
@@ -99,35 +119,36 @@ def main() -> None:
     copies = ((args.bundle, args.destination, "omnix-backend.exe"),
               (isolated, args.destination.with_name("isolated-worker"), "omnix-isolated-worker.exe"))
     for original, destination, executable in copies:
+        kind = "backend" if executable == "omnix-backend.exe" else "isolated"
         if destination.exists() or destination.resolve().parent != args.destination.resolve().parent:
             raise ValueError("unexpected diagnostic destination")
-        copy_bundle(original.absolute(), destination.absolute(), executable_name=executable)
+        run_stage("copy_" + kind, lambda: copy_bundle(original.absolute(), destination.absolute(), executable_name=executable))
         for name, built in images:
             if executable == "omnix-isolated-worker.exe" and name != "python313.dll" and not (original / "_internal" / name).exists():
                 # A narrow worker may omit an extension entirely. Do not add it.
                 if (destination / "_internal" / name).exists():
                     raise ValueError("unexpected diagnostic extension")
                 continue
-            replace_copy(destination, original / "_internal" / name, built, name)
+            run_stage("replace_" + kind, lambda: replace_copy(destination, original / "_internal" / name, built, name))
         if digest(destination / executable) != digest(original / executable):
             raise ValueError("executable manifest or image changed")
         selected = tuple((name, built) for name, built in images
                          if (original / "_internal" / name).exists())
-        verify_copy_identity(original, destination, selected)
+        run_stage("verify_" + kind, lambda: verify_copy_identity(original, destination, selected))
     # The separately built probe is never part of the product image. Its only
     # purpose is to exercise the narrow worker imports and fixed synthetic
     # operations under the same LPAC policy.
-    verify_archive(args.boundary_bundle / "omnix-backend.exe")
+    run_stage("verify_archive", lambda: verify_archive(args.boundary_bundle / "omnix-backend.exe"))
     boundary = args.destination.with_name("boundary-worker")
-    copy_bundle(args.boundary_bundle.absolute(), boundary.absolute())
+    run_stage("copy_boundary", lambda: copy_bundle(args.boundary_bundle.absolute(), boundary.absolute()))
     for name, built in images:
-        replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name)
-    verify_copy_identity(args.boundary_bundle, boundary, images)
-    verify_archive(boundary / "omnix-backend.exe")
+        run_stage("replace_boundary", lambda: replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name))
+    run_stage("verify_boundary", lambda: verify_copy_identity(args.boundary_bundle, boundary, images))
+    run_stage("verify_archive", lambda: verify_archive(boundary / "omnix-backend.exe"))
     print("Candidate runtime bundle identities: verified")
     isolated_copy = copies[1][1]
-    verify_archive(isolated_copy / "omnix-isolated-worker.exe")
-    host_load_control(args.destination / "_internal" / "python313.dll")
+    run_stage("verify_archive", lambda: verify_archive(isolated_copy / "omnix-isolated-worker.exe"))
+    run_stage("host_control", lambda: host_load_control(args.destination / "_internal" / "python313.dll"))
     env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(args.destination), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
     env.pop("OMNIX_LPAC_TRACE_ACTIVE", None)
     # Run both even when the legacy full-backend controls fail.

@@ -9,6 +9,20 @@ from scripts import lpac_narrow_boundary_entry as narrow
 from scripts.run_lpac_socket_dependencies import copy_bundle
 
 
+def test_setup_diagnostics_are_bounded_and_do_not_disclose_paths(capsys):
+    def fail():
+        raise OSError("private synthetic path")
+
+    with pytest.raises(OSError):
+        experiment.run_stage("copy_isolated", fail)
+    output = capsys.readouterr().out
+    assert "stage=copy_isolated result=failed category=os_error code=0" in output
+    assert "private" not in output
+    with pytest.raises(ValueError, match="unknown"):
+        experiment.run_stage("arbitrary", lambda: pytest.fail("Unapproved stage executed"))
+    assert experiment.run_stage("host_control", lambda: 42) == 42
+
+
 @pytest.mark.parametrize("argument", ["--provider-boundary-probe", "--guardian-boundary-probe"])
 def test_narrow_probe_runs_only_fixed_probe_without_worker_authority(monkeypatch, argument):
     from omnix import lpac_provider_worker, guardian_isolated_worker

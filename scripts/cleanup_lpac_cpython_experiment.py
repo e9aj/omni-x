@@ -112,7 +112,18 @@ def main() -> None:
     try:
         operation = create_experiment if args.action == "create" else remove_experiment
         operation(args.root, Path(os.environ["RUNNER_TEMP"]), args.id)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        # Cleanup can follow an earlier failure. Report only fixed categories.
+        known = {"redirected or unsupported experiment entry": "redirected",
+                 "experiment cleanup exceeds its bounds": "bounds",
+                 "invalid experiment marker": "identity",
+                 "invalid experiment root": "identity",
+                 "invalid experiment directory": "identity",
+                 "invalid experiment identity": "identity"}
+        category = "os_error" if isinstance(error, OSError) else known.get(str(error), "invalid")
+        code = getattr(error, "winerror", None)
+        code = code if type(code) is int and 0 <= code <= 65535 else 0
+        print(f"LPAC disposable directory: action={args.action} category={category} code={code}", flush=True)
         raise SystemExit("disposable experiment directory operation was unverified") from None
     print("Disposable experiment directory " + ("created" if args.action == "create" else "removed"))
 

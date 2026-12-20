@@ -364,7 +364,7 @@ class Store:
                           "evidence": None, "accepted_at": None, "attempts": 0})
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute("SELECT state FROM goals WHERE id=?", (ident,)).fetchone()
+            row = self.db.execute("SELECT state,steps_json FROM goals WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise KeyError("goal not found")
             if row["state"] != "draft":
@@ -373,6 +373,12 @@ class Store:
             token_budget = self.db.execute("SELECT reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
             if not budget or budget["used"] or not token_budget or token_budget["reserved"]:
                 raise ValueError("goal budgets have already been used")
+            from .goal_dispatch_window import dispatch_window
+            window = dispatch_window(json.loads(row["steps_json"]))
+            if window:
+                if window["started_at"] is not None:
+                    raise ValueError("a started dispatch window cannot be changed")
+                steps[0]["dispatch_window"] = dict(window)
             now = time.time()
             self.db.execute("UPDATE goals SET objective=?,acceptance_json=?,steps_json=?,priority=?,paid_authorized=?,workforce_id=?,workforce_revision=?,updated=? WHERE id=?",
                             (objective.strip(), json.dumps(criteria, ensure_ascii=False), json.dumps(steps, ensure_ascii=False), priority, int(paid_authorized), workforce_id, workforce_revision, now, ident))
@@ -1786,6 +1792,11 @@ class Store:
             cursor = row["current_step"]
             if not _valid_goal_checkpoint_shape(steps, acceptance, cursor):
                 raise ValueError("goal milestone checkpoint is invalid; owner review required")
+            from .goal_dispatch_window import dispatch_expired, dispatch_window
+            window = dispatch_window(steps)
+            if window and ((row["state"] != "draft" and window["started_at"] is None)
+                           or (window["started_at"] is not None and dispatch_expired(steps, time.time()))):
+                raise ValueError("goal dispatch window has expired or is invalid; create a new goal")
             current = steps[cursor] if 0 <= cursor < len(steps) else None
             if current and current.get("state") == "pending" and not current.get("job_id"):
                 if "_retry_restore" in current and not self._valid_goal_retry_marker_locked(ident, current):
@@ -1797,6 +1808,12 @@ class Store:
                     raise ValueError("goal allowance exhausted or unavailable; no milestone was queued")
             now = time.time()
             previous = row["state"]
+            window = dispatch_window(steps)
+            if window and window["started_at"] is None:
+                if previous != "draft":
+                    raise ValueError("goal dispatch window start is missing; owner review required")
+                window["started_at"] = now
+                self.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), ident))
             if (record_start_intent and previous in {"draft", "paused"} and current
                     and current.get("state") == "pending" and current.get("job_id") is None
                     and not current.get("prior_job_ids")):
@@ -2063,14 +2080,17 @@ class Store:
                 raise ValueError("goal retry checkpoint is invalid; owner review required")
             request = self.db.execute("SELECT limit_count,used FROM request_budgets WHERE id=?", (ident,)).fetchone()
             token = self.db.execute("SELECT limit_count,reserved FROM token_budgets WHERE id=?", (ident,)).fetchone()
+            from .goal_dispatch_window import dispatch_expired
+            window_expired = dispatch_expired(steps, now)
             blocked = (not request or not token or request["used"] >= request["limit_count"]
-                       or token["reserved"] >= token["limit_count"])
+                       or token["reserved"] >= token["limit_count"] or window_expired)
             if blocked:
                 step.pop("_start_intent", None)
                 self.db.execute("UPDATE goals SET state='paused',steps_json=?,updated=? WHERE id=? AND state='active'",
                                 (json.dumps(steps, ensure_ascii=False), now, ident))
-                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_allowance_exhausted',?,?)",
-                                (ident, f"Milestone {step_index + 1} was not queued; shared allowance exhausted or unavailable", now))
+                self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                                (ident, "goal_dispatch_window_expired" if window_expired else "goal_allowance_exhausted",
+                                 f"Milestone {step_index + 1} was not queued; " + ("dispatch window expired" if window_expired else "shared allowance exhausted or unavailable"), now))
             else:
                 queued_policy = dict(policy)
                 queued_policy.update({"goal_id": ident, "goal_step_id": step["id"]})
@@ -2085,7 +2105,8 @@ class Store:
                 self.db.execute("UPDATE goals SET steps_json=?,updated=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), now, ident))
                 self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_milestone_queued',?,?)", (ident, f"Milestone {step_index + 1} queued as task {job_id}", now))
         if blocked:
-            raise ValueError("goal allowance exhausted or unavailable; no milestone was queued")
+            raise ValueError("goal dispatch window expired; no milestone was queued" if window_expired
+                             else "goal allowance exhausted or unavailable; no milestone was queued")
         return job_id
 
     @_locked
@@ -4741,6 +4762,11 @@ class Store:
                                     try:
                                         steps = json.loads(goal["steps_json"])
                                         index = int(goal["current_step"])
+                                        from .goal_dispatch_window import dispatch_expired
+                                        if dispatch_expired(steps, now):
+                                            self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
+                                            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_dispatch_window_expired','Specialist dispatch blocked; running work was not interrupted',?)", (goal_id, now))
+                                            raise ValueError("goal dispatch window expired")
                                         goal_active = bool(0 <= index < len(steps) and steps[index].get("id") == step_id
                                                            and steps[index].get("job_id") == ancestor["id"]
                                                            and steps[index].get("state") == "running")
@@ -4786,6 +4812,17 @@ class Store:
                         self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='owning goal is no longer active',updated=? WHERE child_job_id=? AND state='running'", (now, job_id))
                         if isinstance(goal_id, str):
                             self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_task_cancelled','Milestone task cancelled because its goal is no longer active',?)", (goal_id, now))
+                        return False
+                    from .goal_dispatch_window import dispatch_expired
+                    try:
+                        window_expired = dispatch_expired(steps, now)
+                    except ValueError:
+                        window_expired = True
+                    if window_expired:
+                        self.db.execute("UPDATE jobs SET state='cancelled',error='goal dispatch window expired or invalid',finished=?,updated=? WHERE id=? AND state='queued'", (now, now, job_id))
+                        self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='goal dispatch window expired or invalid',updated=? WHERE child_job_id=? AND state='running'", (now, job_id))
+                        self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
+                        self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_dispatch_window_expired','Queued milestone was not dispatched; review the goal',?)", (goal_id, now))
                         return False
                     if duplicate_criterion:
                         self.db.execute("UPDATE jobs SET state='cancelled',error='goal milestone repeats an accepted criterion',finished=?,updated=? "

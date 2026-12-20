@@ -2352,6 +2352,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("skill activation fields are invalid")
                 self._json(200, activate_skill_revision(self.server.skills, self._store(), name,
                     body["review_sha256"], body["confirmed"], self.server.approvals.request))
+            elif self.path.startswith("/v1/skills/") and self.path.endswith("/selection-review"):
+                from urllib.parse import unquote
+                from .skill_selection_review import review_skill_selection
+                name = unquote(self.path[len("/v1/skills/"):-len("/selection-review")])
+                body = self._body()
+                if set(body) != {"prompt"}:
+                    raise ValueError("skill selection review fields are invalid")
+                self._json(200, {"review": review_skill_selection(self.server.skills, name, body["prompt"])})
             elif self.path.startswith("/v1/skills/") and self.path.endswith("/revision-rollback"):
                 from urllib.parse import unquote
                 from .skill_revision_rollback import rollback_skill_revision

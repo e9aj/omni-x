@@ -247,6 +247,10 @@ class SkillsManager:
         parts = set(name.lower().replace("_", "-").split("-"))
         return name.lower() in tokens or bool(tokens & parts)
 
+    @staticmethod
+    def prompt_tokens(prompt: str) -> set[str]:
+        return {part.lower().strip(".,:;!?()[]{}" + chr(34)) for part in prompt.split() if len(part) > 3}
+
     def browse(self, *, only_name: str | None = None, relevant_tokens: set[str] | None = None) -> list[SkillRecord]:
         records: dict[str, SkillRecord] = {}
         for root in skill_roots(self.workspace):
@@ -439,7 +443,7 @@ class SkillsManager:
         it contains no credential values. Skipped skills are returned as safe
         reason metadata for audit events.
         """
-        tokens = {part.lower().strip(".,:;!?()[]{}\"") for part in prompt.split() if len(part) > 3}
+        tokens = self.prompt_tokens(prompt)
         allowed = allowed_permissions or set()
         blocks: list[str] = []
         loaded: list[str] = []

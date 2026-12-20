@@ -3376,6 +3376,17 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_skill_selection_review(name: String, prompt: String) state {
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|c|
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+            || prompt.trim().is_empty() || prompt.chars().count() > 4000 || prompt.contains('\0') {
+            return Err("invalid local skill selection review".into());
+        }
+        request(&state, "POST", &format!("/v1/skills/{name}/selection-review"), Some(json!({"prompt": prompt})))
+    }
+}
+
+blocking_backend_command! {
     backend_skill_revision_activation(name: String, review_sha256: Option<String>, confirmed: Option<bool>) state {
         if name.is_empty() || name.len() > 64 || !name.bytes().all(|c|
             c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
@@ -4478,6 +4489,7 @@ fn main() {
             backend_skill_draft_revision,
             backend_skill_action,
             backend_skill_inspect,
+            backend_skill_selection_review,
             backend_skill_revision_history,
             backend_skill_lifecycle_history,
             backend_skill_revision_rollback,

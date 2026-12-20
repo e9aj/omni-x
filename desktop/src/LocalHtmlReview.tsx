@@ -3,6 +3,24 @@ import { invoke } from "@tauri-apps/api/core";
 import { parseLocalHtmlReview, type LocalHtmlReview as Review } from "./local-html-review";
 import LocalHtmlExcerpt from "./LocalHtmlExcerpt";
 import { compareLocalHtmlSnapshots } from "./local-html-recheck";
+import { reviewLocalHtmlChanges } from "./local-html-change";
+
+function ChangeDetails({ label, change, text = false, context }: {
+  label: string; change: ReturnType<typeof reviewLocalHtmlChanges>["text"]; text?: boolean;
+  context?: ReturnType<typeof reviewLocalHtmlChanges>["textContext"];
+}) {
+  if (!change) return <p>{label} · no difference in the displayed review.</p>;
+  const display = (items: string[], omitted: number) => text ? <>{change.prefix > 48 && "…"}{context?.preceding}<mark>{items.join("") || "[empty]"}</mark>{omitted > 0 && "…"}{context?.following}{change.suffix > 48 && "…"}</>
+    : items.join("\n") || "(none)";
+  return <section aria-label={`${label} changes`}>
+    <h5>{label}</h5>
+    <p className="muted">{change.prefix} unchanged {text ? "code points" : "entries"} before this difference · {change.suffix} after it.</p>
+    <p>Previous</p><pre>{display(change.before, change.beforeOmitted)}</pre>
+    {change.beforeOmitted > 0 && <p>Further previous content omitted: {change.beforeOmitted}.</p>}
+    <p>Updated</p><pre>{display(change.after, change.afterOmitted)}</pre>
+    {change.afterOmitted > 0 && <p>Further updated content omitted: {change.afterOmitted}.</p>}
+  </section>;
+}
 
 export default function LocalHtmlReview({ connected, onStage, studioBusy }: {
   connected: boolean; onStage: (content: string, title: string) => boolean; studioBusy: boolean;
@@ -68,6 +86,18 @@ export default function LocalHtmlReview({ connected, onStage, studioBusy }: {
       {latest && <section aria-label="Updated local HTML snapshot">
         <h4>Updated snapshot for review</h4>
         <p>Source SHA-256: <code>{latest.source_sha256}</code> · {latest.source_bytes.toLocaleString()} bytes</p>
+        <details open className="candidate"><summary>Compare previous and updated review</summary>
+          <p className="muted">These differences cover only the bounded review data. Multiple edits may appear as one span. Form values and destinations are excluded. CSS visibility is not evaluated.</p>
+          {(() => {
+            const changes = reviewLocalHtmlChanges(review, latest);
+            return <>
+              <ChangeDetails label="Static text" change={changes.text} context={changes.textContext} text />
+              <ChangeDetails label="Outline" change={changes.outline} />
+              <ChangeDetails label="Form structure" change={changes.forms} />
+              {changes.limitsChanged && <p role="status">One or more review truncation limits changed.</p>}
+            </>;
+          })()}
+        </details>
         {latest.text_limited && <p>Text is limited to the first 20,000 characters.</p>}
         <pre>{latest.text || "No text outside forms was found."}</pre>
         <details><summary>Updated outline and form structure</summary>

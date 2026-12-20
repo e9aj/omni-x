@@ -21,7 +21,7 @@ class Route:
 
 
 class Router:
-    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
+    def __init__(self, settings: Settings, health_provider=None, health_recorder=None, failure_recorder=None, model_health_provider=None, *, model_health_lookup=None, plan_usage_authorized: bool = False, plan_account_id: str | None = None):
         self.settings = settings
         self.plan_usage_authorized = plan_usage_authorized is True
         self.plan_account_id = plan_account_id
@@ -29,6 +29,7 @@ class Router:
         self.health_recorder = health_recorder
         self.failure_recorder = failure_recorder
         self.model_health_provider = model_health_provider or (lambda: {})
+        self.model_health_lookup = model_health_lookup
         self.reserve_attempt = None
         self.reserve_tokens = None
         self.reserve_budget = None
@@ -128,7 +129,12 @@ class Router:
                     errors.append(f'{route.provider}: shared-budget swarm requires a verified free model')
                     continue
             if requires_tools and route.provider == "omniroute":
-                model_row = self.model_health_provider().get(route.model, {})
+                # Admission remains fresh for each attempted route. The store's
+                # indexed lookup avoids materialising every model's history for
+                # each fallback. Custom callers may still supply a full catalogue.
+                health = (self.model_health_lookup(route.model) if self.model_health_lookup is not None
+                          else self.model_health_provider())
+                model_row = health.get(route.model, {})
                 if int(model_row.get("tested", 0) or 0) and not int(model_row.get("tool_verified", 0) or 0):
                     errors.append(f"{route.model}: tool calling is not verified")
                     continue

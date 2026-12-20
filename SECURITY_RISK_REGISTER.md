@@ -578,3 +578,9 @@ High - [Windows run 50568131550](https://github.com/e9aj/omni-x/actions/runs/505
 High risk remains open for production worker isolation. Hosted run 50570246906 passed the synthetic native access fixture but actual packaged provider and Guardian workers failed bootstrap. A disposable, pinned importer build now records allowlisted operation markers. The shipped runtime is unchanged, and restricted execution remains disabled pending actual worker boundary proof.
 
 The Windows layout comparison now uses UI Automation coordinates consistently and retains its existing thresholds. The cause of the earlier hosted failure remains unconfirmed. Local Bandit medium/high and npm production audit passed at f37ff47. Hosted validation remains required.
+
+### 20 December 2026 — worker and product checkpoint
+
+High risk remains open for actual worker isolation. [Run 50573864632](https://github.com/e9aj/omni-x/actions/runs/50573864632) passed native access checks and failed protected provider and Guardian bootstrap. The File I/O trace reported a worker-profile path-not-found status and did not establish the cause. Manifest-free diagnostic copies are never distributed. Restricted execution remains disabled.
+
+Medium risk remains for startup and packaged acceptance. The splash change removes hidden interactive controls during the first frame. Synthetic server-render measurements do not prove Windows cold-start latency. The Goal window limits new dispatch only, so running work may continue after expiry. Council marks missing or timed-out usage unavailable and redacts provider exception details.

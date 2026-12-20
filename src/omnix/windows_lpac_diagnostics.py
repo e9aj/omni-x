@@ -14,6 +14,16 @@ _IMPORT_TARGETS = {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_
                    "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes"}
 _PROBE_MARKERS = {"import_os", "import_io", "import_frozen", "import_thread", "import_archive",
                   "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install"}
+_PROBE_TARGETS = {"_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select"}
+_PROBE_REASONS = {"dll_load", "missing_module", "missing_symbol", "unclassified"}
+
+
+def _bootstrap_probe_error(sample: str) -> tuple[str, str]:
+    """Read the innermost fixed diagnostic emitted by the hosted importer."""
+    for target, reason in re.findall(r"(?m)^omnix_lpac_importer_error:([a-z0-9_]{1,40}):([a-z_]{1,40})\r?$", sample):
+        if target in _PROBE_TARGETS | {"unavailable"} and reason in _PROBE_REASONS:
+            return target, reason
+    return "unavailable", "unavailable"
 
 
 def _bootstrap_probe_marker(sample: str) -> str:
@@ -206,6 +216,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
     bootstrap_module, bootstrap_error, bootstrap_winerror, bootstrap_extension = _bootstrap_details(sample)
     bootstrap_site, bootstrap_missing = _bootstrap_context(sample)
     bootstrap_reason, bootstrap_target, bootstrap_importer_line = _bootstrap_import_diagnosis(sample)
+    probe_target, probe_reason = _bootstrap_probe_error(sample)
     return {"phase": phase if phase in {"launch", "started", "write", "exit", "response"} else "unknown",
             "stage": stage, "stderr_category": category,
             "loadlibrary_cause": loadlibrary_cause, "bundle_cause": bundle_cause,
@@ -217,6 +228,7 @@ def classify_lpac_boot(stderr: bytes, stdout: bytes, exit_code: int, phase: str)
             "bootstrap_reason": bootstrap_reason, "bootstrap_target": bootstrap_target,
             "bootstrap_importer_line": bootstrap_importer_line,
             "bootstrap_probe_marker": _bootstrap_probe_marker(sample),
+            "bootstrap_probe_target": probe_target, "bootstrap_probe_reason": probe_reason,
             "bootstrap_capture": "at_limit" if len(stderr) >= _MAX_CAPTURE else "below_limit",
             "stderr_bytes": min(len(stderr), _MAX_CAPTURE), "stdout_bytes": min(len(stdout), _MAX_CAPTURE),
             "stderr_at_capture_limit": len(stderr) >= _MAX_CAPTURE,

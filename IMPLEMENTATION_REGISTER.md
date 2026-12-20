@@ -1024,3 +1024,11 @@ Exact 07591c9 passed hosted Security. Its Windows run 50570246906 passed the nat
 The responsive check now compares UI Automation rectangles in their own coordinate system, retaining the original thresholds, minimum Chat width and overlap checks. The prior failure does not establish DPI as its cause. Exact 9f39076 passed 1,868 Python tests with 47 skipped. At f37ff47, 289 frontend tests, type checking, production build, 31 Rust tests and Clippy passed, with one Rust benchmark ignored.
 
 Recent batches add manual Guardian finding correction, migration skipped-row review and transitive Goal evidence handoff. Profile settings now load when opened. A paired build against bf7b102 measured initial JavaScript and CSS at 791,098 bytes versus 782,647 bytes, or 216,934 versus 215,025 gzip bytes. This is an asset measurement, not a Windows startup timing. Exact-head packaged acceptance and production isolation remain unverified.
+
+### 20 December 2026 — worker and product checkpoint
+
+[Windows run 50573864632](https://github.com/e9aj/omni-x/actions/runs/50573864632) at d784d72 failed packaged smoke and actual LPAC workers. The native fixture passed. The disposable manifest-free host controls passed, but both workers failed in PyInstaller importer execution. The instrumented importer identified loader execution without identifying the underlying import. The follow-up probe records only allowlisted native module and error categories. P0-04 and P0-05 remain open.
+
+[Windows run 50573495809](https://github.com/e9aj/omni-x/actions/runs/50573495809) at 524bf70 recorded fresh-profile accessible input at 999, 943 and 998 ms and reused-profile input at 1,039, 923 and 800 ms. OS caches were uncontrolled. The paired minimal WebView control and further app measurements remain necessary to explain the earlier outlier. P0-06 remains blocked for OS-cold proof.
+
+Local changes add reviewed Goal dispatch windows, selective Screen text recovery, structured Guardian passing retests, post-rollback Workforce decisions, and Council usage evidence. The startup splash defers mounting hidden workspace controls. Local tests cover these journeys. Packaged acceptance remains unverified.

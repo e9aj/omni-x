@@ -27,6 +27,46 @@ _METHODS = {("PyiFrozenFinder", "find_spec"): "finder_lookup",
             ("PyiFrozenEntryPointLoader", "get_code"): "entrypoint_code",
             ("", "install"): "install"}
 
+# This code runs before the normal Python application imports. It deliberately
+# uses only sys and built-ins, and emits a fixed vocabulary without paths.
+_PROBE_HELPERS = '''
+def _omnix_probe_mark(label):
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write("OMNIX_LPAC_IMPORTER_PROBE:" + label + "\\n")
+            sys.stderr.flush()
+    except Exception:
+        pass
+
+def _omnix_probe_error(error):
+    try:
+        names = ("_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select")
+        name = getattr(error, "name", None)
+        message = str(error).lower()
+        target = next((item for item in names if name == item or ("while importing " + item + ":") in message), "unavailable")
+        reason = ("dll_load" if "dll load failed" in message else
+                  "missing_module" if isinstance(error, ModuleNotFoundError) else
+                  "missing_symbol" if "cannot import name" in message else "unclassified")
+        if sys.stderr is not None:
+            sys.stderr.write("OMNIX_LPAC_IMPORTER_ERROR:" + target + ":" + reason + "\\n")
+            sys.stderr.flush()
+    except Exception:
+        pass
+
+def _omnix_probe_wrap(label):
+    def decorate(function):
+        def wrapped(*args, **kwargs):
+            try:
+                return function(*args, **kwargs)
+            except ImportError as error:
+                _omnix_probe_error(error)
+                _omnix_probe_mark(label)
+                raise
+        return wrapped
+    return decorate
+
+'''
+
 
 def instrument_source(source: str) -> str:
     """Insert fixed markers around only the pinned importer's relevant operations."""
@@ -38,7 +78,7 @@ def instrument_source(source: str) -> str:
         if isinstance(node, ast.Import) and len(node.names) == 1:
             name = node.names[0].name
             if name == "sys":
-                helper = '''\ndef _omnix_probe_mark(label):\n    try:\n        if sys.stderr is not None:\n            sys.stderr.write("OMNIX_LPAC_IMPORTER_PROBE:" + label + "\\n")\n            sys.stderr.flush()\n    except Exception:\n        pass\n\ndef _omnix_probe_wrap(label):\n    def decorate(function):\n        def wrapped(*args, **kwargs):\n            try:\n                return function(*args, **kwargs)\n            except ImportError:\n                _omnix_probe_mark(label)\n                raise\n        return wrapped\n    return decorate\n\n'''
+                helper = _PROBE_HELPERS
                 edits.append((node.end_lineno, node.end_lineno, helper))
             if name in _IMPORTS:
                 imports.add(name)

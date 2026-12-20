@@ -47,6 +47,21 @@ def test_instrumentation_marks_fixed_operations_without_private_text(monkeypatch
     assert classify_lpac_boot(b"OMNIX_LPAC_IMPORTER_PROBE:private_value\n", b"", 1, "exit")["bootstrap_probe_marker"] == "unavailable"
 
 
+def test_instrumentation_reports_only_allowlisted_native_import_cause(monkeypatch, capsys):
+    import sys
+    monkeypatch.setitem(sys.modules, "pyimod01_archive", SimpleNamespace())
+    namespace = {}
+    exec(compile(probe.instrument_source(SOURCE), "synthetic.py", "exec"), namespace)
+    namespace["_omnix_probe_error"](ImportError("DLL load failed while importing _socket: private detail", name="_socket"))
+    namespace["_omnix_probe_error"](ImportError("private detail", name="private_module"))
+    output = capsys.readouterr().err
+    assert "private" not in output
+    result = classify_lpac_boot(output.encode(), b"", 1, "exit")
+    assert (result["bootstrap_probe_target"], result["bootstrap_probe_reason"]) == ("_socket", "dll_load")
+    invalid = classify_lpac_boot(b"OMNIX_LPAC_IMPORTER_ERROR:private_module:private_reason\n", b"", 1, "exit")
+    assert invalid["bootstrap_probe_target"] == invalid["bootstrap_probe_reason"] == "unavailable"
+
+
 def test_copy_requires_pin_and_preserves_original(tmp_path, monkeypatch):
     package = tmp_path / "installed" / "PyInstaller"
     loader = package / "loader" / "pyimod02_importers.py"

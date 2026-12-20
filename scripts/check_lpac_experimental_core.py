@@ -260,6 +260,8 @@ def protected_boot_summary(output: bytes) -> list[tuple[str, dict[str, str]]]:
         "bootstrap_target": {"sys", "os", "io", "_thread", "_frozen_importlib", "pyimod01_archive", "importlib", "collections", "encodings", "types", "enum", "pathlib", "typing", "marshal", "zlib", "struct", "ctypes", "hashlib", "json", "re", "_socket", "_ctypes", "unavailable"},
         "bootstrap_importer_line": {"20", "21", "22", "24", "25", "27", "78", "169", "175", "382", "448", "631", "646", "651", "unavailable"},
         "bootstrap_probe_marker": {"import_os", "import_io", "import_frozen", "import_thread", "import_archive", "finder_lookup", "loader_execute", "loader_code", "entrypoint_code", "install", "unavailable"},
+        "bootstrap_probe_target": {"_socket", "_ctypes", "_ssl", "_hashlib", "_struct", "zlib", "_sqlite3", "_cffi_backend", "_winapi", "select", "unavailable"},
+        "bootstrap_probe_reason": {"dll_load", "missing_module", "missing_symbol", "unclassified", "unavailable"},
         "bootstrap_missing": {"_ctypes", "_socket", "_ssl", "zlib", "_struct", "_hashlib", "_cffi_backend", "_sqlite3", "cryptography", "cryptography.hazmat.bindings._rust", "unavailable"},
     }
     prefixes = {b"Immutable provider boot categories: ": "provider", b"Immutable Guardian boot categories: ": "guardian"}

@@ -37,7 +37,7 @@ export default function ModelRoutingPreview({ connected }: { connected: boolean 
       </li>)}</ol> : <p>No eligible saved routes remain.</p>}
       {preview.truncated && <p>Only the first five routes are shown.</p>}
       <h4>Tool-request route order</h4>
-      <p className="muted">Strict Free prefers saved verified tool probes. Untested routes may be attempted under current policy. These results do not grant tool permissions or verify a live model.</p>
+      <p className="muted">Tool requests require a saved successful tool probe. These results do not grant tool permissions or verify a live model.</p>
       {preview.tool_routes.length ? <ol>{preview.tool_routes.map(route => <li key={`${route.provider}/${route.model}`}>
         {route.provider}/{route.model} · {toolLabels[route.tool_probe]} · {labels[route.policy]}
       </li>)}</ol> : <p>No saved tool-request routes remain.</p>}

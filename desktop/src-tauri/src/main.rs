@@ -1424,6 +1424,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_model_tool_probe(model: String, confirmed: bool) state {
+        if !confirmed || model.trim() != model || model.is_empty() || model.len() > 200 {
+            return Err("A confirmed exact model is required".into());
+        }
+        request(&state, "POST", "/v1/models/tool-probe", Some(json!({"model": model, "confirmed": true})))
+    }
+}
+
+blocking_backend_command! {
     backend_set_model(
         model: String,
     ) state {
@@ -4063,6 +4072,7 @@ fn main() {
             backend_diagnostics,
             backend_models,
             backend_model_routing_preview,
+            backend_model_tool_probe,
             backend_set_model,
             backend_set_provider,
             backend_set_nemotron_local_endpoint,

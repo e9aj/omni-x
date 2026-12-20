@@ -785,6 +785,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/v1/goal-dependency-impact":
                 from .goal_dependency_impact import goal_dependency_impact
                 self._json(200, goal_dependency_impact(self.server.tasks, self._body()))
+            elif self.path == "/v1/models/tool-probe":
+                from .desktop_model_probe import review_tool_probe
+                self._json(200, {"probe": review_tool_probe(load_settings(), self._store(), self._body())})
             elif self.path == "/v1/goal-recovery-inspection":
                 from .goal_recovery_inspection import goal_recovery_inspection
                 self._json(200, goal_recovery_inspection(self.server.tasks, self._body()))

@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, type ComponentType, type Dispatch, type ReactNo
 import { invoke } from "@tauri-apps/api/core";
 import type { ModelInfo } from "./model-view-types";
 import NemotronModelReview from "./NemotronModelReview";
+import ModelToolProbe from "./ModelToolProbe";
 
 const ModelProbeEvidence = lazy(() => import("./ModelProbeEvidence").then((module) => ({ default: module.ModelProbeEvidence })));
 const NemotronLocalEndpoint = lazy(() => import("./NemotronLocalEndpoint"));
@@ -116,6 +117,7 @@ export default function ModelsView({
                 </span>
                 {Object.entries(item.capabilities).some(([, supported]) => supported) && <small>Catalogue capabilities: {Object.entries(item.capabilities).filter(([, supported]) => supported).map(([capability]) => capability.replaceAll("_", " ")).join(" · ")}{item.capabilities.structured_output === false ? " · structured output unsupported on this endpoint" : ""}</small>}
                 {provider === "omniroute" && item.free && <Suspense fallback={<small>Loading local probe evidence…</small>}><ModelProbeEvidence evidence={item.local_probe} /></Suspense>}
+                {provider === "omniroute" && routingMode === "FREE" && item.free && item.capabilities.tool_calling === true && <ModelToolProbe model={item.id} connected={status.connected} onComplete={() => setModelsRefresh(value => value + 1)} />}
                 {(item.free || (provider === "chatgpt" && item.billing_source === "chatgpt-plan") || (["nvidia", "nemotron-local"].includes(provider) && item.id === "nvidia/nemotron-3-ultra-550b-a55b")) && (
                   <button
                     disabled={!status.connected}

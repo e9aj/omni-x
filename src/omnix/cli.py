@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Catalogue: {len(discovery.models)} models; explicitly free: {len(discovery.free_models)}")
                 for row in probe.probe_models(discovery.free_models):
                     status = "usable" if row["available"] else "unavailable"
-                    tool = "tool-verified" if row.get("tool_probe_verified") else "tool-unverified"
+                    tool = "tool-verified" if row.get("tool_verified") is True else "tool-unverified"
                     error = f"; {row['last_error']}" if row.get("last_error") else ""
                     print(f"{row['model']}: {status}, {tool}, {row['latency_ms']:.0f}ms{error}")
                 return 0

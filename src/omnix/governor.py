@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,11 +37,51 @@ class UsageGovernor:
             raise ValueError("usage budgets are too small")
         self.context_token_budget = context_token_budget
         self.output_token_budget = output_token_budget
+        # Task-local, bounded accounting cache. It stores only strings already
+        # present in this task's messages and their JSON lengths. No data is
+        # shared between governor instances or written to disk.
+        self._content_lengths: OrderedDict[str, int] = OrderedDict()
+        self._cached_characters = 0
+
+    def _content_length(self, content: str) -> int:
+        cached = self._content_lengths.get(content)
+        if cached is not None:
+            self._content_lengths.move_to_end(content)
+            return cached
+        length = len(json.dumps(content, ensure_ascii=False))
+        if 4096 <= len(content) <= 2_000_000:
+            while self._content_lengths and (len(self._content_lengths) >= 128 or
+                    self._cached_characters + len(content) > 2_000_000):
+                removed, _ = self._content_lengths.popitem(last=False)
+                self._cached_characters -= len(removed)
+            self._content_lengths[content] = length
+            self._cached_characters += len(content)
+        return length
+
+    def _request_characters(self, messages: list[dict[str, Any]], additional_context: Any) -> int:
+        # Small requests are cheaper to encode as a single object. For large
+        # messages, reuse the exact encoded string lengths on later steps.
+        if not any(isinstance(item.get("content"), str) and len(item["content"]) >= 4096 for item in messages):
+            return len(json.dumps({"messages": messages, "additional_context": additional_context},
+                                  ensure_ascii=False, separators=(",", ":")))
+        def encoded(value: Any) -> int:
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+        total = len('{"messages":[') + len('],"additional_context":') + 1 + encoded(additional_context)
+        total += max(0, len(messages) - 1)
+        for item in messages:
+            content = item.get("content")
+            if isinstance(content, str) and len(content) >= 4096:
+                # Preserve every other field and its JSON escaping exactly.
+                total += encoded({**item, "content": ""}) - 2 + self._content_length(content)
+            else:
+                total += encoded(item)
+        return total
 
     def prepare(self, messages: list[dict[str, Any]], additional_context: Any = None) -> GovernorDecision:
         if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
             raise ValueError("messages must be a list of objects")
-        original_chars = len(json.dumps({"messages": messages, "additional_context": additional_context}, ensure_ascii=False, separators=(",", ":")))
+        original_chars = self._request_characters(messages, additional_context)
         original = (original_chars + 3) // 4
         replaced_chars = 0
         # Keep exact, large, repeated results once per tool name in this one
@@ -72,7 +113,7 @@ class UsageGovernor:
                         # length exactly, including escapes, without serialising
                         # the entire conversation and schemas a second time.
                         if prior[1] is None:
-                            encoded_delta = (len(json.dumps(content, ensure_ascii=False))
+                            encoded_delta = (self._content_length(content)
                                              - len(json.dumps(item["content"], ensure_ascii=False)))
                             seen[key] = (call_id, digest, encoded_delta)
                         replaced_chars += encoded_delta

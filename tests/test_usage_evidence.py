@@ -24,7 +24,7 @@ def test_incomplete_usage_is_not_a_zero_measurement(usage):
 def test_incomplete_turn_excludes_entire_task_from_matched_evidence(tmp_path):
     store = Store(tmp_path / "usage.sqlite")
     try:
-        runtime = SimpleNamespace(store=store)
+        runtime = SimpleNamespace(store=store, evaluation_mode=False)
         route = Route("fixture", "model")
         team_id = store.save_workforce("Fixture", [{"role": "Reviewer", "prompt": "Review evidence"}], "")
         team = next(t for t in store.workforce() if t["id"] == team_id)
@@ -66,12 +66,26 @@ def test_failed_fallback_attempt_marks_successful_task_usage_incomplete(monkeypa
     try:
         router = Router(Settings(provider="omniroute", model="first-free", mode="FREE",
                                  free_models=["first-free", "second-free"]))
-        runtime = SimpleNamespace(store=store)
+        runtime = SimpleNamespace(store=store, evaluation_mode=False)
         record = lambda route, usage, latency: AgentRuntime._record_usage(runtime, "task", route, usage, latency)
         _, route = router.complete([{"role": "user", "content": "fixture"}], record=record)
         assert route.model == "second-free"
         assert unreported_usage_tasks(store.db, ["task"]) == {"task"}
         assert store.db.execute("SELECT SUM(input_tokens) FROM usage WHERE task_id='task'").fetchone()[0] == 10
+    finally:
+        store.db.close()
+
+
+def test_controlled_evaluation_rejects_changed_route_identity(tmp_path):
+    store = Store(tmp_path / "identity.sqlite")
+    try:
+        runtime = SimpleNamespace(store=store, evaluation_mode=True,
+                                  settings=Settings(provider="omniroute", model="pinned-free"))
+        with pytest.raises(RuntimeError, match="route identity changed"):
+            AgentRuntime._record_usage(runtime, "task", Route("omniroute", "unexpected"),
+                                       {"prompt_tokens": 10, "completion_tokens": 2}, 1)
+        assert store.db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0
+        assert store.db.execute("SELECT COUNT(*) FROM events WHERE kind='provider_usage_unavailable'").fetchone()[0] == 1
     finally:
         store.db.close()
 

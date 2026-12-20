@@ -7,7 +7,7 @@ export type ScreenPngReceipt = {
   format: typeof FORMAT; version: 1; sha256: string; bytes: number; width: number; height: number;
 };
 
-function checkedReceipt(value: unknown): ScreenPngReceipt {
+export function checkedScreenPngReceipt(value: unknown): ScreenPngReceipt {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid PNG receipt.");
   const item = value as ScreenPngReceipt;
   if (Object.keys(item).sort().join(",") !== "bytes,format,height,sha256,version,width" ||
@@ -28,7 +28,7 @@ export async function createScreenPngReceipt(png: Blob): Promise<ScreenPngReceip
   if (!png.size || png.size > SCREEN_PNG_READBACK_LIMIT) throw new Error("Choose a PNG of 12 MB or less.");
   const bytes = new Uint8Array(await png.arrayBuffer());
   const { width, height } = inspectScreenPngStructure(bytes);
-  return checkedReceipt({ format: FORMAT, version: 1, sha256: await digest(bytes), bytes: bytes.length, width, height });
+  return checkedScreenPngReceipt({ format: FORMAT, version: 1, sha256: await digest(bytes), bytes: bytes.length, width, height });
 }
 
 export async function readScreenPngReceipt(file: Blob): Promise<ScreenPngReceipt> {
@@ -36,13 +36,13 @@ export async function readScreenPngReceipt(file: Blob): Promise<ScreenPngReceipt
   let value: unknown;
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())); }
   catch { throw new Error("The PNG receipt is not valid UTF-8 JSON."); }
-  return checkedReceipt(value);
+  return checkedScreenPngReceipt(value);
 }
 
 /** Verify the selected PNG locally, including the existing structure and opacity checks. */
 export async function verifyScreenPngReceipt(png: Blob, receipt: ScreenPngReceipt,
   verify: typeof verifyScreenPngReadback = verifyScreenPngReadback): Promise<boolean> {
-  const expected = checkedReceipt(receipt);
+  const expected = checkedScreenPngReceipt(receipt);
   if (png.size !== expected.bytes) return false;
   const checked = await verify(png, null);
   if (checked.width !== expected.width || checked.height !== expected.height || checked.bytes !== expected.bytes) return false;

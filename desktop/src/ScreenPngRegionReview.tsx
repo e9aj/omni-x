@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { PixelCrop } from "./screen-crop";
 import { inspectScreenPngStructure, SCREEN_PNG_READBACK_LIMIT } from "./screen-png-readback";
-import { checkedScreenPixelRegions, checkScreenPngRegions, screenRegionFromDisplay,
+import ScreenPngRegionReceiptReview from "./ScreenPngRegionReceiptReview";
+import { parseScreenPixelFields, checkedScreenPixelRegions, checkScreenPngRegions, screenRegionFromDisplay,
   type ScreenRegionPixelResult } from "./screen-png-region-check";
 
 type Source = { blob: Blob; url: string; width: number; height: number; kind: "prepared" | "file" };
@@ -9,10 +10,7 @@ type Fields = Record<keyof PixelCrop, string>;
 const initial: Fields = { left: "0", top: "0", width: "1", height: "1" };
 const fieldsOf = (region: PixelCrop): Fields => ({ left: String(region.left), top: String(region.top),
   width: String(region.width), height: String(region.height) });
-function regionOf(fields: Fields): PixelCrop {
-  if (Object.values(fields).some(value => !/^(0|[1-9]d*)$/.test(value))) throw new Error("Enter whole-pixel coordinates.");
-  return { left: Number(fields.left), top: Number(fields.top), width: Number(fields.width), height: Number(fields.height) };
-}
+
 
 export default function ScreenPngRegionReview({ reference, disabled }: { reference: Blob | null; disabled: boolean }) {
   const [source, setSource] = useState<Source>();
@@ -34,25 +32,28 @@ export default function ScreenPngRegionReview({ reference, disabled }: { referen
   }, [reference]);
   useEffect(() => () => { if (source) URL.revokeObjectURL(source.url); }, [source]);
 
-  async function load(blob: Blob | undefined, kind: Source["kind"]) {
-    if (!blob || disabled || busy) return;
+  async function load(blob: Blob | undefined, kind: Source["kind"], restored?: PixelCrop[]): Promise<boolean> {
+    if (!blob || disabled || busy) return false;
     const ticket = ++generation.current;
-    setBusy(true); setNotice(""); setResults(undefined);
+    setBusy(true); setNotice("");
     try {
       if (!blob.size || blob.size > SCREEN_PNG_READBACK_LIMIT) throw new Error("Choose a PNG of 12 MB or less.");
       const dimensions = inspectScreenPngStructure(new Uint8Array(await blob.arrayBuffer()));
-      if (ticket !== generation.current || latest.current.disabled || (kind === "prepared" && latest.current.reference !== blob)) return;
+      if (ticket !== generation.current || latest.current.disabled || (kind === "prepared" && latest.current.reference !== blob)) return false;
+      const nextRegions = restored ? checkedScreenPixelRegions(restored, dimensions.width, dimensions.height) : [];
       setSource({ blob, url: URL.createObjectURL(blob), ...dimensions, kind });
-      setRegions([]); setFields(initial); drag.current = null;
-      setNotice("Select the regions you expect to be opaque black.");
+      setRegions(nextRegions); setResults(undefined); setFields(initial); drag.current = null;
+      setNotice(restored ? "Verified region bounds opened. Check the pixels again to review them." : "Select the regions you expect to be opaque black.");
+      return true;
     } catch {
-      if (ticket === generation.current) { setSource(undefined); setRegions([]); setNotice("Choose a supported metadata-free PNG within the local limits."); }
+      if (ticket === generation.current) setNotice("The PNG could not be opened. The existing region selection was preserved.");
+      return false;
     } finally { if (ticket === generation.current) setBusy(false); }
   }
   function add() {
     if (!current || disabled || busy) return;
     try {
-      const next = checkedScreenPixelRegions([...regions, regionOf(fields)], current.width, current.height);
+      const next = checkedScreenPixelRegions([...regions, parseScreenPixelFields(fields)], current.width, current.height);
       setRegions(next); setResults(undefined); setNotice("");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Invalid region."); }
   }
@@ -85,7 +86,7 @@ export default function ScreenPngRegionReview({ reference, disabled }: { referen
   }
   let outline: PixelCrop | undefined;
   if (current) {
-    try { outline = checkedScreenPixelRegions([regionOf(fields)], current.width, current.height)[0]; } catch { /* Editable bounds. */ }
+    try { outline = checkedScreenPixelRegions([parseScreenPixelFields(fields)], current.width, current.height)[0]; } catch { /* Editable bounds. */ }
   }
   return <details className="candidate">
     <summary>Check opaque black pixels in selected PNG regions</summary>
@@ -124,5 +125,7 @@ export default function ScreenPngRegionReview({ reference, disabled }: { referen
       </>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}
+    <ScreenPngRegionReceiptReview png={current?.blob ?? null} results={results} disabled={disabled || busy}
+      onRestore={(blob, regions) => load(blob, "file", regions)} />
   </details>;
 }

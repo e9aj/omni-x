@@ -4,6 +4,16 @@ import { validateScreenImageDimensions } from "./screen-image-limits";
 
 export type ScreenRegionPixelResult = { region: PixelCrop; black: number; total: number };
 
+export function parseScreenPixelFields(fields: Record<keyof PixelCrop, string>): PixelCrop {
+  if (!fields || Object.keys(fields).sort().join(",") !== "height,left,top,width" ||
+      Object.values(fields).some(value => typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value))) {
+    throw new Error("Enter whole-pixel coordinates.");
+  }
+  const region = { left: Number(fields.left), top: Number(fields.top), width: Number(fields.width), height: Number(fields.height) };
+  if (!Object.values(region).every(Number.isSafeInteger)) throw new Error("Enter whole-pixel coordinates.");
+  return region;
+}
+
 export function checkedScreenPixelRegions(regions: PixelCrop[], width: number, height: number): PixelCrop[] {
   validateScreenImageDimensions(width, height);
   if (!Array.isArray(regions) || regions.length < 1 || regions.length > 8 || regions.some(region =>

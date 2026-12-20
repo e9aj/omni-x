@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { encodeReviewedScreenPng, screenExportSourceMatches, type ScreenExportSource } from "./screen-png-export";
 import type { ScreenImageLineage } from "./screen-image-lineage";
 import ScreenPngReadback from "./ScreenPngReadback";
+import ScreenPngRegionReview from "./ScreenPngRegionReview";
 import { createScreenPngReceipt, type ScreenPngReceipt } from "./screen-png-receipt";
 import { saveReviewedJson } from "./save-reviewed-json";
 
@@ -117,5 +118,6 @@ export default function ScreenPngExport({ source, readCurrent, disabled, lineage
       <button type="button" disabled={savingReceipt} onClick={() => { setReceipt(undefined); setReceiptConsent(false); receiptSource.current = null; }}>Clear receipt</button>
     </div>}
     <ScreenPngReadback reference={currentPreview?.blob ?? null} disabled={disabled || busy} />
+    <ScreenPngRegionReview reference={currentPreview?.blob ?? null} disabled={disabled || busy || savingReceipt} />
   </section>;
 }

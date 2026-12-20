@@ -137,6 +137,7 @@ const CouncilView = lazy(() => import("./CouncilView").then((module) => ({ defau
 const SecureUpdateReview = lazy(() => import("./SecureUpdateReview"));
 const ScreenPngExport = lazy(() => import("./ScreenPngExport"));
 const ScreenPngReadback = lazy(() => import("./ScreenPngReadback"));
+const ScreenPngRegionReview = lazy(() => import("./ScreenPngRegionReview"));
 const ScreenFileReview = lazy(() => import("./ScreenFileReview"));
 const ScreenOriginalComparison = lazy(() => import("./ScreenOriginalComparison"));
 const ScreenImageCheckpointReview = lazy(() => import("./ScreenImageCheckpointReview"));
@@ -8526,6 +8527,7 @@ export function App() {
                 revision={clipboardImageRevisionRef.current} text={screenOcrText} hasImage={!!clipboardImageUrl}
                 disabled={screenNoteSaving || screenCropBusy || screenResizeBusy || screenOcrBusy} onApply={applyReviewedScreenFile} /></Suspense></FeatureLoadBoundary>
               {!clipboardImageUrl && <FeatureLoadBoundary feature="Screenshot PNG verification"><Suspense fallback={<p role="status">Loading PNG verification…</p>}><ScreenPngReadback reference={null} disabled={false} /></Suspense></FeatureLoadBoundary>}
+              {!clipboardImageUrl && <FeatureLoadBoundary feature="Screenshot region review"><Suspense fallback={<p role="status">Loading region review…</p>}><ScreenPngRegionReview reference={null} disabled={false} /></Suspense></FeatureLoadBoundary>}
               {clipboardImageUrl && screenImageSize && <fieldset id="screen-image-region-controls" tabIndex={-1} className="screen-crop-controls" disabled={screenCropBusy || screenResizeBusy || screenOcrBusy || screenNoteSaving}>
                 <legend>Select a region before local OCR</legend>
                 <p className="muted">Drag across the reviewed screenshot to select a region, or enter percentages with the keyboard. Crop to keep the region, or cover the region with opaque black pixels while keeping the rest of the image. Preview the exact result before applying it. Applying clears reviewed text after confirmation; the OS clipboard is unchanged.</p>

@@ -1364,3 +1364,7 @@ Guardian closure snapshots now bind the saved assessment scope, finding content,
 AI Migration saved notes now retain a count-only warning for recognised visible media omitted from ordinary and complete-conversation imports. Media content remains excluded. The focused migration suite passed 51 tests.
 
 At 730b905, Security passed and the Linux CI jobs passed. Windows CI and packaged Windows validation were still running at review. The production LPAC gate remains disabled.
+
+### 20 December 2026 - Screen region review
+
+Screen Awareness now opens the existing PNG region verification and portable receipt review alongside the prepared export, and can reopen saved evidence without an active screenshot. Six focused checks, TypeScript and the production build passed locally. Packaged interaction remains unverified.

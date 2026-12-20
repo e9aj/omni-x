@@ -57,6 +57,7 @@ def test_host_and_lpac_rejections_both_required(tmp_path, monkeypatch):
         return 1, response(request), b""
 
     monkeypatch.setattr(candidate.subprocess, "run", host)
+    monkeypatch.setattr(candidate, "_host_environment", lambda: {"SystemRoot": "synthetic", "LOCALAPPDATA": "synthetic"})
     monkeypatch.setattr(candidate, "_run_case", lpac)
     candidate.check_candidate_rejections(tmp_path)
     assert calls == ["host", "lpac"] * len(cases)

@@ -24,9 +24,14 @@ def test_fixed_rights_require_host_positive_and_worker_denial():
 
 
 def test_capture_cannot_run_without_hosted_immutable_gate(tmp_path, monkeypatch):
+    from omnix import windows_lpac_worker as worker
+
     monkeypatch.delenv("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", raising=False)
     image = tmp_path / "unused.exe"
     image.touch()
+    # Exercise the Windows gate on every test platform without opening a process.
+    monkeypatch.setattr(worker, "os", SimpleNamespace(name="nt", environ={}))
+    monkeypatch.setattr(worker, "_native", lambda: pytest.fail("Native launch must remain gated"))
     with pytest.raises(ValueError, match="hosted immutable diagnostic"):
         LpacWorker("unused.exe", capture_token_boundaries=True)
     with pytest.raises(ValueError, match="hosted diagnostic gate"):

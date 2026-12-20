@@ -1101,6 +1101,14 @@ fn begin_backend_shutdown(app: AppHandle) {
                     .exiting
                     .store(true, Ordering::SeqCst);
                 shutdown_app.exit(0);
+                #[cfg(windows)]
+                {
+                    // The Windows runtime can retain the native window after
+                    // accepting an exit request. Only after backend cleanup
+                    // and an authorised exit, close the exact Tauri main HWND.
+                    thread::sleep(Duration::from_secs(2));
+                    close_owned_main_window_after_exit(&shutdown_app);
+                }
             })
         {
             supervisor_log(&format!("could not start shutdown worker: {error}"));
@@ -1110,6 +1118,47 @@ fn begin_backend_shutdown(app: AppHandle) {
             app.exit(1);
         }
     }
+}
+
+#[cfg(windows)]
+fn may_close_owned_main_window(
+    exit_authorized: bool,
+    thread: u32,
+    owner: u32,
+    current: u32,
+    valid: bool,
+) -> bool {
+    exit_authorized && thread != 0 && owner == current && current != 0 && valid
+}
+
+#[cfg(windows)]
+fn close_owned_main_window_after_exit(app: &AppHandle) {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentProcessId,
+        UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow, PostMessageW},
+    };
+    let authorized = app.state::<BackendState>().exiting.load(Ordering::SeqCst);
+    if !authorized {
+        return;
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let mut owner = 0;
+    let accepted = unsafe {
+        let thread = GetWindowThreadProcessId(hwnd.0, &mut owner);
+        may_close_owned_main_window(
+            authorized,
+            thread,
+            owner,
+            GetCurrentProcessId(),
+            IsWindow(hwnd.0) != 0,
+        ) && PostMessageW(hwnd.0, WM_CLOSE_MESSAGE, 0, 0) != 0
+    };
+    supervisor_log(&format!("authorised main-window close fallback accepted={accepted}"));
 }
 
 fn should_prevent_native_close(exit_authorized: bool) -> bool {
@@ -4553,6 +4602,18 @@ mod tests {
     fn close_is_vetoed_during_cleanup_but_allowed_after_exit_authorisation() {
         assert!(super::should_prevent_native_close(false));
         assert!(!super::should_prevent_native_close(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn close_fallback_requires_authorised_live_owned_window() {
+        use super::may_close_owned_main_window;
+        assert!(may_close_owned_main_window(true, 7, 42, 42, true));
+        assert!(!may_close_owned_main_window(false, 7, 42, 42, true));
+        assert!(!may_close_owned_main_window(true, 0, 42, 42, true));
+        assert!(!may_close_owned_main_window(true, 7, 43, 42, true));
+        assert!(!may_close_owned_main_window(true, 7, 0, 0, true));
+        assert!(!may_close_owned_main_window(true, 7, 42, 42, false));
     }
 
     fn serve_probe(

@@ -943,6 +943,13 @@ class Handler(BaseHTTPRequestHandler):
                 settings = load_settings()
                 if not config_path().exists() and settings.provider == "openai":
                     settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
+                # A workspace may restore the route already in use. Avoid contacting
+                # a gateway or account merely to save unrelated local preferences.
+                # Changed routes still undergo the full selection checks below, and
+                # inference independently revalidates its current route and price.
+                same_route = ((provider is None or provider == settings.provider)
+                              and (mode is None or mode == settings.mode)
+                              and model is not None and model.strip() == settings.model)
                 if preference is not None:
                     settings.content_preference = preference
                 if runtime is not None:
@@ -978,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
                         if provider == "omniroute":
                             settings.model = "auto/best-free"
                             settings.free_models = []
-                if model is not None:
+                if model is not None and not same_route:
                     if settings.provider == "chatgpt":
                         from .chatgpt_plan import ChatGPTPlanError, list_models
                         try:

@@ -4,11 +4,13 @@ import MigrationRedactedDraft from "./MigrationRedactedDraft";
 import MigrationMessageSelection from "./MigrationMessageSelection";
 import MigrationMessageWindow from "./MigrationMessageWindow";
 import type { RedactedMigrationDraft } from "./migration-redacted-draft";
+import type { WindowDraft } from "./migration-message-window";
 
-export default function MigrationExcerpt({ path, source: rawSource, disabled, onStage, onImport, onImportRedacted }: {
+export default function MigrationExcerpt({ path, source: rawSource, disabled, onStage, onImport, onImportRedacted, onImportWindow }: {
   path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
   onImport: (preview: MigrationExcerpt, destination: string) => Promise<void>;
   onImportRedacted: (preview: RedactedMigrationDraft, destination: string) => Promise<void>;
+  onImportWindow: (draft: WindowDraft, destination: string) => Promise<void>;
 }) {
   // Textareas normalise line endings. The importer uses the same UTF-16 offsets.
   const source = { ...rawSource, content: rawSource.content.replace(/\r\n?/g, "\n") };
@@ -44,7 +46,7 @@ export default function MigrationExcerpt({ path, source: rawSource, disabled, on
     void onImport(current, destination.trim());
   }
   return <>
-  <MigrationMessageWindow key={path + ":" + source.conversation_id + ":" + source.source_sha256} path={path} source={source} disabled={disabled} onStage={onStage} />
+  <MigrationMessageWindow key={path + ":" + source.conversation_id + ":" + source.source_sha256} path={path} source={source} disabled={disabled} onStage={onStage} onImport={onImportWindow} />
   <MigrationMessageSelection key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImport} />
   <MigrationRedactedDraft key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImportRedacted} />
   <details className="candidate">

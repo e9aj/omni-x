@@ -4,8 +4,9 @@ import json
 import pytest
 
 from omnix.conversation_migration import ConversationImportError, inspect_conversation, inspect_export
+from omnix.brain import MarkdownVault, VaultError
 from omnix.document_intelligence import DocumentExtractor
-from omnix.migration_message_window import inspect_message_window
+from omnix.migration_message_window import import_reviewed_window, inspect_message_window, reviewed_window_note
 
 
 def _message(role, text, **fields):
@@ -71,3 +72,41 @@ def test_claude_visible_message_filter_and_per_message_limit(tmp_path):
     assert page["total"] == 4 and page["next_offset"] is None
     assert page["messages"][-1] == {"role": "user", "text": "x" * 20_000, "truncated": True}
     assert "PRIVATE" not in json.dumps(page)
+
+
+def test_exact_reviewed_window_creates_only_new_note(tmp_path):
+    extractor, digest = _export(tmp_path, {"id": "fixture", "mapping": {
+        "a": _message("user", "A😀B\r\n~~~\n```"),
+        "b": _message("assistant", "Later reply"),
+        "private": _message("assistant", "PRIVATE", metadata={"channel": "analysis"}),
+    }})
+    passages = [{"index": 0, "start": 0, "end": 4}, {"index": 1, "start": 0, "end": 5}]
+    title, note = reviewed_window_note(extractor, "export.json", "fixture@0", digest, 0, passages)
+    assert title == "Conversation 1 selected messages"
+    assert "## Message 1 · user\n\n```text\nA😀B\n```" in note
+    assert "## Message 2 · assistant\n\n```text\nLater\n```" in note
+    assert "PRIVATE" not in note and "export.json" not in note
+    fingerprint = hashlib.sha256(note.encode()).hexdigest()
+    vault = MarkdownVault(tmp_path / "vault")
+    with pytest.raises(ConversationImportError, match="exact reviewed"):
+        import_reviewed_window(extractor, vault, "export.json", "fixture@0", digest, 0, passages, "0" * 64, "imports/test.md")
+    assert not (tmp_path / "vault" / "imports" / "test.md").exists()
+    result = import_reviewed_window(extractor, vault, "export.json", "fixture@0", digest, 0, passages, fingerprint, "imports/test.md")
+    assert result["note_sha256"] == fingerprint and vault.read(result["path"]) == note
+    with pytest.raises(VaultError, match="already exists"):
+        import_reviewed_window(extractor, vault, "export.json", "fixture@0", digest, 0, passages, fingerprint, "imports/test.md")
+    (tmp_path / "export.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ConversationImportError, match="changed"):
+        import_reviewed_window(extractor, vault, "export.json", "fixture@0", digest, 0, passages, fingerprint, "imports/new.md")
+    assert not (tmp_path / "vault" / "imports" / "new.md").exists()
+
+
+@pytest.mark.parametrize("passages", [
+    [], [{"index": 0, "start": 1, "end": 2}], [{"index": 0, "start": 0, "end": 50_000}],
+    [{"index": True, "start": 0, "end": 1}], [{"index": 1, "start": 0, "end": 1}],
+    [{"index": 0, "start": 0, "end": 1}, {"index": 0, "start": 1, "end": 3}],
+])
+def test_invalid_window_selections_never_create(tmp_path, passages):
+    extractor, digest = _export(tmp_path, {"id": "fixture", "mapping": {"a": _message("user", "A😀B")}})
+    with pytest.raises(ConversationImportError):
+        reviewed_window_note(extractor, "export.json", "fixture@0", digest, 0, passages)

@@ -2159,6 +2159,27 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_import_message_window(path: String, conversation_id: String, source_sha256: String,
+        offset: u32, passages: Vec<Value>, note_sha256: String, destination: String) state {
+        let valid_hash = |hash: &str| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip"))
+            || conversation_id.trim().is_empty() || conversation_id.len() > 220 || !valid_hash(&source_sha256)
+            || !valid_hash(&note_sha256) || offset > 100_000 || !offset.is_multiple_of(4)
+            || destination.trim().is_empty() || destination.len() > 400 || passages.is_empty() || passages.len() > 4
+            || !passages.iter().all(|p| p.as_object().is_some_and(|fields| fields.len() == 3
+                && fields.get("index").and_then(Value::as_u64).is_some_and(|v| v < 4)
+                && fields.get("start").and_then(Value::as_u64).is_some_and(|v| v <= 40_000)
+                && fields.get("end").and_then(Value::as_u64).is_some_and(|v| v <= 40_000))) {
+            return Err("visible message import request is invalid".into());
+        }
+        request(&state, "POST", "/v1/brain/import/conversations/message-window", Some(json!({
+            "path": path, "conversation_id": conversation_id, "source_sha256": source_sha256,
+            "offset": offset, "passages": passages, "note_sha256": note_sha256, "destination": destination
+        })))
+    }
+}
+
+blocking_backend_command! {
     backend_brain_import_conversation_excerpt(
         path: String, conversation_id: String, source_sha256: String, start: u32, end: u32,
         note_sha256: String, destination: String, ranges: Option<Vec<Value>>,
@@ -3910,6 +3931,7 @@ fn main() {
             backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,
             backend_brain_import_conversation_excerpt,
+            backend_brain_import_message_window,
             backend_custom_instructions,
             backend_goal_dispatch_window,
             backend_goal_allowance_review,

@@ -4,8 +4,9 @@ import { checkedMessageWindow, previewWindowDraft, recheckWindowDraft, type Mess
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 import type { MigrationExcerptSource } from "./migration-excerpt";
 
-export default function MigrationMessageWindow({ path, source, disabled, onStage }: {
+export default function MigrationMessageWindow({ path, source, disabled, onStage, onImport }: {
   path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
+  onImport: (draft: WindowDraft, destination: string) => Promise<void>;
 }) {
   const [windowPage, setWindowPage] = useState<MigrationMessageWindow | null>(null);
   const [passages, setPassages] = useState<MessagePassage[]>([]);
@@ -15,6 +16,8 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   const [highestPage, setHighestPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [destination, setDestination] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const request = useRef(0);
   const live = useRef({ path, id: source.conversation_id, sha: source.source_sha256, disabled });
   live.current = { path, id: source.conversation_id, sha: source.source_sha256, disabled };
@@ -23,11 +26,11 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
   useEffect(() => {
     request.current++;
     setWindowPage(null); setPassages([]); setDraft(null); setReviewed(false);
-    setReviewPage(0); setHighestPage(0); setBusy(false); setNotice("");
+    setReviewPage(0); setHighestPage(0); setBusy(false); setNotice(""); setDestination(""); setConfirming(false);
     return () => { request.current++; };
   }, [key]);
   function clearDraft() {
-    setDraft(null); setReviewed(false); setReviewPage(0); setHighestPage(0); setNotice("");
+    setDraft(null); setReviewed(false); setReviewPage(0); setHighestPage(0); setNotice(""); setConfirming(false);
   }
   async function readPage(offset: number) {
     const result = await invoke<unknown>("backend_brain_inspect_message_window", {
@@ -84,6 +87,24 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
       }
     } finally { if (token === request.current) setBusy(false); }
   }
+  async function importDraft() {
+    if (!draft || !reviewed || !migrationFullReviewPagesShown(draft.note, highestPage) || disabled || busy || !destination.trim()) return;
+    if (!confirming) { setConfirming(true); return; }
+    const token = ++request.current;
+    setBusy(true); setNotice("Rechecking the local export…");
+    try {
+      const fresh = await readPage(draft.window.offset);
+      if (token !== request.current || key !== liveKey() || live.current.disabled) return;
+      const checked = recheckWindowDraft(draft, fresh);
+      setConfirming(false);
+      await onImport(checked, destination.trim());
+    } catch {
+      if (token === request.current && key === liveKey()) {
+        clearDraft(); setWindowPage(null); setPassages([]);
+        setNotice("The export or selection changed. Inspect the export again.");
+      }
+    } finally { if (token === request.current) setBusy(false); }
+  }
   const shown = draft ? migrationFullReviewPage(draft.note, reviewPage) : null;
   const allShown = !!draft && migrationFullReviewPagesShown(draft.note, highestPage);
   return <details className="candidate">
@@ -130,8 +151,13 @@ export default function MigrationMessageWindow({ path, source, disabled, onStage
             setReviewPage(reviewPage + 1); setHighestPage(Math.max(highestPage, reviewPage + 1));
           }}>Next draft page</button></div>}
         {!allShown && <p className="muted">Display every draft page before confirming.</p>}
-        <label className="checkbox-row"><input type="checkbox" checked={reviewed} disabled={!allShown} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the complete proposed draft.</label>
+        <label className="checkbox-row"><input type="checkbox" checked={reviewed} disabled={!allShown} onChange={(event) => { setReviewed(event.target.checked); setConfirming(false); }} /> I reviewed the complete proposed draft.</label>
         <button type="button" disabled={!reviewed || !allShown} onClick={() => void stage()}>Open reviewed passages in Studio</button>
+        <label>New Brain note path<input value={destination} maxLength={400} placeholder="Imports/selected-passages.md"
+          onChange={(event) => { setDestination(event.target.value); setConfirming(false); }} /></label>
+        {confirming && <p role="status">Create only this exact reviewed note at {destination.trim()}? Existing notes will be preserved.</p>}
+        <button type="button" disabled={!reviewed || !allShown || !destination.trim()} onClick={() => void importDraft()}>{confirming ? "Confirm passage import" : "Review passage import"}</button>
+        {confirming && <button type="button" onClick={() => setConfirming(false)}>Cancel passage import</button>}
         <button type="button" onClick={clearDraft}>Discard draft preview</button>
       </>}
     </fieldset>

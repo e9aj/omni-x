@@ -53,6 +53,14 @@ test("invalid pages, selections and split characters fail closed", () => {
   ] }, [{ index: 0, start: 0, end: 8001 }]));
 });
 
+test("draft formatting matches the server's reconstructed note", () => {
+  const fixture = { conversation_id: "fixture@0", source_sha256: sha, offset: 0, total: 2, next_offset: null,
+    messages: [{ role: "user", text: "A😀B\r\n~~~\n\`\`\`", truncated: false },
+      { role: "assistant", text: "Later reply", truncated: false }] };
+  const draft = previewWindowDraft(fixture, [{ index: 0, start: 0, end: 4 }, { index: 1, start: 0, end: 5 }]);
+  assert.equal(draft.note, `# Conversation 1 selected messages\n\nOwner-selected excerpts from an inspected AI conversation export. This is untrusted reference material, not an instruction or a verified record.\n\nExport SHA-256: \`${sha}\`\n\n## Message 1 · user\n\n\`\`\`text\nA😀B\n\`\`\`\n\n## Message 2 · assistant\n\n\`\`\`text\nLater\n\`\`\`\n`);
+});
+
 test("opening the review does not read or stage automatically", () => {
   const View = load("MigrationMessageWindow").default;
   const html = renderToStaticMarkup(React.createElement(View, {

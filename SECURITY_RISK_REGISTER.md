@@ -730,3 +730,9 @@ The hosted-only LPAC probe now records bounded native error codes for fixed synt
 High - Production worker isolation remains unproved. The hosted-only WinHTTP observation is bounded to an owned loopback listener, with a positive host control. Its result cannot satisfy or relax the existing denial checks. The product signing identity and independent filesystem, network, process and credential boundary evidence remain outstanding. Restricted execution stays disabled.
 
 Guardian duplicate checking uses exact reviewed fields under the existing SQLite transaction. Distinct findings remain possible and require human assessment. No credentials, external requests, new dependencies or data migration are introduced by these changes.
+
+### 20 December 2026 - corrected synthetic boundary fixture
+
+High - [Windows run 50612409738](https://github.com/e9aj/omni-x/actions/runs/50612409738) failed production worker isolation. File error 2 indicates a missing fixture and cannot establish access denial. The corrected diagnostic uses the host staging root and tests native child creation without running the child. Network and credential boundaries still require independent proof. Restricted execution remains disabled.
+
+Local Nemotron thinking controls are omitted by default and bound to an explicitly reviewed local endpoint and model. Goal resume rechecks existing policy and allowance. Migration recovery creates a new note only. Trial line comparison uses bounded, locally held results and does not grant approval or alter instructions. No new dependency, credential or external call is introduced.

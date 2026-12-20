@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { WorkforceTrialRatingCorrection } from "./WorkforceTrialRatingCorrection";
 import { WorkforceTrialComparison } from "./WorkforceTrialComparison";
+import { WorkforceTrialResultDifference } from "./WorkforceTrialResultDifference";
 
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
@@ -158,6 +159,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
     {approval && <section aria-label="Controlled trial approval">
       <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>
       {sides.map(s => <div key={s}><h6>{s} result · {approval.review.ratings[s]}/5</h6><pre>{approval.results[s]}</pre></div>)}
+      <WorkforceTrialResultDifference source={approval.results.baseline} proposed={approval.results.candidate} />
       <p>Proposal evidence <code>{approval.review.evidence_sha256}</code></p>
       <label><input type="checkbox" checked={approvalConfirmed} disabled={busy} onChange={e => setApprovalConfirmed(e.target.checked)} />
         I approve this proposal using the reviewed trial evidence.</label>
@@ -173,6 +175,7 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       <button type="button" disabled={busy} onClick={() => { setRetirement(undefined); setRetireConfirmed(false); }}>Cancel retirement</button>
     </section>}
     {review && <div>
+      <WorkforceTrialResultDifference source={review.results.baseline} proposed={review.results.candidate} />
       {sides.map(s => <div key={s}><h6>{s} result</h6><pre>{review.results[s]}</pre>
         <label>Quality rating for {s} <select value={ratings[s]} disabled={busy} onChange={e =>
           setRatings(old => ({ ...old, [s]: Number(e.target.value) }))}>

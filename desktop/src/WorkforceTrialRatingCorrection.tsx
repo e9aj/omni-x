@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { WorkforceTrialResultDifference } from "./WorkforceTrialResultDifference";
 
 type Ratings = { baseline: number; candidate: number };
 type Review = { proposal_id: string; trial_id: string; snapshot_sha256: string; previous_ratings: Ratings;
@@ -61,6 +62,7 @@ export function WorkforceTrialRatingCorrection({ proposalId, trialId, onRecorded
     <p>Review the saved results and append a correction to your quality ratings. No requests run and no instruction or permission changes.</p>
     <button type="button" disabled={busy} onClick={() => void inspect()}>Load rated results</button>
     {results && <fieldset disabled={busy}><legend>Reviewed trial results</legend>
+      <WorkforceTrialResultDifference source={results.results.baseline} proposed={results.results.candidate} />
       {(["baseline", "candidate"] as const).map(side => <div key={side}><h5>{side} · current rating {results.ratings[side]}/5</h5>
         <pre>{results.results[side]}</pre><label>Corrected {side} rating<select value={ratings[side]} onChange={e => {
           setRatings(old => ({ ...old, [side]: Number(e.target.value) })); invalidate();

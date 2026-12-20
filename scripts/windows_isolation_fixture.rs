@@ -36,6 +36,18 @@ extern "system" {
     fn closesocket(socket: usize) -> i32;
 }
 
+// CPython's socket module requests Winsock 1.1 during import. This diagnostic
+// only starts and cleans up Winsock. It creates no socket and contacts no host.
+fn winsock_startup_only(version: u16) -> i32 {
+    let mut data = [0usize; 64];
+    unsafe {
+        let result = WSAStartup(version, data.as_mut_ptr().cast());
+        if result != 0 { return result; }
+        if WSACleanup() != 0 { return 19999; }
+    }
+    0
+}
+
 fn local_loopback(port: u16) -> i32 {
     // Use the native Winsock result. Rust's connect_timeout panicked in the
     // first hosted LPAC run, which cannot establish a network boundary.
@@ -319,6 +331,8 @@ fn run() -> i32 {
     let args: Vec<String> = env::args().collect();
     if args.len() != 3 { return 90; }
     match args[1].as_str() {
+        "runtime-winsock-startup" if args[2] == "v11" => winsock_startup_only(0x0101),
+        "runtime-winsock-startup" if args[2] == "v22" => winsock_startup_only(0x0202),
         "runtime-immutable-control" if args[2] == "synthetic" => immutable_runtime_access(false),
         "runtime-immutable-probe" if args[2] == "synthetic" => immutable_runtime_access(true),
         "runtime-actctx-1" if args[2] == "python313.dll" => probe_activation_context(1),

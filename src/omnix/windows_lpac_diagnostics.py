@@ -211,10 +211,15 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
             status = {"importerror: wsastartup failed: network not ready": "network_not_ready",
                       "importerror: wsastartup failed: requested version not supported": "version_unsupported"}
             result["fatal_wsa_status"] = status.get(line, "other_failure")
-            code = re.fullmatch(r"importerror: wsastartup failed: error code (10013|10014|10022|10036|10067|10091|10092|10093)", line)
+            code = re.fullmatch(r"importerror: wsastartup failed: error code ([0-9]{1,5})", line)
             if code:
-                result["fatal_wsa_error"] = code.group(1)
-                result["fatal_wsa_status"] = "error_code"
+                allowed = {"10013", "10014", "10022", "10036", "10067", "10091", "10092", "10093",
+                           "10104", "10105", "10106", "10107"}
+                if code.group(1) in allowed:
+                    result["fatal_wsa_error"] = code.group(1)
+                    result["fatal_wsa_status"] = "error_code"
+                else:
+                    result["fatal_wsa_status"] = "unrecognised_code"
         elif "partially initialized module" in line:
             reason = "circular_import"
         elif line.startswith("importerror: cannot import name "):

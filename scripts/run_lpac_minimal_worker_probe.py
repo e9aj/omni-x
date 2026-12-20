@@ -76,7 +76,7 @@ def _host_broker(executable: Path, created: int) -> None:
                 process.wait(timeout=10)
 
 
-def check_candidate(bundle: Path, *, packaged: bool = False) -> bool:
+def check_candidate(bundle: Path, *, packaged: bool = False, winsock_diagnostic: bool = False) -> bool:
     """Run exact local-only controls and isolated broker/Guardian journeys."""
     executable = bundle / ("omnix-isolated-worker.exe" if packaged else "omnix-backend.exe")
     created = current_windows_creation_time()
@@ -124,7 +124,7 @@ def check_candidate(bundle: Path, *, packaged: bool = False) -> bool:
         else:
             print(f"Minimal worker: kind={label} result=passed")
     try:
-        check_native_access(bundle)
+        check_native_access(bundle, winsock_diagnostic=winsock_diagnostic)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
         print("Minimal worker native-access result=failed")
         success = False

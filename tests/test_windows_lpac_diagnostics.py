@@ -209,6 +209,8 @@ def test_fatal_import_reason_is_fixed(error, reason):
     ("WSAStartup failed: network not ready", "unavailable", "network_not_ready"),
     ("WSAStartup failed: requested version not supported", "unavailable", "version_unsupported"),
     ("WSAStartup failed: error code 10013", "10013", "error_code"),
+    ("WSAStartup failed: error code 10106", "10106", "error_code"),
+    ("WSAStartup failed: error code 54321", "unavailable", "unrecognised_code"),
     ("WSAStartup failed: error code 123456 private", "unavailable", "other_failure"),
 ])
 def test_fatal_winsock_failure_is_fixed_and_redacted(message, code, status):

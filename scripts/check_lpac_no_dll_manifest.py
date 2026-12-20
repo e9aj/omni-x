@@ -137,7 +137,7 @@ def main() -> None:
         os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
         isolated_ok = True
         for stage, check in (
-            ("candidate", lambda: check_candidate(isolated_copy, packaged=True)),
+            ("candidate", lambda: check_candidate(isolated_copy, packaged=True, winsock_diagnostic=True)),
             ("rejections", lambda: check_candidate_rejections(isolated_copy)),
             ("instrumented", lambda: check_instrumented_candidate(boundary)),
         ):

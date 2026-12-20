@@ -23,7 +23,37 @@ def failure_category(error: Exception) -> str:
     return "worker_boot"
 
 
-def check_native_access(bundle: Path) -> None:
+def winsock_category(code: int) -> str:
+    """Map native startup statuses to fixed labels without exposing arbitrary codes."""
+    return {0: "success", 10013: "access_denied", 10014: "invalid_buffer",
+            10022: "invalid_argument", 10036: "in_progress", 10067: "process_limit",
+            10091: "network_not_ready", 10092: "version_unsupported", 10093: "not_initialised",
+            10104: "invalid_provider_table", 10105: "invalid_provider",
+            10106: "provider_initialisation_failed", 10107: "system_call_failed",
+            19999: "cleanup_failed"}.get(code, "other_failure")
+
+
+def check_winsock_startup(executable: Path) -> None:
+    """Compare startup only in disposable hosted processes. No socket is created."""
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") != "1"
+            or os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC") != "1"):
+        raise ImmutableRuntimeError("host_control")
+    for version in ("v11", "v22"):
+        arguments = ("runtime-winsock-startup", version)
+        try:
+            host = subprocess.run([str(executable), *arguments], capture_output=True, timeout=15, check=False)
+            if host.returncode != 0 or host.stdout or host.stderr:
+                raise ImmutableRuntimeError("host_control")
+            with LpacWorker(executable, arguments, stage_bundle=True, immutable_runtime=True) as worker:
+                code = worker.wait(15_000)
+        except (OSError, subprocess.SubprocessError, TimeoutError):
+            raise ImmutableRuntimeError("native_boundary") from None
+        print(f"Hosted Winsock startup: version={version} host=success lpac={winsock_category(code)}")
+
+
+def check_native_access(bundle: Path, *, winsock_diagnostic: bool = False) -> None:
     """Check actual Windows opens against synthetic files without mutating them."""
     rustc = shutil.which("rustc")
     if not rustc:
@@ -60,6 +90,8 @@ def check_native_access(bundle: Path) -> None:
                     raise ImmutableRuntimeError("native_boundary")
             except TimeoutError:
                 raise ImmutableRuntimeError("native_boundary") from None
+        if winsock_diagnostic:
+            check_winsock_startup(executable)
     finally:
         try:
             if executable.exists():

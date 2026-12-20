@@ -16,13 +16,15 @@ import uuid
 
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
-    from .check_packaged_lpac_protocol_boundaries import _run_case
+    from .check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from .check_packaged_lpac_immutable import check_native_access, failure_category
+    from .check_packaged_worker_boundaries import _host_environment
     from .verify_packaged_isolated_worker import verify_archive, _REQUIRED
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
-    from check_packaged_lpac_protocol_boundaries import _run_case
+    from check_packaged_lpac_protocol_boundaries import _run_case, _unique_response_fields
     from check_packaged_lpac_immutable import check_native_access, failure_category
+    from check_packaged_worker_boundaries import _host_environment
     from verify_packaged_isolated_worker import verify_archive, _REQUIRED
 
 from omnix.process_identity import current_windows_creation_time, duplicate_parent_watch_handle
@@ -39,10 +41,12 @@ def response_category(output: bytes, expected: dict) -> str:
     if len(output) > 4096:
         return "oversize"
     try:
-        value = json.loads(output)
+        value = json.loads(output, object_pairs_hook=_unique_response_fields)
+        matches = (json.dumps(value, sort_keys=True, allow_nan=False)
+                   == json.dumps(expected, sort_keys=True, allow_nan=False))
     except (ValueError, UnicodeError, RecursionError):
         return "invalid_json"
-    return "expected" if value == expected else "other_json"
+    return "expected" if matches else "other_json"
 
 
 def exit_category(code: int) -> str:
@@ -62,13 +66,13 @@ def _broker_request(handle: int, created: int, forged: bool) -> bytes:
 
 def _host_broker(executable: Path, created: int) -> None:
     """Prove the exact broker handshake with an owned host child."""
-    with subprocess.Popen([str(executable), "--provider-broker-worker"], stdin=subprocess.PIPE,
+    with subprocess.Popen([str(executable), "--provider-broker-worker"], env=_host_environment(), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         try:
             handle = duplicate_parent_watch_handle(process._handle)
             output, error = process.communicate(_broker_request(handle, created, False), timeout=30)
             if (process.returncode != 0 or len(output) > 4096 or len(error) > 4096
-                    or json.loads(output) != {"type": "provider_request", "request_id": "a" * 43}):
+                    or response_category(output, {"type": "provider_request", "request_id": "a" * 43}) != "expected"):
                 raise ValueError("host broker control failed")
         finally:
             if process.poll() is None:
@@ -85,13 +89,13 @@ def check_candidate(bundle: Path, *, packaged: bool = False, winsock_diagnostic:
     expected_guardian = {"version": 1, "sha256": hashlib.sha256(source.encode()).hexdigest(),
                          "line_count": 1, "lines": [1]}
     host = subprocess.run([str(executable), "--guardian-secret-worker"], input=guardian,
-                          capture_output=True, timeout=30, check=False)
+                          capture_output=True, env=_host_environment(), timeout=30, check=False)
     if (host.returncode != 0 or len(host.stdout) > 4096 or len(host.stderr) > 4096
-            or json.loads(host.stdout) != expected_guardian):
+            or response_category(host.stdout, expected_guardian) != "expected"):
         raise ValueError("host Guardian control failed")
     _host_broker(executable, created)
     rejected = subprocess.run([str(executable), "--provider-worker"], input=b"", capture_output=True,
-                              timeout=30, check=False)
+                              env=_host_environment(), timeout=30, check=False)
     if rejected.returncode != 2 or rejected.stdout:
         raise ValueError("provider entry unexpectedly available")
     print("Minimal worker host controls: guardian=passed broker=passed provider_entry=denied")

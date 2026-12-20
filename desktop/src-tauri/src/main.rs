@@ -2522,6 +2522,16 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_workforce_trial(id: String, body: Value) state {
+        if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("invalid improvement proposal identifier".into());
+        }
+        if !body.is_object() { return Err("invalid trial request".into()); }
+        request(&state, "POST", &format!("/v1/workforce/learning/proposals/{id}/trial"), Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_workforce_proposal_comparison(id: String) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
             return Err("invalid improvement proposal identifier".into());
@@ -4102,6 +4112,7 @@ fn main() {
             backend_workforce_proposal_decide,
             backend_workforce_proposal_history,
             backend_workforce_proposal_comparison,
+            backend_workforce_trial,
             backend_workforce_restored_decision,
             backend_workforce_monitor_decision,
             backend_workforce_monitor_rebaseline,

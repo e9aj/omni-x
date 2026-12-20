@@ -1868,6 +1868,12 @@ class Handler(BaseHTTPRequestHandler):
                                      "execution": "one_dns_pinned_https_head_no_credentials_no_redirect_no_body_retention"})
                 else:
                     raise ValueError("security assessment action is invalid")
+            elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/trial"):
+                from .workforce_trial import workforce_trial
+                parts = self.path.split("/")
+                if len(parts) != 7:
+                    raise ValueError("trial route is invalid")
+                self._json(200, workforce_trial(self.server.tasks, parts[5], self._body()))
             elif self.path.startswith("/v1/workforce/learning/proposals/") and self.path.endswith("/monitor-rebaseline"):
                 from .workforce_monitor_rebaseline import monitor_rebaseline
                 parts = self.path.split("/")

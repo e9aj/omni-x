@@ -41,6 +41,7 @@ class AgentExecutionBackend:
         record_tool_result: Callable[[Any, bool], None] | None = None,
         governor: UsageGovernor | None = None,
         provider_parameters: dict[str, Any] | None = None,
+        tool_free: bool = False,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -53,6 +54,7 @@ class AgentExecutionBackend:
         self.record_tool_result = record_tool_result
         self.governor = governor or UsageGovernor()
         self.provider_parameters = dict(provider_parameters or {})
+        self.tool_free = tool_free
         effort = self.provider_parameters.get("reasoning_effort")
         if set(self.provider_parameters) - {"reasoning_effort"} or (effort is not None and (not isinstance(effort, str) or effort not in {"low", "medium", "high"})):
             raise ValueError("unsupported provider generation parameter")
@@ -132,6 +134,8 @@ class AgentExecutionBackend:
             hermes_calls, cleaned_text = extract_tool_calls(text)
             calls = message.get("tool_calls") or hermes_calls or self.pseudo_tool_calls(text)
             native_tool_calls = bool(message.get("tool_calls"))
+            if self.tool_free and calls:
+                raise RuntimeError("Tool calls are unavailable in a tool-free evaluation")
 
             if calls and not native_tool_calls:
                 text = cleaned_text
@@ -147,7 +151,7 @@ class AgentExecutionBackend:
                 # that narrated an intended action without emitting a call gets
                 # one bounded continuation; no task-specific prompt matching is
                 # used and no action is claimed without tool evidence.
-                if self._needs_continuation(text, saw_tool_result, step) or (unresolved_tool_errors and step < self.max_steps - 1):
+                if not self.tool_free and (self._needs_continuation(text, saw_tool_result, step) or (unresolved_tool_errors and step < self.max_steps - 1)):
                     messages.append({"role": "assistant", "content": text})
                     messages.append({
                         "role": "user",

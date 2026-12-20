@@ -1678,6 +1678,12 @@ class TaskService:
     def _run_omnix_job(self, row: dict, cancel: threading.Event, job_id: str) -> tuple[str, str | None]:
         policy = json.loads(row.get("policy_json") or "{}")
         effective = self._job_settings(row)
+        trial = "workforce_trial" in policy
+        if trial:
+            from .workforce_trial import validate_trial_job
+            validate_trial_job(self, row, effective)
+            effective = replace(effective, max_steps=1, retry_limit=0,
+                                output_token_budget=min(effective.output_token_budget, 512))
         knowledge_text = None
         if "reviewed_workforce_knowledge" in policy:
             from .workforce_knowledge import knowledge_route, read_knowledge
@@ -1725,10 +1731,13 @@ class TaskService:
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
                                    allowed_tools=policy.get("specialist_tools"),
-                                   strict_model=bool(policy.get("specialist_model")),
-                                   delegate_handler=lambda **args: self._delegate_for_job(job_id, cancel, **args))
+                                   strict_model=trial or bool(policy.get("specialist_model")),
+                                   delegate_handler=None if trial else lambda **args: self._delegate_for_job(job_id, cancel, **args),
+                                   **({"evaluation_mode": True} if trial else {}))
             def current_settings():
                 current = self._job_settings(row)
+                if trial:
+                    validate_trial_job(self, row, current)
                 if "reviewed_workforce_knowledge" in policy:
                     from .workforce_knowledge import read_knowledge
                     read_knowledge(policy["reviewed_workforce_knowledge"])
@@ -1745,6 +1754,8 @@ class TaskService:
                     raise RuntimeError("delegated child completed without a verified tool result")
             return result, session_id
         finally:
+            if trial and "runtime" in locals() and getattr(runtime, "last_task_id", None):
+                self.store.event(job_id, "workforce_trial_runtime_task", runtime.last_task_id)
             runtime_store.db.close()
 
     def _delegate_for_job(self, parent_job_id: str, cancel: threading.Event, prompt: str, role: str = "specialist", specialist_policy: dict | None = None) -> str:

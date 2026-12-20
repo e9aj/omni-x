@@ -44,7 +44,12 @@ _PSEUDO_TOOLS = {
 
 
 class AgentRuntime:
-    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", writing_style: dict | None = None, reasoning_effort: str | None = None, ephemeral_sessions: EphemeralSessions | None = None):
+    def __init__(self, settings: Settings, store: Store | None = None, workspace: Path | None = None, approver: Callable[[str], bool] | None = None, cancel_event: threading.Event | None = None, delegate_handler=None, request_budget_id: str | None = None, allowed_tools: list[str] | None = None, strict_model: bool = False, plan_usage_authorized: bool = False, plan_account_id: str | None = None, communication_preference: str = "balanced", writing_style: dict | None = None, reasoning_effort: str | None = None, ephemeral_sessions: EphemeralSessions | None = None, evaluation_mode: bool = False):
+        if evaluation_mode and not (settings.mode == "FREE" and settings.allow_paid is False
+                and settings.tool_policy == "deny" and settings.max_steps == 1 and allowed_tools == []
+                and strict_model is True and request_budget_id and delegate_handler is None):
+            raise ValueError("Evaluation requires a bounded Strict Free, tool-free runtime")
+        self.evaluation_mode = evaluation_mode
         self.settings = settings
         self.communication_preference = (communication_preference if isinstance(communication_preference, str)
                                          and communication_preference in COMMUNICATION_INSTRUCTIONS else "balanced")
@@ -157,7 +162,7 @@ class AgentRuntime:
         # The verified content is an immutable Python string for this turn.
         # It is rechecked on the next turn and never newly stored in history.
         # This does not isolate model-requested tool calls or external files.
-        skills, _, _ = SkillsManager(self.workspace).relevant_context(prompt)
+        skills, _, _ = ("", [], []) if self.evaluation_mode else SkillsManager(self.workspace).relevant_context(prompt)
         if skills:
             target = next((message for message in messages if message.get("role") == "system"), None)
             if target is None:
@@ -185,6 +190,7 @@ class AgentRuntime:
                 record_tool_result=lambda route, success: self._record_tool_result(self.settings, route, success),
                 governor=UsageGovernor(self.settings.context_token_budget, self.settings.output_token_budget),
                 provider_parameters=self.provider_parameters,
+                tool_free=self.evaluation_mode,
             )
             return backend.execute(task_id=task_id, session_id=session_id, messages=messages, on_text=on_text, on_delta=track_delta if on_delta else None, on_event=on_event), session_id
         except Exception as exc:
@@ -201,15 +207,24 @@ class AgentRuntime:
                 except Exception:
                     # Preserve the original failure if the store is unavailable.
                     pass
-            if self.ephemeral_sessions is not None:
+            if self.evaluation_mode:
+                failure_detail = "Task cancelled" if str(exc) == "Task cancelled" else "Controlled evaluation failed"
+            elif self.ephemeral_sessions is not None:
                 failure_detail = "temporary chat cancelled" if str(exc) == "Task cancelled" else "temporary chat failed"
             else:
                 failure_detail = str(exc)
             self.store.update_task(task_id, "cancelled" if str(exc) == "Task cancelled" else "failed", failure_detail)
             self.store.event(task_id, "failed", failure_detail)
+            if self.evaluation_mode:
+                raise RuntimeError(failure_detail) from None
             raise
 
     def _record_usage(self, task_id: str, route: Route, usage: dict, latency_ms: float) -> None:
+        if self.evaluation_mode and (route.provider, route.model) != (self.settings.provider, self.settings.model):
+            # A gateway may report a different upstream model. Never retain
+            # its untrusted identifier or treat that response as comparable.
+            self.store.event(task_id, "provider_usage_unavailable", "Evaluation route identity did not match")
+            raise RuntimeError("Controlled evaluation route identity changed")
         tokens = reported_usage(usage)
         if tokens is None:
             self.store.event(task_id, "provider_usage_unavailable", "Provider did not report a complete token count")

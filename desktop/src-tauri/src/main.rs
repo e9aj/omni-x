@@ -1473,6 +1473,12 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_nemotron_local_catalogue() state {
+        request(&state, "GET", "/v1/provider/nemotron-local/catalogue", None)
+    }
+}
+
+blocking_backend_command! {
     backend_models() state {
         request(&state, "GET", "/v1/models", None)
     }
@@ -4265,6 +4271,7 @@ fn main() {
             backend_settings,
             backend_diagnostics,
             backend_models,
+            backend_nemotron_local_catalogue,
             backend_model_routing_preview,
             backend_model_tool_probe,
             backend_set_model,

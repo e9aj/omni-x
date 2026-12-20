@@ -237,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"credentials": credentials})
         elif self.path == "/v1/openrouter/oauth/status":
             self._json(200, self.server.openrouter_oauth.status())
+        elif self.path == "/v1/provider/nemotron-local/catalogue":
+            from .nemotron_local_catalogue_review import review_local_nemotron_catalogue
+            self._json(200, review_local_nemotron_catalogue(load_settings()))
         elif self.path == "/v1/models/routing-preview":
             from .model_route_preview import preview_model_routes
             from .model_probe_scope import gateway_probe_scope

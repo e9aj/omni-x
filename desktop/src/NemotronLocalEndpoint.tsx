@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import NemotronCatalogueCandidates from "./NemotronCatalogueCandidates";
 
 export default function NemotronLocalEndpoint({ onSaved }: { onSaved: () => void }) {
   const [saved, setSaved] = useState("");
@@ -53,6 +54,10 @@ export default function NemotronLocalEndpoint({ onSaved }: { onSaved: () => void
       <button type="submit" disabled={busy || !saved || endpoint.trim() === saved}>Review and save endpoint</button>
       <button type="button" disabled={busy || !saved || endpoint === saved} onClick={() => setEndpoint(saved)}>Restore saved value</button>
     </form>
+    <NemotronCatalogueCandidates endpoint={saved} disabled={busy || !saved || endpoint.trim() !== saved} onChoose={(id) => {
+      setAlias(id === "nvidia/nemotron-3-ultra-550b-a55b" ? "" : id);
+      setMessage("Model ID copied to the unsaved binding editor. Review the service identity before saving.");
+    }} />
     <form onSubmit={(event) => {
       event.preventDefault();
       const reviewed = alias.trim();

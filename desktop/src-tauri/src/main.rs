@@ -3889,6 +3889,26 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(state)
+        .on_page_load(|webview, payload| {
+            use tauri::webview::PageLoadEvent;
+            static STARTED: AtomicBool = AtomicBool::new(false);
+            static FINISHED: AtomicBool = AtomicBool::new(false);
+            let url = payload.url();
+            let local_page = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+                || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+                || (cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("localhost"));
+            if webview.label() != "main" || !local_page {
+                return;
+            }
+            let phase = match payload.event() {
+                PageLoadEvent::Started if !STARTED.swap(true, Ordering::SeqCst) => "started",
+                PageLoadEvent::Finished if !FINISHED.swap(true, Ordering::SeqCst) => "finished",
+                _ => return,
+            };
+            let elapsed = webview.app_handle().state::<BackendState>().launched_at.elapsed().as_millis();
+            // Record only the first local page phases. Never log the URL.
+            supervisor_log(&format!("main page load {phase} elapsed_ms={elapsed}"));
+        })
         .setup(|app| {
             supervisor_log(&format!(
                 "setup entered elapsed_ms={}",

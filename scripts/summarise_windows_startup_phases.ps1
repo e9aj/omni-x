@@ -10,6 +10,8 @@ param(
   [long]$PageResponseEndMs = -1,
   [long]$PageDomContentLoadedMs = -1,
   [long]$PageFirstFrameMs = -1,
+  [long]$NativePageStartMs = -1,
+  [long]$NativePageFinishMs = -1,
   [long]$BuilderUiThreadCpuMs = -1,
   [long]$BuilderDesktopCpuMs = -1,
   [long]$BuilderSystemBusyPercent = -1
@@ -26,7 +28,7 @@ if ($ColdInputMs -lt 0 -or $HiddenWebviewMs -lt 0 -or $BuilderStartMs -lt 0 -or 
 # Native markers use the desktop launch clock. Page timings use the WebView
 # navigation clock and must never be subtracted from native offsets.
 foreach ($value in @($FrontendFrameMs, $FrontendChatMs, $PageResponseEndMs, $PageDomContentLoadedMs,
-    $PageFirstFrameMs, $BuilderUiThreadCpuMs, $BuilderDesktopCpuMs)) {
+    $PageFirstFrameMs, $NativePageStartMs, $NativePageFinishMs, $BuilderUiThreadCpuMs, $BuilderDesktopCpuMs)) {
   if ($value -lt -1 -or $value -gt 120000) { throw 'Startup diagnostic value is invalid' }
 }
 if ($BuilderSystemBusyPercent -lt -1 -or $BuilderSystemBusyPercent -gt 100) { throw 'Startup CPU percentage is invalid' }
@@ -74,6 +76,7 @@ $warm = if ($WarmInputMs -ge 0) { [string]$WarmInputMs } else { 'unavailable' }
 $postBuilder = [Math]::Max(0, $ColdInputMs - $HiddenWebviewMs)
 Write-Output "WebView startup phase summary: cold_accessible_input_ms=$ColdInputMs hidden_builder_start_ms=$BuilderStartMs hidden_builder_complete_ms=$HiddenWebviewMs hidden_builder_duration_ms=$($HiddenWebviewMs - $BuilderStartMs) post_builder_to_input_ms=$postBuilder warm_accessible_input_ms=$warm browser_to_gpu_ms=$browserToGpu gpu_to_renderer_ms=$gpuToRenderer renderer_to_builder_complete_ms=$rendererToBuilder backend_spawn_ms=$BackendSpawnMs"
 Write-Output "Native startup markers: frontend_frame_ms=$(DiagnosticValue $FrontendFrameMs) frontend_chat_ms=$(DiagnosticValue $FrontendChatMs) builder_to_frontend_frame_ms=$(DiagnosticDelta $HiddenWebviewMs $FrontendFrameMs) frontend_frame_to_chat_ms=$(DiagnosticDelta $FrontendFrameMs $FrontendChatMs)"
+Write-Output "Native page load: start_ms=$(DiagnosticValue $NativePageStartMs) finish_ms=$(DiagnosticValue $NativePageFinishMs) load_duration_ms=$(DiagnosticDelta $NativePageStartMs $NativePageFinishMs) builder_to_page_finish_ms=$(DiagnosticDelta $HiddenWebviewMs $NativePageFinishMs)"
 Write-Output "WebView navigation timings: response_end_ms=$(DiagnosticValue $PageResponseEndMs) dom_content_loaded_ms=$(DiagnosticValue $PageDomContentLoadedMs) first_frame_ms=$(DiagnosticValue $PageFirstFrameMs) response_to_dom_ms=$(DiagnosticDelta $PageResponseEndMs $PageDomContentLoadedMs) dom_to_frame_ms=$(DiagnosticDelta $PageDomContentLoadedMs $PageFirstFrameMs)"
 Write-Output "Builder CPU sample: ui_thread_ms=$(DiagnosticValue $BuilderUiThreadCpuMs) desktop_process_ms=$(DiagnosticValue $BuilderDesktopCpuMs) system_busy_percent=$(DiagnosticValue $BuilderSystemBusyPercent) (system-wide; excludes WebView child CPU)"
 Write-Output 'WebView phase offsets are observations, not a causal attribution to WebView, packaging, antivirus or the runner; cold and warm use the unchanged installed-app accessible-input probes.'

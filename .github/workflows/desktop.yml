@@ -379,7 +379,7 @@ jobs:
             Write-Host "Chat input UI Automation value round-trip (ms): $($inputTimer.ElapsedMilliseconds) (after readiness; includes up to 50 ms polling granularity; not physical typing)"
           } catch { $innerType = if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().Name } else { 'none' }; Write-Host "Chat input UI Automation measurement unavailable at $automationStage ($($_.Exception.GetType().Name), inner=$innerType)" } finally { if ($valuePattern) { try { $valuePattern.SetValue('') } catch { } } }
           if (Test-Path $supervisorLog) {
-            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|backend startup scheduled elapsed_ms=|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|window builder (returned elapsed_ms=|CPU (ui_thread_ms=|sample unavailable))|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
+            $startupMarkers = @(Select-String -Path $supervisorLog -Pattern 'startup .*probe|backend startup scheduled elapsed_ms=|spawned backend pid=|health passed launcher_pid=|setup entered elapsed_ms=|window build (started|completed)( hidden)? elapsed_ms=|window builder (returned elapsed_ms=|CPU (ui_thread_ms=|sample unavailable))|main page load (started|finished) elapsed_ms=|frontend animation frame elapsed_ms=|frontend page timing |frontend chat composer ready elapsed_ms=')
             if ($startupMarkers.Count -gt 0) { $startupMarkers | ForEach-Object { Write-Host "Startup marker: $($_.Line)" } }
             if (-not ($startupMarkers | Where-Object { $_.Line -like '*frontend chat composer ready elapsed_ms=*' })) { Write-Host 'Frontend chat composer readiness marker unavailable' }
             $exactStartup = @($startupMarkers | Where-Object { $_.Line -match "^pid=$($desktop.Id) " })
@@ -396,10 +396,13 @@ jobs:
             # Read them after the unchanged accessible-input probe.
             $frontendFrameMs = -1; $frontendChatMs = -1
             $pageResponseMs = -1; $pageDomMs = -1; $pageFrameMs = -1
+            $nativePageStartMs = -1; $nativePageFinishMs = -1
             $builderUiCpuMs = -1; $builderDesktopCpuMs = -1; $builderSystemBusy = -1
             foreach ($marker in $exactStartup) {
               if ($marker.Line -match 'frontend animation frame elapsed_ms=(\d+)') { $frontendFrameMs = [long]$Matches[1] }
               elseif ($marker.Line -match 'frontend chat composer ready elapsed_ms=(\d+)') { $frontendChatMs = [long]$Matches[1] }
+              elseif ($marker.Line -match 'main page load started elapsed_ms=(\d+)') { $nativePageStartMs = [long]$Matches[1] }
+              elseif ($marker.Line -match 'main page load finished elapsed_ms=(\d+)') { $nativePageFinishMs = [long]$Matches[1] }
               elseif ($marker.Line -match 'frontend page timing response_end_ms=(\d+) dom_content_loaded_ms=(\d+) first_frame_ms=(\d+)') {
                 $pageResponseMs = [long]$Matches[1]; $pageDomMs = [long]$Matches[2]; $pageFrameMs = [long]$Matches[3]
               } elseif ($marker.Line -match 'window builder CPU ui_thread_ms=(\d+) desktop_process_ms=(\d+) system_busy_percent=(\d+)') {
@@ -1141,7 +1144,7 @@ jobs:
           Write-Host "Warm WebView process start offsets from desktop process (ms): $((@($warmWebviewStartOffsets | Sort-Object)) -join ',') (observed after accessible input, no path or command line logged)"
           if ($null -ne $inputReadyMs -and $null -ne $builtMs -and $null -ne $spawnedMs) {
             try {
-              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BuilderStartMs $startedMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets -FrontendFrameMs $frontendFrameMs -FrontendChatMs $frontendChatMs -PageResponseEndMs $pageResponseMs -PageDomContentLoadedMs $pageDomMs -PageFirstFrameMs $pageFrameMs -BuilderUiThreadCpuMs $builderUiCpuMs -BuilderDesktopCpuMs $builderDesktopCpuMs -BuilderSystemBusyPercent $builderSystemBusy
+              ./scripts/summarise_windows_startup_phases.ps1 -ColdInputMs $inputReadyMs -HiddenWebviewMs $builtMs -BuilderStartMs $startedMs -BackendSpawnMs $spawnedMs -WarmInputMs $warmInputReadyMs -RoleOffsets $webviewRoleOffsets -FrontendFrameMs $frontendFrameMs -FrontendChatMs $frontendChatMs -PageResponseEndMs $pageResponseMs -PageDomContentLoadedMs $pageDomMs -PageFirstFrameMs $pageFrameMs -BuilderUiThreadCpuMs $builderUiCpuMs -BuilderDesktopCpuMs $builderDesktopCpuMs -BuilderSystemBusyPercent $builderSystemBusy -NativePageStartMs $nativePageStartMs -NativePageFinishMs $nativePageFinishMs
             } catch {
               Write-Host 'WebView phase summary unavailable; the normal accessible-input results above remain authoritative'
             }

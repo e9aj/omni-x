@@ -14,7 +14,10 @@ def test_packaged_migration_uses_the_current_accessible_input_name():
 
 
 def test_packaged_voice_save_reviews_exact_note_before_creation():
-    ui = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    app = (ROOT / "desktop/src/App.tsx").read_text(encoding="utf-8")
+    assert 'lazy(() => import("./VoicePanel"))' in app
+    assert "<VoicePanel " in app
+    ui = (ROOT / "desktop/src/VoicePanel.tsx").read_text(encoding="utf-8")
     journey = (ROOT / "scripts/windows_ui_brain_journey.ps1").read_text(encoding="utf-8")
     for label in ("Preview exact local note", "Exact meeting record note review",
                   "Create reviewed Brain note", "Open verified meeting note"):

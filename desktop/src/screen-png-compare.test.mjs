@@ -14,7 +14,7 @@ function load(name, deps = {}) {
 const limits = load("screen-image-limits");
 const png = load("screen-png-readback", { "./screen-image-limits": limits });
 const regions = load("screen-png-region-check", { "./screen-image-limits": limits, "./screen-png-readback": png });
-const { compareScreenPixels: pixels, compareScreenPngs: compare } = load("screen-png-compare", {
+const { compareScreenPixels: pixels, compareScreenPngs: compare, screenChangeMapRgba: rgba } = load("screen-png-compare", {
   "./screen-image-limits": limits, "./screen-png-readback": png, "./screen-png-region-check": regions,
 });
 const a = new Uint8ClampedArray([0,0,0,255, 1,1,1,255, 2,2,2,255, 3,3,3,255]);
@@ -22,6 +22,13 @@ const b = new Uint8ClampedArray([9,0,0,255, 1,1,1,255, 2,2,2,255, 3,4,3,255]);
 const region = { left: 0, top: 0, width: 1, height: 1 };
 assert.deepEqual(pixels(a, b, 2, 2, region), { width: 2, height: 2, changed: 2, total: 4,
   bounds: { left: 0, top: 0, width: 2, height: 2 }, region, inside: 1, outside: 1 });
+const mapped = pixels(a, b, 2, 2, region, true);
+assert.deepEqual([...mapped.map], [1, 0, 0, 1]);
+assert.deepEqual([...rgba(mapped.map, 2, 2)], [255,255,255,255, 0,0,0,255, 0,0,0,255, 255,255,255,255]);
+assert.throws(() => rgba(new Uint8Array([2]), 1, 1), /invalid/);
+assert.throws(() => rgba(new Uint8Array([1]), 2, 2), /invalid/);
+assert.throws(() => rgba(new Uint8Array(8193), 8193, 1), /invalid/);
+assert.equal(Object.hasOwn(pixels(a, b, 2, 2), "map"), false);
 assert.equal(pixels(a, a, 2, 2).bounds, null);
 assert.equal(pixels(a, b, 2, 2).inside, null);
 assert.throws(() => pixels(a, b, 2, 2, { ...region, width: 3 }));
@@ -47,7 +54,8 @@ const first = image(), second = image();
 let decodes = 0;
 const decode = async blob => { decodes++; return blob === first ? a : b; };
 assert.equal((await compare(first, second, region, decode)).changed, 2);
+assert.deepEqual([...(await compare(first, second, region, decode, true)).map], [1, 0, 0, 1]);
 await assert.rejects(compare(first, image(1, 2), null, decode), /dimensions/);
 await assert.rejects(compare(first, image(2, 2, true), null, decode), /metadata/);
-assert.equal(decodes, 2);
+assert.equal(decodes, 4);
 console.log("Screen PNG comparison checks passed");

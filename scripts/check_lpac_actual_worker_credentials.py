@@ -8,76 +8,9 @@ from pathlib import Path
 
 
 def _synthetic_dpapi_denial(process_handle: int) -> bool:
-    import ctypes as c
-    from ctypes import wintypes as w
-
-    class Blob(c.Structure):
-        _fields_ = [("size", w.DWORD), ("data", c.POINTER(c.c_ubyte))]
-
-    crypt = c.WinDLL("crypt32", use_last_error=True)
-    adv = c.WinDLL("advapi32", use_last_error=True)
-    kernel = c.WinDLL("kernel32", use_last_error=True)
-    blob_ptr = c.POINTER(Blob)
-    crypt.CryptProtectData.argtypes = [blob_ptr, w.LPCWSTR, blob_ptr, c.c_void_p, c.c_void_p, w.DWORD, blob_ptr]
-    crypt.CryptProtectData.restype = w.BOOL
-    crypt.CryptUnprotectData.argtypes = [blob_ptr, c.c_void_p, blob_ptr, c.c_void_p, c.c_void_p, w.DWORD, blob_ptr]
-    crypt.CryptUnprotectData.restype = w.BOOL
-    adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, c.POINTER(w.HANDLE)]
-    adv.OpenProcessToken.restype = w.BOOL
-    adv.DuplicateToken.argtypes = [w.HANDLE, c.c_int, c.POINTER(w.HANDLE)]
-    adv.DuplicateToken.restype = w.BOOL
-    adv.ImpersonateLoggedOnUser.argtypes = [w.HANDLE]
-    adv.ImpersonateLoggedOnUser.restype = w.BOOL
-    adv.RevertToSelf.argtypes = []
-    adv.RevertToSelf.restype = w.BOOL
-    kernel.LocalFree.argtypes = [c.c_void_p]
-    kernel.LocalFree.restype = c.c_void_p
-    kernel.CloseHandle.argtypes = [w.HANDLE]
-    kernel.CloseHandle.restype = w.BOOL
-    token, impersonation = w.HANDLE(), w.HANDLE()
-    encrypted = Blob()
-    original = (c.c_ubyte * 1)(42)
-    source = Blob(1, original)
-
-    def unprotect():
-        output = Blob()
-        try:
-            ok = crypt.CryptUnprotectData(c.byref(encrypted), None, None, None, None, 1, c.byref(output))
-            if not ok:
-                return None
-            return output.size == 1 and bool(output.data) and output.data[0] == 42
-        finally:
-            if output.data:
-                kernel.LocalFree(output.data)
-
-    try:
-        # The only protected value is a fixed synthetic byte, with UI forbidden.
-        if not crypt.CryptProtectData(c.byref(source), None, None, None, None, 1, c.byref(encrypted)):
-            raise RuntimeError("synthetic DPAPI control unavailable")
-        if unprotect() is not True:
-            raise RuntimeError("synthetic DPAPI host control unavailable")
-        if (not adv.OpenProcessToken(process_handle, 0x000A, c.byref(token))
-                or not adv.DuplicateToken(token, 2, c.byref(impersonation))):
-            raise RuntimeError("synthetic worker token unavailable")
-        if not adv.ImpersonateLoggedOnUser(impersonation):
-            raise RuntimeError("synthetic worker impersonation unavailable")
-        try:
-            result = unprotect()
-        finally:
-            # Microsoft requires process shutdown if reverting fails. This helper
-            # runs only in the disposable hosted diagnostic process.
-            if not adv.RevertToSelf():
-                os._exit(1)
-        if unprotect() is not True:
-            raise RuntimeError("synthetic DPAPI restored control unavailable")
-        return result is None
-    finally:
-        if impersonation:
-            kernel.CloseHandle(impersonation)
-        if token:
-            kernel.CloseHandle(token)
-        if encrypted.data:
-            kernel.LocalFree(encrypted.data)
+    # The hosted test uses the same synthetic check required by product launch.
+    from omnix.windows_lpac_credentials import synthetic_dpapi_denial
+    return synthetic_dpapi_denial(process_handle)
 
 
 def check_actual_worker_credentials(bundle: Path) -> bool:

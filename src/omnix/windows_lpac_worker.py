@@ -37,7 +37,7 @@ class ImmutableRuntimeError(LpacUnavailable):
 
     CATEGORIES = frozenset({"profile", "directory", "staging", "launch", "access", "network_boundary",
                             "cleanup", "worker_boot", "native_compile", "host_control", "native_boundary",
-                            "token_boundary"})
+                            "token_boundary", "credential_boundary"})
 
     def __init__(self, category: str):
         if category not in self.CATEGORIES:
@@ -364,6 +364,7 @@ class LpacWorker:
         self._capture_image_mitigations = capture_image_mitigations
         # Product workers must pass the same suspended-token checks even when
         # diagnostic evidence capture was not requested.
+        self._product_runtime = product_runtime
         self._capture_token_boundaries = capture_token_boundaries or product_runtime
         self._diagnostic_attach = diagnostic_attach
         self._parent_watch = parent_watch
@@ -586,6 +587,16 @@ class LpacWorker:
                     verify_no_loopback_exemption(self._sid, kernel, self._advapi)
                 except Exception:
                     raise ImmutableRuntimeError("network_boundary") from None
+            if self._product_runtime:
+                # A synthetic positive control and denial are required for the
+                # exact suspended token. This supplements, and cannot replace,
+                # the independent packaged credential-boundary acceptance tests.
+                from .windows_lpac_credentials import synthetic_dpapi_denial
+                try:
+                    _require(synthetic_dpapi_denial(self._process.hProcess) is True,
+                             "worker synthetic credential boundary is unverified")
+                except Exception:
+                    raise ImmutableRuntimeError("credential_boundary") from None
             if self._runtime_stage_root is not None:
                 from .windows_lpac_runtime_stage import verify_runtime_access
                 try:

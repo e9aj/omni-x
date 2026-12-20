@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { PixelCrop } from "./screen-crop";
 import { inspectScreenPngStructure, SCREEN_PNG_READBACK_LIMIT } from "./screen-png-readback";
 import ScreenPngRegionReceiptReview from "./ScreenPngRegionReceiptReview";
+import ScreenPngPreciseRedaction from "./ScreenPngPreciseRedaction";
 import { parseScreenPixelFields, checkedScreenPixelRegions, checkScreenPngRegions, screenRegionFromDisplay,
   type ScreenRegionPixelResult } from "./screen-png-region-check";
 
@@ -125,6 +126,7 @@ export default function ScreenPngRegionReview({ reference, disabled }: { referen
       </>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}
+    <ScreenPngPreciseRedaction source={current?.blob ?? null} reviewed={results} disabled={disabled || busy} />
     <ScreenPngRegionReceiptReview png={current?.blob ?? null} results={results} disabled={disabled || busy}
       onRestore={(blob, regions) => load(blob, "file", regions)} />
   </details>;

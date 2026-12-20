@@ -1,6 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { compareScreenText, screenComparisonMatches, screenTextSelectionMatches, selectScreenTextChanges,
   type ScreenTextComparison as Comparison, type ScreenTextSelection } from "./screen-text-comparison";
+import { confirmScreenComparisonHandoff, prepareScreenComparisonHandoff, screenComparisonHasPrivatePatterns,
+  type ScreenComparisonHandoff } from "./screen-comparison-handoff";
+import { SCREEN_SENSITIVE_CATEGORIES } from "./screen-redaction";
 
 const PAGE_SIZE = 25;
 
@@ -13,6 +16,9 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
   const [selected, setSelected] = useState<number[]>([]);
   const [page, setPage] = useState(0);
   const [selectionReview, setSelectionReview] = useState<ScreenTextSelection | null>(null);
+  const [handoff, setHandoff] = useState<ScreenComparisonHandoff | null>(null);
+  const [consent, setConsent] = useState(false);
+  useEffect(() => { setHandoff(null); setConsent(false); }, [baseline, text, selected]);
   const current = useMemo(() => review && screenComparisonMatches(review, baseline, text) ? review : null, [review, baseline, text]);
   const selectedCurrent = useMemo(() => selectionReview && current &&
     screenTextSelectionMatches(selectionReview, current, baseline, text, selected) ? selectionReview : null,
@@ -32,6 +38,15 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
     try { setReview(compareScreenText(baseline, text)); resetSelection(); setMessage("Inspect the exact comparison before staging it."); }
     catch (error) { setReview(null); resetSelection(); setMessage(String(error)); }
   }
+  function reviewHandoff(indices: number[] | null) {
+    if (disabled || !current) return;
+    try {
+      setHandoff(prepareScreenComparisonHandoff(baseline, text, indices)); setConsent(false);
+      setMessage("Review the exact report for private details before opening it in Studio.");
+    } catch (error) { setHandoff(null); setConsent(false); setMessage(String(error)); }
+  }
+  const handoffCurrent = useMemo(() => handoff && confirmScreenComparisonHandoff(handoff, baseline, text,
+    handoff.indices === null ? null : selected) ? handoff : null, [handoff, baseline, text, selected]);
   return <details className="candidate">
     <summary>Compare two reviewed screenshot texts</summary>
     <p className="muted">Hold the current reviewed text as a temporary baseline, then manually select and review another screenshot. Only text is compared. Clearing the screenshot review or leaving this view clears the baseline.</p>
@@ -43,7 +58,7 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
         <button type="button" onClick={() => { setBaseline(""); setReview(null); resetSelection(); setMessage("Temporary baseline cleared."); }}>Clear baseline</button></>}
       {current && <><p role="status">{current.changes.filter((change) => change.kind === "added").length} added lines · {current.changes.filter((change) => change.kind === "removed").length} removed lines · {current.unchanged} unchanged lines.</p>
         <label>Exact comparison draft<textarea className="document-preview" readOnly value={current.report} /></label>
-        <button type="button" onClick={() => { if (!disabled && screenComparisonMatches(current, baseline, text)) onStage(current.report, "Reviewed screenshot text changes"); }}>Open reviewed comparison in Studio</button>
+        <button type="button" onClick={() => reviewHandoff(null)} disabled={!current.changes.length}>Review full report for Studio</button>
         <button type="button" onClick={() => { setReview(null); resetSelection(); }}>Discard comparison preview</button>
         {current.changes.length > 0 && <section aria-label="Select changed lines for a smaller report">
           <h4>Select changes for Studio</h4>
@@ -72,11 +87,24 @@ export default function ScreenTextComparison({ text, disabled, onStage }: {
           {selectedCurrent && <>
             <label>Exact selected comparison draft<textarea className="document-preview" readOnly value={selectedCurrent.report} /></label>
             <button type="button" onClick={() => {
-              if (!disabled && current && screenTextSelectionMatches(selectedCurrent, current, baseline, text, selected)) {
-                onStage(selectedCurrent.report, "Selected screenshot text changes");
-              }
-            }}>Open selected changes in Studio</button>
+              if (current && screenTextSelectionMatches(selectedCurrent, current, baseline, text, selected)) reviewHandoff(selected);
+            }}>Review selected report for Studio</button>
           </>}
+        </section>}
+        {handoffCurrent && <section aria-label="Review comparison handoff">
+          <h4>Review report for Studio</h4>
+          <label>Exact report<textarea className="document-preview" readOnly value={handoffCurrent.report} /></label>
+          <p className="muted">Pattern checks can miss private details. Review the entire report. Nothing is sent or saved by opening a Studio draft.</p>
+          <ul>{SCREEN_SENSITIVE_CATEGORIES.map((category) => <li key={category}>{category} · {handoffCurrent.counts[category]} possible matches</li>)}</ul>
+          {screenComparisonHasPrivatePatterns(handoffCurrent) && <p role="alert">Possible private patterns were found. Select other changed lines or revise the text before staging.</p>}
+          <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I reviewed the exact report for private details.</label>
+          <button type="button" disabled={!consent || screenComparisonHasPrivatePatterns(handoffCurrent)} onClick={() => {
+            if (disabled || !consent || screenComparisonHasPrivatePatterns(handoffCurrent) ||
+                !confirmScreenComparisonHandoff(handoffCurrent, baseline, text, handoffCurrent.indices === null ? null : selected)) return;
+            onStage(handoffCurrent.report, handoffCurrent.indices === null ? "Reviewed screenshot text changes" : "Selected screenshot text changes");
+            setHandoff(null); setConsent(false);
+          }}>Open reviewed report in Studio</button>
+          <button type="button" onClick={() => { setHandoff(null); setConsent(false); }}>Discard handoff review</button>
         </section>}
       </>}
     </fieldset>

@@ -1,4 +1,4 @@
-import { SCREEN_SENSITIVE_CATEGORIES, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction";
+import { SCREEN_SENSITIVE_CATEGORIES, type ScreenSensitiveCategory, type ScreenTextRedactionPreview } from "./screen-redaction.ts";
 
 const SENSITIVE_PATTERNS: Record<ScreenSensitiveCategory, RegExp> = {
   email: /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Z0-9](?:[A-Z0-9.-]{0,251}[A-Z0-9])?\.[A-Z]{2,63}\b/gi,

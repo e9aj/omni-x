@@ -7,6 +7,7 @@ export type UnconfirmedMigrationNote = {
   content_sha256: string;
   excerpt?: { position: number; ranges: Array<{ start: number; end: number }> };
   redacted?: true;
+  redacted_position?: number;
 };
 export type MigrationRecoveryStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const MIGRATION_RECOVERY_KEY = "omnix-conversation-note-recovery-v1";
@@ -52,22 +53,25 @@ export function readMigrationRecovery(store: MigrationRecoveryStore): Unconfirme
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Conversation recovery metadata is unreadable.");
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(",") !== "notes,version" || (record.version !== 1 && record.version !== 2 && record.version !== 3) ||
+  if (Object.keys(record).sort().join(",") !== "notes,version" || (record.version !== 1 && record.version !== 2 && record.version !== 3 && record.version !== 4) ||
       !Array.isArray(record.notes) || record.notes.length > maxRecoveryNotes) throw new Error("Conversation recovery metadata is unreadable.");
   const notes: UnconfirmedMigrationNote[] = [];
   for (const item of record.notes) {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Conversation recovery metadata is unreadable.");
     const note = item as Record<string, unknown>;
     const hasExcerpt = record.version !== 1 && Object.hasOwn(note, "excerpt");
-    const redacted = record.version === 3 && note.redacted === true;
-    if (hasExcerpt && redacted || Object.keys(note).sort().join(",") !== (redacted ? "content_sha256,path,redacted,source_sha256" : hasExcerpt ? "content_sha256,excerpt,path,source_sha256" : "content_sha256,path,source_sha256") ||
+    const redacted = (record.version === 3 || record.version === 4) && note.redacted === true;
+    const positioned = record.version === 4 && Object.hasOwn(note, "redacted_position");
+    if (positioned && (!redacted || !Number.isSafeInteger(note.redacted_position) || (note.redacted_position as number) < 0 || (note.redacted_position as number) >= 10_000) ||
+        hasExcerpt && redacted || Object.keys(note).sort().join(",") !== (positioned ? "content_sha256,path,redacted,redacted_position,source_sha256" : redacted ? "content_sha256,path,redacted,source_sha256" : hasExcerpt ? "content_sha256,excerpt,path,source_sha256" : "content_sha256,path,source_sha256") ||
         typeof note.path !== "string" || !note.path || note.path.length > 400 || /[\u0000-\u001f\u007f]/u.test(note.path) ||
         typeof note.source_sha256 !== "string" || !sourceDigest.test(note.source_sha256) ||
         typeof note.content_sha256 !== "string" || !sourceDigest.test(note.content_sha256) ||
         !migrationDestinationsAvailable([note.path], notes)) throw new Error("Conversation recovery metadata is unreadable.");
     notes.push({ path: note.path, conversation_id: "",
       source_sha256: note.source_sha256, content_sha256: note.content_sha256,
-      ...(hasExcerpt ? { excerpt: recoveryExcerpt(note.excerpt) } : {}), ...(redacted ? { redacted: true as const } : {}) });
+      ...(hasExcerpt ? { excerpt: recoveryExcerpt(note.excerpt) } : {}), ...(redacted ? { redacted: true as const } : {}),
+      ...(positioned ? { redacted_position: note.redacted_position as number } : {}) });
   }
   return notes;
 }
@@ -76,10 +80,14 @@ export function writeMigrationRecovery(store: MigrationRecoveryStore, notes: Unc
   if (notes.length > maxRecoveryNotes) throw new Error("Too many uncertain conversation notes.");
   // Export IDs and text may be user-authored. Persist only bounded numeric
   // excerpt positions when needed to reconstruct an exact reviewed selection.
-  const payload = JSON.stringify({ version: notes.some((note) => note.redacted) ? 3 : notes.some((note) => note.excerpt) ? 2 : 1, notes: notes.map((note) => ({
+  if (notes.some((note) => note.redacted_position !== undefined && (!note.redacted || !Number.isSafeInteger(note.redacted_position) || note.redacted_position < 0 || note.redacted_position >= 10_000))) {
+    throw new Error("Conversation recovery metadata is unreadable.");
+  }
+  const payload = JSON.stringify({ version: notes.some((note) => note.redacted_position !== undefined) ? 4 : notes.some((note) => note.redacted) ? 3 : notes.some((note) => note.excerpt) ? 2 : 1, notes: notes.map((note) => ({
     path: note.path, source_sha256: note.source_sha256, content_sha256: note.content_sha256,
     ...(note.excerpt ? { excerpt: recoveryExcerpt(note.excerpt) } : {}),
     ...(note.redacted ? { redacted: true } : {}),
+    ...(note.redacted_position !== undefined ? { redacted_position: note.redacted_position } : {}),
   })) });
   readMigrationRecovery({ getItem: () => payload, setItem: () => undefined, removeItem: () => undefined });
   if (notes.length) store.setItem(MIGRATION_RECOVERY_KEY, payload);
@@ -90,6 +98,7 @@ export function migrationRecoveryMatches(left: UnconfirmedMigrationNote[], right
   return left.length === right.length && left.every((note, index) =>
     note.path === right[index].path &&
     note.source_sha256 === right[index].source_sha256 && note.content_sha256 === right[index].content_sha256 && !!note.redacted === !!right[index].redacted &&
+    note.redacted_position === right[index].redacted_position &&
     JSON.stringify(note.excerpt ? recoveryExcerpt(note.excerpt) : null) ===
       JSON.stringify(right[index].excerpt ? recoveryExcerpt(right[index].excerpt) : null));
 }

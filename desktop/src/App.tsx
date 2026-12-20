@@ -4433,7 +4433,8 @@ export function App() {
       await requireMissingMigrationDestinations([destination], (path) => invoke<unknown>("backend_brain_note", { path }));
       if (!current()) throw new Error("The source or review changed. Review the redactions again.");
       const pending: UnconfirmedMigrationNote = { path: destination, conversation_id: preview.source.conversation_id,
-        source_sha256: preview.source.source_sha256, content_sha256: checked.sha256, redacted: true };
+        source_sha256: preview.source.source_sha256, content_sha256: checked.sha256, redacted: true,
+        redacted_position: Number(preview.source.conversation_id.split("@").at(-1)) };
       try { journalMigrationNotes([pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
       writeStarted = true;

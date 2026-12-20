@@ -99,7 +99,7 @@ try {
                 $env:PYINSTALLER_CONFIG_DIR = Join-Path $boundaryRoot 'cache'
                 & $python -m PyInstaller --clean --noconfirm --noupx --onedir --name omnix-backend --paths src `
                     --distpath (Join-Path $boundaryRoot 'dist') --workpath (Join-Path $boundaryRoot 'work') `
-                    --specpath (Join-Path $boundaryRoot 'spec') scripts/lpac_boundary_entry.py *> $null
+                    --specpath (Join-Path $boundaryRoot 'spec') scripts/lpac_narrow_boundary_entry.py *> $null
                 if ($LASTEXITCODE -ne 0) { throw 'Disposable boundary worker build failed.' }
             } finally {
                 $env:PYINSTALLER_CONFIG_DIR = $previousCache

@@ -1,9 +1,36 @@
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 
 from scripts import check_lpac_no_dll_manifest as experiment
+from scripts import lpac_narrow_boundary_entry as narrow
 from scripts.run_lpac_socket_dependencies import copy_bundle
+
+
+@pytest.mark.parametrize("argument", ["--provider-boundary-probe", "--guardian-boundary-probe"])
+def test_narrow_probe_runs_only_fixed_probe_without_worker_authority(monkeypatch, argument):
+    from omnix import lpac_provider_worker, guardian_isolated_worker
+
+    def forbidden():
+        pytest.fail("The actual worker protocol must not be invoked by the probe")
+
+    monkeypatch.setattr(lpac_provider_worker, "broker_worker_main", forbidden)
+    monkeypatch.setattr(guardian_isolated_worker, "worker_main", forbidden)
+    monkeypatch.setitem(sys.modules, "lpac_worker_boundary_probe", SimpleNamespace(probe_main=lambda: 7))
+    assert narrow.main([argument]) == 7
+    assert narrow.main([argument, "extra"]) == 2
+    assert narrow.main(["--provider-worker"]) == 2
+
+
+def test_hosted_probe_build_uses_narrow_entry_and_checks_archive():
+    root = Path(__file__).resolve().parents[1]
+    build = (root / "scripts/run_lpac_cpython_experiment.ps1").read_text(encoding="utf-8")
+    assert "scripts/lpac_narrow_boundary_entry.py" in build
+    source = (root / "scripts/lpac_narrow_boundary_entry.py").read_text(encoding="utf-8")
+    assert "omnix.lpac_provider_worker" in source and "omnix.guardian_isolated_worker" in source
+    assert "omnix.provider_worker" not in source and "omnix.desktop_server" not in source
 
 
 @pytest.mark.parametrize("change", [

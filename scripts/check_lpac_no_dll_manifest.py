@@ -111,12 +111,15 @@ def main() -> None:
                          if (original / "_internal" / name).exists())
         verify_copy_identity(original, destination, selected)
     # The separately built probe is never part of the product image. Its only
-    # purpose is to attempt fixed synthetic operations under the same LPAC policy.
+    # purpose is to exercise the narrow worker imports and fixed synthetic
+    # operations under the same LPAC policy.
+    verify_archive(args.boundary_bundle / "omnix-backend.exe")
     boundary = args.destination.with_name("boundary-worker")
     copy_bundle(args.boundary_bundle.absolute(), boundary.absolute())
     for name, built in images:
         replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name)
     verify_copy_identity(args.boundary_bundle, boundary, images)
+    verify_archive(boundary / "omnix-backend.exe")
     print("Candidate runtime bundle identities: verified")
     isolated_copy = copies[1][1]
     verify_archive(isolated_copy / "omnix-isolated-worker.exe")

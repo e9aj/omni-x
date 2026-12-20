@@ -9,6 +9,8 @@ import MigrationRedactedRecovery from "./MigrationRedactedRecovery";
 import MigrationAlternateRecovery, { type MigrationAlternateRecoveryRequest } from "./MigrationAlternateRecovery";
 import type { MigrationSelectionAlternateRequest } from "./migration-selection-alternate-recovery";
 import type { RedactedAlternateRecoveryRequest } from "./migration-redacted-alternate-recovery";
+import { compareSpecialRecovery, findSpecialRecovery, locateSpecialConversation, unreadableSpecialRecovery } from "./migration-special-recovery";
+import SpecialRecoveryStorageReview from "./SpecialRecoveryStorageReview";
 
 export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover, onRecoverSelection, onRecoverRedacted }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
@@ -20,19 +22,30 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [located, setLocated] = useState<MigrationLocatedConversation>();
+  const [specialId, setSpecialId] = useState("");
+  let corrupt = false, storageUnavailable = false;
+  try { corrupt = unreadableSpecialRecovery(localStorage) !== null; } catch { storageUnavailable = true; }
+  let special: ReturnType<typeof findSpecialRecovery>;
+  try { special = findSpecialRecovery(localStorage, note); } catch { special = undefined; }
   const generation = useRef(0);
   useEffect(() => {
-    generation.current++; setResult(undefined); setLocated(undefined); setBusy(false); setNotice("");
+    generation.current++; setResult(undefined); setLocated(undefined); setSpecialId(""); setBusy(false); setNotice("");
     return () => { generation.current++; };
   }, [note.path, note.source_sha256, note.content_sha256, note.excerpt, existingSha256, sourcePath, sourceSha256, conversationId]);
   const sourceAvailable = !!sourcePath.trim() && sourceSha256 === note.source_sha256;
-  const selectedId = located?.status === "matched" ? located.conversation_id! : conversationId;
+  const selectedId = special ? specialId : located?.status === "matched" ? located.conversation_id! : conversationId;
   const available = !!selectedId && sourceAvailable;
   async function locate() {
     if (disabled || busy || !sourceAvailable) return;
     const ticket = ++generation.current;
     setBusy(true); setResult(undefined); setLocated(undefined); setNotice("Searching the exact local export…");
     try {
+      if (special) {
+        const id = await locateSpecialConversation(special, sourcePath, sourceSha256,
+          (path, offset) => invoke("backend_brain_import_conversations", { path, offset }), () => generation.current === ticket);
+        if (generation.current === ticket) { setSpecialId(id); setNotice("Located the saved conversation position. Compare the exact reviewed selection."); }
+        return;
+      }
       const raw: unknown = await invoke("backend_brain_locate_reviewed_conversation", {
         path: sourcePath, sourceSha256, contentSha256: note.content_sha256,
       });
@@ -53,8 +66,16 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       const inspect = (path: string, id: string, sha256: string) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 });
       const read = (path: string) => invoke("backend_brain_note", { path });
       const current = () => generation.current === ticket;
-      const comparison = note.excerpt
-        ? await compareMigrationExcerptRecovery(note, existingSha256, sourcePath, sourceSha256,
+      const comparison = special
+        ? await compareSpecialRecovery(special, sourcePath, sourceSha256, selectedId, existingSha256,
+          (selection, path, conversationId, sourceSha256) => selection.kind === "part"
+            ? invoke("backend_brain_inspect_complete_part", { path, conversationId, sourceSha256, part: selection.part })
+            : invoke("backend_brain_migration_branches", { action: "preview", path, conversationId, sourceSha256, branchId: selection.branch_id }),
+          read, current).then(value => {
+            if (value.existingSha256 !== existingSha256) throw new Error("The existing Brain note changed. Review it again.");
+            return value;
+          })
+        : note.excerpt ? await compareMigrationExcerptRecovery(note, existingSha256, sourcePath, sourceSha256,
           (path, offset) => invoke("backend_brain_import_conversations", { path, offset }), inspect, read, current)
         : await compareMigrationRecovery(note, existingSha256, sourcePath, sourceSha256, selectedId, inspect, read, current);
       if (generation.current === ticket) {
@@ -64,6 +85,8 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       if (generation.current === ticket) setNotice(error instanceof Error ? error.message : "Comparison could not be verified.");
     } finally { if (generation.current === ticket) setBusy(false); }
   }
+  if (storageUnavailable) return <p role="alert">Special migration recovery storage is unavailable. Existing recovery locks remain unchanged.</p>;
+  if (corrupt) return <SpecialRecoveryStorageReview disabled={disabled || busy} />;
   if (note.redacted) return <MigrationRedactedRecovery note={note} existingSha256={existingSha256}
     sourcePath={sourcePath} sourceSha256={sourceSha256} conversationId={conversationId} disabled={disabled} onRecover={onRecoverRedacted} />;
   return <section className="candidate" aria-label="Compare original import with existing note">
@@ -78,7 +101,7 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
       <MigrationDifferenceReview key={result.existingSha256} original={result.expected} existing={result.existing} />
       <label>Original reviewed import<textarea className="document-preview" readOnly value={result.expected} /></label>
       <label>Existing Brain note<textarea className="document-preview" readOnly value={result.existing} /></label>
-      {!note.excerpt && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}:${selectedId}`}
+      {!note.excerpt && !special && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}:${selectedId}`}
         context={{ note, existingSha256, sourcePath, sourceSha256, conversationId: selectedId }} disabled={disabled || busy} onRecover={onRecover} />}
       {note.excerpt && <MigrationAlternateRecovery key={`${note.path}:${existingSha256}:${sourceSha256}`} selectionLabel="selected excerpts"
         context={{ kind: "excerpt" as const, note, existingSha256, sourcePath, sourceSha256 }} disabled={disabled || busy} onRecover={onRecoverSelection} />}

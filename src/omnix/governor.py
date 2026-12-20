@@ -94,6 +94,19 @@ class UsageGovernor:
         # Dictionary equality checks the complete text. Compute the public
         # SHA-256 marker only for a duplicate, and reuse it within this call.
         seen: dict[tuple[str, str], tuple[str, str | None, int]] = {}
+        call_names: dict[str, tuple[str | None, int] | None] = {}
+        for call_index, message in enumerate(messages):
+            calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+            if not isinstance(calls, list):
+                continue
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                ident, function = call.get("id"), call.get("function")
+                name = function.get("name") if isinstance(function, dict) else None
+                if isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", ident):
+                    valid_name = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else None
+                    call_names[ident] = None if ident in call_names else (valid_name, call_index)
         pseudo_seen: dict[tuple[str, str], tuple[int, str | None, int]] = {}
         prepared: list[dict[str, Any]] = []
         duplicates = 0
@@ -124,14 +137,23 @@ class UsageGovernor:
                         item["content"] = marker
                         replaced_chars += delta
                         duplicates += 1
-            if item.get("role") == "tool" and isinstance(item.get("name"), str):
+            if item.get("role") == "tool":
                 content = item.get("content")
                 call_id = item.get("tool_call_id")
+                # OpenAI-style tool messages commonly omit name. Resolve it only
+                # from an unambiguous assistant call in this request.
+                name = item.get("name")
+                binding = call_names.get(call_id) if isinstance(call_id, str) else None
+                bound_name = binding[0] if binding and binding[1] < index else None
+                if name is None:
+                    name = bound_name
+                elif bound_name is not None and name != bound_name:
+                    name = None
                 # A marker must refer to a complete, safe identifier. Missing,
                 # truncated or free-form IDs cannot identify an earlier result.
-                if (isinstance(content, str) and len(content) >= 256 and isinstance(call_id, str)
+                if (isinstance(name, str) and isinstance(content, str) and len(content) >= 256 and isinstance(call_id, str)
                         and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", call_id)):
-                    key = (item["name"], content)
+                    key = (name, content)
                     prior = seen.get(key)
                     if prior is not None:
                         call_id, digest, encoded_delta = prior

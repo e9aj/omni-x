@@ -1450,3 +1450,9 @@ The per-worker hosted loader trace now attributes bounded diagnostic categories 
 ### 20 December 2026 - Controlled trial and browser review
 
 Controlled trial comparisons now display verified provider input and output token counts separately. Local Nemotron readiness displays saved thinking and streaming usage settings. Browser excerpt review supports literal search and match navigation without additional requests. Focused tests and TypeScript passed. The a6a5a09 frontend suite passed 335 tests and its production build succeeded. Rust tests passed 50 with one ignored, and Clippy passed.
+
+### 20 December 2026 - Restart-safe selected imports and context reduction
+
+Multipart and branch imports now journal bounded selectors before create. Recovery locates the exact export position and verifies source, selection and existing-note hashes before comparison. Unreadable special metadata can be explicitly removed without changing ordinary recovery locks. Focused tests and TypeScript passed. No Brain note is overwritten.
+
+Native tool results without a name can be deduplicated using an unambiguous preceding assistant call. The reproducible 500-line fixture reduced the existing estimate from 10,111 to 7,655 tokens. This is a JSON-length estimate, not provider billing. The b912a4a full Python suite and 337 frontend tests passed, and the frontend production build succeeded.

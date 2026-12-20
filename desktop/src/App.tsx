@@ -4818,8 +4818,22 @@ export function App() {
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: checked.conversation_id,
         source_sha256: checked.source_sha256, content_sha256: checked.note_sha256 };
+      const special = await import("./migration-special-recovery");
+      const position = /^.+@(0|[1-9]\d{0,3})$/.exec(checked.conversation_id)?.[1];
+      if (!current() || position === undefined) throw new Error("The migration review changed. No import was attempted.");
+      if (!migrationTools!.migrationRecoveryMatches(migrationTools!.readMigrationRecovery(localStorage), migrationUnconfirmedNotes)) {
+        setMigrationRecoveryIssue("Conversation recovery changed in another window. Restart OMNI-X to reload the journal.");
+        throw new Error("Recovery changed. No import was attempted.");
+      }
+      try { special.recordSpecialRecovery(localStorage, { path: pending.path, source_sha256: pending.source_sha256,
+        content_sha256: pending.content_sha256, position: Number(position), kind: "part" as const, part: checked.part }, migrationUnconfirmedNotes); }
+      catch { throw new Error("Special recovery metadata could not be saved. Review its storage before importing. No import was attempted."); }
       try { journalMigrationNotes([pending]); }
-      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      catch {
+        try { special.forgetSpecialRecovery(localStorage, pending); } catch { /* Preserve uncertain metadata. */ }
+        setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+        throw new Error("Recovery could not be saved. No import was attempted.");
+      }
       writeStarted = true;
       const result = await invoke<{ path: string; title: string; source_sha256: string; note_sha256: string; size: number }>(
         "backend_brain_import_complete_part", { path: context.path, conversationId: checked.conversation_id,
@@ -4829,6 +4843,7 @@ export function App() {
       await migrationTools!.verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
       try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      try { special.forgetSpecialRecovery(localStorage, pending); } catch { /* The settled ordinary journal remains authoritative. */ }
       setMigrationImportedPath(destination);
       setMigrationStatus(`Created and verified part ${checked.part + 1} of ${checked.total_parts} at ${destination}. No provider was called.`);
       noteListRevision.current++;
@@ -4862,8 +4877,22 @@ export function App() {
       if (!current()) throw new Error("The migration review changed. No import was attempted.");
       const pending = { path: destination, conversation_id: preview.conversation_id,
         source_sha256: preview.source_sha256, content_sha256: digest };
+      const special = await import("./migration-special-recovery");
+      const position = /^.+@(0|[1-9]\d{0,3})$/.exec(preview.conversation_id)?.[1];
+      if (!current() || position === undefined) throw new Error("The migration review changed. No import was attempted.");
+      if (!migrationTools!.migrationRecoveryMatches(migrationTools!.readMigrationRecovery(localStorage), migrationUnconfirmedNotes)) {
+        setMigrationRecoveryIssue("Conversation recovery changed in another window. Restart OMNI-X to reload the journal.");
+        throw new Error("Recovery changed. No import was attempted.");
+      }
+      try { special.recordSpecialRecovery(localStorage, { path: pending.path, source_sha256: pending.source_sha256,
+        content_sha256: pending.content_sha256, position: Number(position), kind: "branch" as const, branch_id: preview.branch_id }, migrationUnconfirmedNotes); }
+      catch { throw new Error("Special recovery metadata could not be saved. Review its storage before importing. No import was attempted."); }
       try { journalMigrationNotes([pending]); }
-      catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved. No import was attempted."); }
+      catch {
+        try { special.forgetSpecialRecovery(localStorage, pending); } catch { /* Preserve uncertain metadata. */ }
+        setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused.");
+        throw new Error("Recovery could not be saved. No import was attempted.");
+      }
       writeStarted = true;
       const result = await invoke<{ path: string; source_sha256: string; note_sha256: string; size: number }>(
         "backend_brain_import_migration_branch", { path: context.path, conversationId: preview.conversation_id,
@@ -4875,6 +4904,7 @@ export function App() {
       await migrationTools.verifyUnconfirmedMigrationNote(pending, await invoke<unknown>("backend_brain_note", { path: destination }));
       try { settleMigrationNotes([destination], [...migrationUnconfirmedNotes, pending]); }
       catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports are paused."); throw new Error("Confirmed note remains locked because recovery cleanup failed."); }
+      try { special.forgetSpecialRecovery(localStorage, pending); } catch { /* The settled ordinary journal remains authoritative. */ }
       setMigrationImportedPath(destination);
       if (current()) setMigrationFullReview(undefined);
       setMigrationStatus("Created and verified the exact reviewed alternate branch. No provider was called.");

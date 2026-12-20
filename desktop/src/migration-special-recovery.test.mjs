@@ -1,0 +1,60 @@
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { createHash, webcrypto } from "node:crypto";
+import ts from "typescript";
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const source = readFileSync(new URL("./migration-special-recovery.ts", import.meta.url), "utf8");
+const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", code)(module, module.exports);
+const { recordSpecialRecovery, findSpecialRecovery, forgetSpecialRecovery, compareSpecialRecovery } = module.exports;
+const data = new Map();
+const store = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+const hash = text => createHash("sha256").update(text).digest("hex");
+const binding = { path: "imports/part.md", source_sha256: "a".repeat(64), content_sha256: hash("reviewed part") };
+const record = { ...binding, kind: "part", part: 2, position: 5 };
+recordSpecialRecovery(store, record, [binding]);
+assert.deepEqual(findSpecialRecovery(store, binding), record);
+assert(![...data.values()][0].includes("reviewed part"));
+const inspect = async () => ({ conversation_id: "id@5", source_sha256: binding.source_sha256, part: 2,
+  note_sha256: binding.content_sha256, content: "reviewed part" });
+const read = async () => ({ path: binding.path, content: "existing" });
+const result = await compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@5", hash("existing"), inspect, read, () => true);
+assert.equal(result.expected, "reviewed part"); assert.equal(result.existingSha256, hash("existing"));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", "b".repeat(64), "id@5", hash("existing"), inspect, read, () => true));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@6", hash("existing"), inspect, read, () => true));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@5", hash("existing"), async () => ({ ...await inspect(), part: 1 }), read, () => true));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@5", hash("existing"), inspect, read, () => false));
+const branch = { ...binding, kind: "branch", branch_id: "b".repeat(64), position: 5 };
+recordSpecialRecovery(store, branch, [binding]);
+assert.equal(findSpecialRecovery(store, binding).kind, "branch");
+const branchInspect = async () => ({ conversation_id: "id@5", source_sha256: binding.source_sha256, branch_id: branch.branch_id,
+  content_sha256: binding.content_sha256, content: "reviewed part" });
+assert.equal((await compareSpecialRecovery(branch, "export.json", binding.source_sha256, "id@5", hash("existing"), branchInspect, read, () => true)).expected, "reviewed part");
+forgetSpecialRecovery(store, binding); assert.equal(findSpecialRecovery(store, binding), undefined);
+console.log("Special migration recovery checks passed");
+
+const { locateSpecialConversation } = module.exports;
+const page = async (_path, offset) => ({ source_sha256: binding.source_sha256, offset, conversations: [{ id: "id@5" }, { id: "other@7" }] });
+assert.equal(await locateSpecialConversation(record, "export.json", binding.source_sha256, page, () => true), "id@5");
+await assert.rejects(() => locateSpecialConversation(record, "export.json", binding.source_sha256,
+  async (_p, offset) => ({ source_sha256: binding.source_sha256, offset, conversations: [{ id: "id@5" }, { id: "other@5" }] }), () => true));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@5", hash("different"), inspect, read, () => true));
+await assert.rejects(() => compareSpecialRecovery(record, "export.json", binding.source_sha256, "id@5", binding.content_sha256, inspect, read, () => true));
+
+const { unreadableSpecialRecovery, discardUnreadableSpecialRecovery } = module.exports;
+const normalKey = "omnix-conversation-note-recovery-v1", specialKey = "omnix-special-migration-recovery-v1";
+data.set(normalKey, "ordinary-locks"); data.set(specialKey, "{broken");
+assert.equal(unreadableSpecialRecovery(store), "{broken");
+data.set(specialKey, "{changed");
+assert.throws(() => discardUnreadableSpecialRecovery(store, "{broken"));
+assert.equal(data.get(normalKey), "ordinary-locks");
+discardUnreadableSpecialRecovery(store, "{changed");
+assert.equal(data.get(normalKey), "ordinary-locks"); assert.equal(data.has(specialKey), false);
+recordSpecialRecovery(store, record, [binding]);
+assert.equal(unreadableSpecialRecovery(store), null);
+assert.throws(() => discardUnreadableSpecialRecovery(store, data.get(specialKey)));
+assert.deepEqual(findSpecialRecovery(store, binding), record);
+const unavailable = { ...store, getItem: () => { throw new Error("storage unavailable"); } };
+assert.throws(() => unreadableSpecialRecovery(unavailable));
+assert.throws(() => discardUnreadableSpecialRecovery(unavailable, "{broken"));

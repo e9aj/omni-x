@@ -13,6 +13,7 @@ import { migrationFullReviewPagesShown } from "./migration-full-review";
 import { migrationPreflightTargets } from "./migration-import-preflight";
 import MigrationMediaWarning from "./MigrationMediaWarning";
 import MigrationSourcePicker from "./MigrationSourcePicker";
+import SpecialRecoveryStorageReview from "./SpecialRecoveryStorageReview";
 
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean; omitted_media_blocks?: number };
 type BackendStatus = { connected: boolean };
@@ -244,6 +245,7 @@ export default function MigrationConversationView({
               <button type="button" disabled={!status.connected || migrationBusy || !migrationPath.trim()} onClick={() => void inspectConversationExport(migrationSourceHash && !migrationSourceVerified ? migrationOffset : 0, migrationSourceHash && !migrationSourceVerified ? migrationSelection : undefined, true)}>{migrationBusy ? "Reading export…" : migrationSourceHash && !migrationSourceVerified ? "Recheck exact export and resume" : "Inspect export"}</button>
               {(migrationPath || migrationSourceHash || migrationItems.length > 0 || migrationBatchSelected.length > 0) && <button type="button" disabled={migrationBusy} onClick={discardInspectedConversationExport}>Discard inspected export from this window</button>}
               {migrationUnconfirmedNotes.length > 0 && <p role="status">Unconfirmed Brain note destinations remain locked across restart and remain available below for authenticated readback, even after discarding this export review.</p>}
+              <SpecialRecoveryStorageReview disabled={migrationBusy} />
               {migrationRecoveryIssue && <div className="candidate" role="alert"><p>{migrationRecoveryIssue}</p><button type="button" disabled={migrationBusy} onClick={discardUnreadableMigrationRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
               {migrationSourceHash && !migrationSourceVerified && <button type="button" disabled={!status.connected || migrationBusy} onClick={() => void inspectConversationExport(0, undefined, true)}>Inspect file afresh from page 1</button>}
               {migrationSourceHash && !migrationSourceVerified && <p role="alert">Previous export previews and review marks are retained for reference, but searching, reviewing and importing are locked. Recheck the exact local export; only the same source digest can restore those review marks.</p>}

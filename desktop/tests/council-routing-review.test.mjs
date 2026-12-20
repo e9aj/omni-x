@@ -13,11 +13,23 @@ test('model input rejects duplicate, overlong and excessive selections', () => {
 
 test('preview accepts only bounded read-only routes for the current mode', () => {
   const value = { mode: 'council', selection_basis: 'discovery_and_local_probe_health', read_only: true,
-    routes: [{ provider: 'omniroute', model: 'm1', probe: 'untested' }] };
+    routes: [{ provider: 'omniroute', model: 'm1', probe: 'untested', probe_evidence: null }] };
   assert.deepEqual(parseCouncilRoutingPreview(value, 'council'), value);
   for (const altered of [{ ...value, read_only: false }, { ...value, mode: 'standard' },
     { ...value, routes: [{ ...value.routes[0], model: 'a,b' }] },
     { ...value, routes: [...value.routes, ...value.routes] }]) {
     assert.throws(() => parseCouncilRoutingPreview(altered, 'council'));
   }
+});
+
+test('probe evidence accepts finite non-negative measurements and rejects incomplete or fabricated values', () => {
+  const route = { provider: 'omniroute', model: 'm1', probe: 'available',
+    probe_evidence: { successes: 3, failures: 1, p95_latency_ms: 42, updated: null } };
+  const value = { mode: 'standard', selection_basis: 'selected', read_only: true, routes: [route] };
+  assert.deepEqual(parseCouncilRoutingPreview(value, 'standard'), value);
+  for (const evidence of [null, {}, { ...route.probe_evidence, failures: -1 },
+    { ...route.probe_evidence, p95_latency_ms: Infinity }, { ...route.probe_evidence, successes: '3' }]) {
+    assert.throws(() => parseCouncilRoutingPreview({ ...value, routes: [{ ...route, probe_evidence: evidence }] }, 'standard'));
+  }
+  assert.throws(() => parseCouncilRoutingPreview({ ...value, routes: [{ ...route, probe: 'untested' }] }, 'standard'));
 });

@@ -17,6 +17,7 @@ from .config import Settings
 from .routing import Route, Router
 from .providers import PROVIDERS, ProviderError, verified_zero_price_route
 from .model_ranking import evidence_rank
+from .model_evidence import model_probe_evidence
 from .usage_evidence import reported_usage
 from .provider_process import ProviderCleanupError
 
@@ -193,8 +194,11 @@ class CouncilService:
             row = row if isinstance(row, dict) else {}
             tested = type(row.get("tested")) in (int, float) and row["tested"] > 0
             available = type(row.get("available")) in (int, float) and row["available"] > 0
+            evidence = model_probe_evidence(row) if tested else None
             routes.append({"provider": ref.provider, "model": ref.model,
-                           "probe": "available" if tested and available else "unavailable" if tested else "untested"})
+                           "probe": "available" if tested and available else "unavailable" if tested else "untested",
+                           "probe_evidence": ({key: evidence[key] for key in
+                               ("successes", "failures", "p95_latency_ms", "updated")} if evidence else None)})
         return {"mode": config.mode, "selection_basis": basis, "routes": routes, "read_only": True}
 
     def run(self, messages: list[dict[str, Any]], config: CouncilConfig | None = None) -> CouncilResult:

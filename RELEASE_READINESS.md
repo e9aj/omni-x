@@ -729,3 +729,11 @@ Hosted Windows run 50561733950 failed actual protected provider, Guardian and pr
 Release remains blocked. Exact db05944 passed 1,810 Python tests with 47 skipped. Rust tests passed 31 with one ignored and Clippy passed. Exact 6d01e32 passed the local Bandit medium/high check with an existing nosec warning. [Windows run 50563541175](https://github.com/e9aj/omni-x/actions/runs/50563541175) failed strict smoke and actual protected workers despite the native fixture passing. The normal runtime reported access denied and a disposable comparison reached importer bootstrap.
 
 The same hosted run measured one 8,159 ms process-cold input outlier and three fresh-profile inputs of 1,008, 1,195 and 1,036 ms. OS-cold conditions were uncontrolled. The three-second target and production worker isolation remain unproved. No release or deployment is authorised.
+
+### Optional disposable Windows environment
+
+Hosted diagnostics are the current path. If an owner later approves a local interactive VM, [Oracle documents](https://download.virtualbox.org/virtualbox/7.2.24/UserManual.pdf) the GPLv3 platform package and separately licensed Extension Pack. [VMware announced](https://blogs.vmware.com/cloud-foundation/2024/11/11/vmware-fusion-and-workstation-are-now-free-for-all-users/) Workstation free for personal, educational and commercial use. Check current terms before installation. [Microsoft offers](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise) a 90-day Windows 11 Enterprise evaluation with registration and activation requirements. No software was installed or host settings changed.
+
+### Backend startup import deferral
+
+The workflow engine now loads on explicit workflow use. In 10 alternating fresh-process runs per variant using `python scripts/benchmark_desktop_initialisation.py --runs 1` on disposable synthetic data, baseline/candidate median import times were 99.578/97.927 ms and total initialisation times were 231.483/224.721 ms. OS caches were uncontrolled. These measurements do not establish packaged WebView startup performance. Focused workflow, task and startup tests passed (77 passed, 1 skipped).

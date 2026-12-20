@@ -10,7 +10,7 @@ def test_desktop_import_does_not_load_optional_feature_services():
     code = """
 import sys
 import omnix.desktop_server
-optional = {'omnix.council', 'omnix.discovery', 'omnix.voice',
+optional = {'omnix.council', 'omnix.discovery', 'omnix.voice', 'omnix.workflow',
             'omnix.semantic_index', 'omnix.connection_catalog'}
 assert not optional.intersection(sys.modules), sorted(optional.intersection(sys.modules))
 """

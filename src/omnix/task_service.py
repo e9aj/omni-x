@@ -16,16 +16,18 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from .config import Settings
 from .scheduling import parse_schedule
 from .runtime_factory import create_agent_runtime as AgentRuntime
 from .store import Store, _LEARNING_SECRET_MARKERS, _goal_criterion_key, _goal_dispatch_checkpoint
-from .workflow import WorkflowRunner, WorkflowStep, WorkflowError
 from .callback_contract import call_with_optional_deadline
 from .runtime_policy import install_runtime_guards
 from .worker_lock import WorkerLock
+
+if TYPE_CHECKING:
+    from .workflow import WorkflowStep
 
 
 def _settings_binding(settings: Settings) -> dict:
@@ -1071,6 +1073,8 @@ class TaskService:
 
     @staticmethod
     def _workflow_steps(definition: dict) -> list[WorkflowStep]:
+        from .workflow import WorkflowError, WorkflowStep
+
         steps = []
         nodes = definition.get("nodes")
         if not isinstance(nodes, list) or len(nodes) > 100:
@@ -1103,6 +1107,8 @@ class TaskService:
         This never writes a skill or copies run results. The owner must review
         and separately approve creation through SkillsManager.
         """
+        from .workflow import WorkflowRunner
+
         source = self.store.workflow_skill_candidate(workflow_id)
         steps = self._workflow_steps(source["definition"])
         if not 1 <= len(steps) <= 8 or any(step.action not in {"agent", "text"} for step in steps):
@@ -1221,6 +1227,8 @@ class TaskService:
         return preview_text_steps(self._workflow_steps(definition))
 
     def preview_workflow(self, definition: dict) -> dict:
+        from .workflow import WorkflowRunner
+
         if not isinstance(definition, dict):
             raise ValueError("workflow definition is invalid")
         steps = self._workflow_steps(definition)
@@ -1311,6 +1319,8 @@ class TaskService:
 
     def run_workflow(self, workflow_id: str, cancel: threading.Event | None = None, run_id: str | None = None,
                      execution_policy: dict | None = None) -> dict:
+        from .workflow import WorkflowError, WorkflowRunner
+
         run_id = run_id or self.store.start_workflow_run(workflow_id)
         cancel = cancel or threading.Event()
         stop = _WorkflowStop(cancel)

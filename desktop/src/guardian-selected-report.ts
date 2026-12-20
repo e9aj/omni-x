@@ -126,3 +126,17 @@ export function selectedGuardianReportStillCurrent(preview: SelectedReport, curr
   } catch { return false; }
 }
 
+/** Recheck the saved selection immediately before offering the native save dialogue. */
+export async function saveSelectedGuardianReport(
+  preview: SelectedReport,
+  read: () => Promise<unknown>,
+  save: (text: string) => Promise<boolean>,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const saved = await read();
+  if (!isCurrent() || !selectedGuardianReportStillCurrent(preview, saved)) {
+    throw new Error("The reviewed selection is no longer current.");
+  }
+  return save(preview.text);
+}
+

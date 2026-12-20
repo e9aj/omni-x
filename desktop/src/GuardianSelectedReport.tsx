@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
-import { REPORT_FIELDS, selectedGuardianReport, selectedGuardianReportStillCurrent, type ReportField, type SelectedReport } from "./guardian-selected-report";
+import { REPORT_FIELDS, selectedGuardianReport, saveSelectedGuardianReport, type ReportField, type SelectedReport } from "./guardian-selected-report";
 import { GUARDIAN_REPORT_JOURNAL_EVENT, guardianReportPath, saveGuardianReportToBrain } from "./guardian-brain-report";
 
 const FIELD_LABELS: Record<ReportField, string> = {
@@ -71,20 +71,12 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
     if (disabled || busy || !preview || !acknowledged) return;
     setBusy(true); setNotice("");
     try {
-      const saved = await current();
-      if (!mounted.current || disabledRef.current) return;
-      if (!selectedGuardianReportStillCurrent(preview, saved)) {
-        setPreview(undefined); setAcknowledged(false);
-        setNotice("Saved records changed. Refresh assessment records and review a new report."); return;
-      }
-      const url = URL.createObjectURL(new Blob([preview.text], { type: "text/markdown;charset=utf-8" }));
-      try {
-        const anchor = document.createElement("a");
-        anchor.href = url; anchor.download = `omnix-selected-findings-${preview.assessmentId.slice(0, 8)}.md`; anchor.click();
-      } finally { URL.revokeObjectURL(url); }
-      setNotice("Downloaded the reviewed selected-findings report.");
+      const saved = await saveSelectedGuardianReport(preview, current,
+        (text) => invoke<boolean>("save_reviewed_guardian_markdown", { text }),
+        () => mounted.current && !disabledRef.current);
+      if (mounted.current) setNotice(saved ? "Saved the reviewed selected-findings report as a new local file." : "Save cancelled.");
     } catch {
-      if (mounted.current) { setPreview(undefined); setAcknowledged(false); setNotice("The report could not be revalidated or downloaded. Review again."); }
+      if (mounted.current) { setPreview(undefined); setAcknowledged(false); setNotice("The report could not be revalidated or saved. Refresh and review again."); }
     } finally { if (mounted.current) setBusy(false); }
   }
   async function saveToBrain() {
@@ -129,7 +121,7 @@ export function GuardianSelectedReport({ assessment, disabled }: { assessment: S
       {preview && <>
         <label>Exact selected report<textarea className="document-preview" readOnly rows={14} value={preview.text} /></label>
         <label><input type="checkbox" checked={acknowledged} disabled={disabled || busy} onChange={(event) => setAcknowledged(event.target.checked)} />I have reviewed the exact text and its disclosures.</label>
-        <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void download()}>Download reviewed selected report</button>
+        <button type="button" disabled={disabled || busy || !acknowledged} onClick={() => void download()}>Save reviewed selected report as a new file</button>
         <fieldset disabled={disabled || busy}>
           <legend>Create a local Brain note</legend>
           <p>The selected report will be stored as local Markdown. Choose a new relative path using letters, numbers, underscores or hyphens.</p>

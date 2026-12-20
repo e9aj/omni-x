@@ -62,3 +62,14 @@ for (const patch of [{ review_due_date: "2026-02-31" }, { review_count: -1 }, { 
 }
 assert.throws(() => report({ ...decided, findings: [{ ...decided.findings[0], state: "open" }] }, [findingId], ["decisions"]));
 console.log("Selected Guardian report checks passed");
+
+const { saveSelectedGuardianReport: saveReport } = module.exports;
+let written = [];
+const save = async (text) => { written.push(text); return true; };
+assert.equal(await saveReport(full, async () => assessment, save, () => true), true);
+assert.deepEqual(written, [full.text]);
+await assert.rejects(saveReport(full, async () => ({ ...assessment, updated: 124 }), save, () => true));
+await assert.rejects(saveReport(full, async () => assessment, save, () => false));
+assert.equal(written.length, 1);
+assert.equal(await saveReport(full, async () => assessment, async () => false, () => true), false);
+await assert.rejects(saveReport(full, async () => assessment, async () => { throw new Error("save failed"); }, () => true));

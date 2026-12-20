@@ -192,7 +192,7 @@ fn text(s: &str, limit: usize, multiline: bool) -> bool {
         })
 }
 
-fn credential_marker(s: &str) -> bool {
+pub(crate) fn credential_marker(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     let boundary = |at: usize| {
         at == 0

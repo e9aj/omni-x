@@ -1483,6 +1483,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WebView control build failed' }
           ./scripts/measure_windows_webview_control.ps1 -ControlPath (Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe').Path
           ./scripts/test_windows_startup_control.ps1
+      - name: Compare interleaved product and minimal WebView startup
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && contains(github.event.head_commit.message, '[webview-interleaved]') }}
+        shell: pwsh
+        timeout-minutes: 35
+        run: |
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Hosted runner required for interleaved WebView comparison'
+          }
+          ./scripts/test_windows_startup_interleaved.ps1
+          $installer = Get-ChildItem desktop/src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
+          $control = Resolve-Path 'desktop/src-tauri/target/release/examples/webview_control.exe'
+          if (-not $installer -or -not $control) { throw 'Interleaved startup fixtures are unavailable' }
+          $installRoot = Join-Path $env:RUNNER_TEMP ('omnix-interleaved-install-' + [guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $installRoot) { throw 'Interleaved installation already exists' }
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installRoot" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Interleaved installer failed' }
+          $uninstaller = Get-ChildItem -LiteralPath $installRoot -Filter 'uninstall*.exe' | Select-Object -First 1
+          $previousToken = $env:OMNIX_IPC_TOKEN
+          try {
+            if (-not $uninstaller) { throw 'Interleaved uninstaller unavailable' }
+            $app = Get-ChildItem -LiteralPath $installRoot -File | Where-Object { $_.Name -in @('omnix-desktop.exe', 'OMNI-X.exe') } | Select-Object -First 1
+            if (-not $app) { throw 'Interleaved product executable unavailable' }
+            $env:OMNIX_IPC_TOKEN = 'interleaved-fixture-' + [guid]::NewGuid().ToString('N')
+            ./scripts/measure_windows_webview_interleaved.ps1 -AppPath $app.FullName `
+              -SupervisorLog (Join-Path $env:TEMP 'omnix-desktop-supervisor.log') -ControlPath $control.Path
+          } finally {
+            $env:OMNIX_IPC_TOKEN = $previousToken
+            if ($uninstaller) {
+              $remove = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
+              if ($remove.ExitCode -ne 0) { throw 'Interleaved uninstall failed' }
+            }
+          }
       - name: Compare WebView build scheduling on disposable runner
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[webview-thread-experiment]') }}
         shell: pwsh
@@ -1675,7 +1707,34 @@ jobs:
         env:
           OMNIX_LPAC_NATIVE_LOAD_DIAGNOSTIC: '1'
           OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC: '1'
-        run: python scripts/check_lpac_pyinstaller_native_load.py
+          OMNIX_LPAC_SXS_NATIVE_TRACE: ${{ contains(github.event.head_commit.message, '[lpac-sxs-native-trace]') }}
+        run: |
+          # Capture the native probes while they run. The earlier backend trace
+          # has already stopped by this point in the workflow.
+          $active = $false
+          $trace = Join-Path $env:RUNNER_TEMP 'omnix-lpac-native-sxs.etl'
+          if (($env:OMNIX_LPAC_SXS_NATIVE_TRACE -eq 'true') -and
+              (Get-Command sxstrace.exe -ErrorAction SilentlyContinue)) {
+            & sxstrace.exe trace "-logfile:$trace" -nostop *> $null
+            $active = $LASTEXITCODE -eq 0
+          }
+          try {
+            python scripts/check_lpac_pyinstaller_native_load.py
+            if ($LASTEXITCODE -ne 0) { throw 'Native LPAC comparison failed' }
+          } finally {
+            if ($active) {
+              & sxstrace.exe stoptrace *> $null
+              if ($LASTEXITCODE -eq 0) {
+                $parsed = Join-Path $env:RUNNER_TEMP 'omnix-lpac-native-actctx-sxs.txt'
+                & sxstrace.exe parse "-logfile:$trace" "-outfile:$parsed" '-filter:omnix-lpac-native-actctx-probe.exe' *> $null
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $parsed)) {
+                  Write-Host 'LPAC native activation probe side-by-side summary follows'
+                  python scripts/summarise_lpac_sxs.py $parsed
+                  if ($LASTEXITCODE -ne 0) { throw 'Native side-by-side trace redaction or size check failed' }
+                } else { Write-Host 'Native activation trace could not be parsed; cause remains unverified' }
+              } else { Write-Host 'Native activation trace did not stop cleanly; cause remains unverified' }
+            }
+          }
       - name: Compare packaged workers with disposable manifest-only DLL copies
         if: ${{ !cancelled() && runner.environment == 'github-hosted' && github.event_name == 'push' && contains(github.event.head_commit.message, '[lpac-surgical-manifest]') }}
         shell: pwsh

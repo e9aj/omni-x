@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$AppPath,
-  [Parameter(Mandatory)][string]$SupervisorLog
+  [Parameter(Mandatory)][string]$SupervisorLog,
+  [ValidateRange(1, 3)][int]$Round
 )
 
 # Run only after normal acceptance in the disposable hosted runner.
@@ -64,7 +65,8 @@ try {
   # the WebView2 userDataFolder argument. No registry or host setting changes.
   # Three independent pairs, fixed in advance. No sample is retried or
   # discarded because of its duration.
-  foreach ($round in 1..3) {
+  $rounds = if ($PSBoundParameters.ContainsKey('Round')) { @($Round) } else { @(1..3) }
+  foreach ($round in $rounds) {
     $roundRoot = Join-Path $root "round-$round"
     [void][IO.Directory]::CreateDirectory($roundRoot)
     $udf = Join-Path $roundRoot 'webview'
@@ -166,13 +168,14 @@ try {
   }
   # Publish only fixed labels and numeric observations after all probes finish.
   # The separate control step can then compare medians on this same runner.
-  if ($env:GITHUB_ENV) {
+  if (-not $PSBoundParameters.ContainsKey('Round') -and $env:GITHUB_ENV) {
     $comparisonSamples = @($results | Select-Object round, sample, input_ms, hidden_builder_ms)
     $summary = ConvertTo-Json -InputObject $comparisonSamples -Compress -Depth 5
     "OMNIX_STARTUP_PRODUCT_SAMPLES=$summary" >> $env:GITHUB_ENV
   }
   Write-Host 'Three fixed pairs use the same installed app and exact enabled-input probe. Each first process uses a fresh synthetic WebView data directory; each second reuses it after process exit. OS caches, antivirus and runtime installation are uncontrolled. This is not an OS-cold measurement.'
   Write-Host 'Resource observations are post-input cumulative CPU and summed process lifetimes, not builder-interval CPU. Parallel CPU can exceed elapsed time. Shared pages may be counted more than once. Incomplete groups are unavailable.'
+  if ($PSBoundParameters.ContainsKey('Round')) { $results | Select-Object round, sample, input_ms, hidden_builder_ms }
 } finally {
   try {
     if ($desktop -and -not $desktop.HasExited) {

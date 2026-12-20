@@ -852,3 +852,9 @@ The reviewed closure digest now covers scope, finding content, remediation, rete
 ### 20 December 2026 - LPAC activation-context evidence
 
 P0-05 remains high and blocked. The [7448729 hosted comparison](https://github.com/e9aj/omni-x/actions/runs/50686915057) confirms access denied during creation of the Python DLL resource-2 activation context under LPAC. The precise denied resource or Windows policy is unknown. Source-built no-manifest comparisons are diagnostic only. Production execution remains disabled pending signed product-bundle admission and independent filesystem, network, process and credential verification. P0-06 remains open after a 9011 ms WebView builder outlier; the available samples do not establish OS-cold performance or its cause.
+
+### 20 December 2026 - Native trace and startup comparison
+
+P0-05 remains high and blocked. Native host/LPAC comparisons show CreateActCtxW access denied even for a minimal manifest, with no established denied resource. The new hosted trace targets the native activation probe during execution and emits fixed stage counts only. No capabilities, ACLs or restricted execution controls were relaxed.
+
+P0-06 remains open. Interleaved measurements reduce time-order bias while leaving OS caches, antivirus and runner load uncontrolled. No sub-three-second OS-cold guarantee is established. Local checkpoint comparison requires reviewed selection and retains private-pattern checks. Goal sensitive evidence pauses without copying its content into the event.

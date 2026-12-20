@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory)][string]$ControlPath,
   [switch]$CompareBuildThreads,
   [switch]$CompareBackendOverlap,
-  [string]$BackendPath
+  [string]$BackendPath,
+  [ValidateRange(1, 3)][int]$Round
 )
 
 # Diagnostic only. Never run against an owner profile or substitute this for
@@ -13,6 +14,9 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or -not $env:RUNNER_TEMP) {
 if (-not (Test-Path -LiteralPath $ControlPath -PathType Leaf)) { throw 'WebView control executable is missing' }
 if ($CompareBackendOverlap -and ($env:GITHUB_ACTIONS -ne 'true' -or $CompareBuildThreads -or -not $BackendPath -or -not (Test-Path -LiteralPath $BackendPath -PathType Leaf))) {
   throw 'Backend overlap requires a packaged backend and cannot be combined with thread comparison'
+}
+if ($PSBoundParameters.ContainsKey('Round') -and ($CompareBackendOverlap -or $CompareBuildThreads)) {
+  throw 'A single round cannot be combined with control experiments'
 }
 if ($CompareBackendOverlap -and ((Split-Path -Leaf $BackendPath) -ne 'omnix-backend.exe' -or
     -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $BackendPath) '_internal/python313.dll') -PathType Leaf))) {
@@ -68,7 +72,8 @@ $backendHeaders = $null
 $backendUri = $null
 $backendLaunchLead = $null
 try {
-  foreach ($round in 1..3) {
+  $rounds = if ($PSBoundParameters.ContainsKey('Round')) { @($Round) } else { @(1..3) }
+  foreach ($round in $rounds) {
     $modes = if ($CompareBackendOverlap) {
       if ($round % 2) { @('idle', 'overlap') } else { @('overlap', 'idle') }
     } elseif (-not $CompareBuildThreads) { @('standard') } elseif ($round % 2) { @('inline', 'background') } else { @('background', 'inline') }
@@ -225,6 +230,10 @@ try {
       $process = $null
     }
     }
+  }
+  if ($PSBoundParameters.ContainsKey('Round')) {
+    $results | Select-Object round, label, input, builder
+    return
   }
   if ($CompareBackendOverlap) {
     foreach ($sample in $results) {

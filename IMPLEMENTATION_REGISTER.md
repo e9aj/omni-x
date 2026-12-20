@@ -1416,3 +1416,9 @@ The same run measured 9625 ms accessible input and 9011 ms hidden builder for a 
 Queued-message approval now binds the content preference and child and parent orchestration timeouts to the existing policy digest. A change requires fresh review before execution. Workflow skill drafts disclose measured duration samples for their revision-bound runs and retain the quality limitation. Long-message migration can export and restore a local metadata-only passage plan against the exact original source, with a fresh text review.
 
 The focused queue and skill suites passed 27 tests with one skipped. Long-plan tests and TypeScript passed. The exact ae33d17 frontend suite passed 322 tests, typecheck, production build, startup-bundle and Markdown checks. Rust passed 50 tests with one ignored and Clippy passed at ae33d17. Its full Python suite remains in progress.
+
+### 20 December 2026 - Goal safety and local checkpoint comparison
+
+Matched Goal checks with sensitive evidence now pause the exact bound milestone for owner review without retaining evidence in the acknowledgement. Two saved Screen checkpoints can be compared locally and selected changes handed to Studio or applied to the recovered draft. Focused Goal and LPAC tests passed 28 tests, the Screen comparison test and TypeScript passed. The full Python suite at ae33d17 passed 2683 tests with 51 skipped.
+
+The hosted startup experiment interleaves three fresh and reused-profile product/control pairs. The native LPAC activation probe can collect a separately filtered, path-free side-by-side summary. Both hosted experiments remain unverified until the exact-head Windows run completes. The earlier trace does not identify the denied Windows resource.

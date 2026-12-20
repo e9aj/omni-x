@@ -2010,6 +2010,9 @@ class Handler(BaseHTTPRequestHandler):
                 with goal_dependency_edit_fence(self.server.tasks, parts[3]):
                     result = goal_dependency_add(self.server.tasks.store, parts[3], body)
                 self._json(200, result)
+            elif self.path == "/v1/goal-check-retry":
+                from .goal_check_retry import goal_check_retry_request
+                self._json(200, goal_check_retry_request(self.server.tasks, self._body()))
             elif self.path.startswith("/v1/goals/") and self.path.endswith("/failed-check-review"):
                 from .goal_failed_check_review import goal_failed_check_review
                 parts = self.path.split("/")

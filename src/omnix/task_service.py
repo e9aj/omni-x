@@ -269,6 +269,9 @@ class TaskService:
         policy.update(allow_paid=settings.allow_paid is True and goal["paid_authorized"] is True,
                       request_budget_id=goal["id"])
         step = goal["steps"][index]
+        if step.get("automatic_check_retry"):
+            from .goal_check_retry import retry_dispatch_policy
+            retry_dispatch_policy(goal, step, settings, policy)
         checkpoint = _goal_dispatch_checkpoint(goal)
         recovery_instruction = step.get("recovery_instruction")
         recovery_suffix = ("\n\n" + recovery_instruction
@@ -329,6 +332,9 @@ class TaskService:
     def _queue_goal_cursor_if_ready(self, goal: dict | None) -> str | None:
         if not goal or goal.get("state") != "active":
             return None
+        from .goal_check_retry import prepare_corrective_retry
+        if prepare_corrective_retry(self, goal):
+            goal = self.store.get_goal(goal["id"])
         verified = self.store.auto_verify_goal_result(goal["id"])
         if verified is not None:
             goal = verified
@@ -1692,6 +1698,12 @@ class TaskService:
         policy = json.loads(row.get("policy_json") or "{}")
         effective = self._job_settings(row)
         trial = "workforce_trial" in policy
+        goal_retry = "goal_check_retry" in policy
+        if goal_retry:
+            from .goal_check_retry import validate_retry_job
+            validate_retry_job(self, row, effective)
+            effective = replace(effective, max_steps=1, retry_limit=0,
+                                output_token_budget=min(effective.output_token_budget, 512))
         if trial:
             from .workforce_trial import validate_trial_job
             validate_trial_job(self, row, effective)
@@ -1743,14 +1755,16 @@ class TaskService:
             runtime = AgentRuntime(effective, runtime_store, self.workspace, lambda action, deadline=None: self._approve(action, cancel, deadline),
                                    cancel_event=cancel,
                                    request_budget_id=json.loads(row.get("policy_json") or "{}").get("request_budget_id"),
-                                   allowed_tools=policy.get("specialist_tools"),
-                                   strict_model=trial or bool(policy.get("specialist_model")),
-                                   delegate_handler=None if trial else lambda **args: self._delegate_for_job(job_id, cancel, **args),
-                                   **({"evaluation_mode": True} if trial else {}))
+                                   strict_model=trial or goal_retry or bool(policy.get("specialist_model")),
+                                   delegate_handler=None if trial or goal_retry else lambda **args: self._delegate_for_job(job_id, cancel, **args),
+                                   allowed_tools=[] if goal_retry else policy.get("specialist_tools"),
+                                   **({"evaluation_mode": True} if trial or goal_retry else {}))
             def current_settings():
                 current = self._job_settings(row)
                 if trial:
                     validate_trial_job(self, row, current)
+                if goal_retry:
+                    validate_retry_job(self, row, current)
                 if "reviewed_workforce_knowledge" in policy:
                     from .workforce_knowledge import read_knowledge
                     read_knowledge(policy["reviewed_workforce_knowledge"])

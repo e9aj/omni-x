@@ -623,6 +623,7 @@ class Store:
                 "replan_count": count + 1, "prior_job_ids": prior_jobs,
             })
             step.pop("automatic_json_check", None)  # a revised criterion requires a new owner decision
+            step.pop("automatic_check_retry", None)
             step.pop("recovery_review", None)
             if review:
                 history = step.get("future_revision_history", [])
@@ -874,6 +875,7 @@ class Store:
                     or any(_goal_criterion_key(item["text"]) == _goal_criterion_key(criterion["text"]) for item in criteria)):
                 raise ValueError("archived goal milestone cannot be restored")
             restored.pop("automatic_json_check", None)  # restoring work requires a fresh verification decision
+            restored.pop("automatic_check_retry", None)
             now = time.time()
             entry["restored_at"] = now
             steps.append(restored)
@@ -2364,6 +2366,8 @@ class Store:
                          else goal_json_document_criterion if structured else goal_json_check_criterion)
             if pointer is not None and criteria[step_index]["text"] != criterion(pointer, expected_json):
                 raise ValueError("automatic verification requires the exact content-only JSON criterion")
+            # Changing a check revokes any separately reviewed retry authority.
+            step.pop("automatic_check_retry", None)
             if pointer is None:
                 step.pop("automatic_json_check", None)
             else:

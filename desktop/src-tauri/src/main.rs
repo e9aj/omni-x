@@ -2131,6 +2131,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_check_retry(request_body: Value) state {
+        if !request_body.is_object() || request_body.to_string().len() > 4096 {
+            return Err("goal corrective retry request is invalid".into());
+        }
+        request(&state, "POST", "/v1/goal-check-retry", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_dependency_impact(request_body: Value) state {
         let valid = request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "inspect" | "preview" | "save"))
@@ -4226,6 +4235,7 @@ fn main() {
             backend_goals_page,
             backend_goal_evidence_bindings,
             backend_goal_dependency_impact,
+            backend_goal_check_retry,
             backend_goal_evidence_repair,
             backend_goal_replan_suggestion,
             backend_goal_result_review,

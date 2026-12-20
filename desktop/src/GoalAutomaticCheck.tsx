@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { GoalCheckRetryReview } from "./GoalCheckRetryReview";
 
 export type GoalAutomaticCheckConfig = { criterion_id: string; pointer: string; expected_json: string; kind?: "structured_exact_v1" | "numeric_range_v1" | "literal_text_v1" };
 
@@ -66,6 +67,7 @@ export function GoalAutomaticCheck<T extends { id: string }>({ goalId, index, st
       {!eligible && expected.trim() && <p className="muted">Automatic checks require this exact content-only criterion. Revise the milestone criterion first. <code>{requiredCriterion}</code></p>}
       <button type="button" disabled={!eligible} onClick={() => void save(false)}>Review and save automatic check</button>
       {config && <button type="button" onClick={() => void save(true)}>Remove automatic check</button>}
+      {config && <GoalCheckRetryReview goalId={goalId} stepId={stepId} editable={editable && !busy} onSaved={onSaved} />}
     </>}
     {notice && <p role="status">{notice}</p>}
   </fieldset>;

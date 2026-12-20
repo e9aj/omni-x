@@ -3121,9 +3121,17 @@ class Store:
                             (ident, detail, now))
         return True
 
-    @_locked
     def pause_exhausted_goal_after_job(self, job_id: str) -> list[str]:
-        """Stop an exact goal task tree after its third failed/cancelled attempt.
+        """Stop an exact goal task tree after its third failed/cancelled attempt."""
+        return self._pause_terminal_goal_after_job(job_id, require_exhausted=True)
+
+    def pause_terminal_goal_after_job(self, job_id: str) -> list[str]:
+        """Pause a failed current milestone until the owner reviews recovery."""
+        return self._pause_terminal_goal_after_job(job_id, require_exhausted=False)
+
+    @_locked
+    def _pause_terminal_goal_after_job(self, job_id: str, *, require_exhausted: bool) -> list[str]:
+        """Stop only the exact bound goal task tree after a terminal failure.
 
         Only the current bound root milestone can trigger this transition.
         Child cancellations and the pause are one durable SQLite transaction;
@@ -3132,8 +3140,8 @@ class Store:
         cancelled: list[str] = []
         with self._lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            job = self.db.execute("SELECT state,policy_json FROM jobs WHERE id=?", (job_id,)).fetchone()
-            if not job or job["state"] not in {"failed", "cancelled"}:
+            job = self.db.execute("SELECT state,policy_json,parent_job_id FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not job or job["parent_job_id"] is not None or job["state"] not in {"failed", "cancelled"}:
                 return cancelled
             try:
                 policy = json.loads(job["policy_json"] or "{}")
@@ -3154,7 +3162,8 @@ class Store:
                 attempts = step.get("attempts") if isinstance(step, dict) else None
                 exact = (step and step.get("id") == step_id and step.get("job_id") == job_id
                          and step.get("state") == "running" and isinstance(attempts, int)
-                         and not isinstance(attempts, bool) and attempts >= 3)
+                         and not isinstance(attempts, bool) and 1 <= attempts <= 3
+                         and (not require_exhausted or attempts >= 3))
             except (TypeError, ValueError, KeyError):
                 exact = False
             if not exact:
@@ -3164,14 +3173,19 @@ class Store:
                 "SELECT jobs.id FROM jobs JOIN tree ON jobs.id=tree.id WHERE jobs.state IN ('queued','running')",
                 (job_id,)).fetchall()]
             now = time.time()
+            exhausted = attempts >= 3
+            reason = "goal retry limit reached" if exhausted else "goal recovery review required"
             for child_id in cancelled:
-                self.db.execute("UPDATE jobs SET state='cancelled',result=NULL,error='goal retry limit reached',finished=?,updated=? "
-                                "WHERE id=? AND state IN ('queued','running')", (now, now, child_id))
-                self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='goal retry limit reached',updated=? "
-                                "WHERE child_job_id=?", (now, child_id))
+                self.db.execute("UPDATE jobs SET state='cancelled',result=NULL,error=?,finished=?,updated=? "
+                                "WHERE id=? AND state IN ('queued','running')", (reason, now, now, child_id))
+                self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error=?,updated=? "
+                                "WHERE child_job_id=? AND state IN ('queued','running')", (reason, now, child_id))
             self.db.execute("UPDATE goals SET state='paused',updated=? WHERE id=? AND state='active'", (now, goal_id))
-            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,'goal_retry_limit_reached',?,?)",
-                            (goal_id, f"Milestone {index + 1} reached its attempt limit; goal paused for owner review", now))
+            kind = "goal_retry_limit_reached" if exhausted else "goal_terminal_review_required"
+            detail = (f"Milestone {index + 1} reached its attempt limit; goal paused for owner review" if exhausted
+                      else f"Milestone {index + 1} ended unsuccessfully; goal paused for owner review before retry")
+            self.db.execute("INSERT INTO events(task_id,kind,detail,created) VALUES (?,?,?,?)",
+                            (goal_id, kind, detail, now))
         return cancelled
 
     @_locked

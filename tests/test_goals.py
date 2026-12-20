@@ -1757,7 +1757,7 @@ def test_goal_third_failed_run_durably_pauses_real_worker(tmp_path):
             assert wait_for(store, task_id)["state"] == "failed"
             deadline = time.monotonic() + 3
             current = store.get_goal(goal["id"])
-            expected = "paused" if index == 2 else "active"
+            expected = "paused"
             while time.monotonic() < deadline and current["state"] != expected:
                 time.sleep(0.01)
                 current = store.get_goal(goal["id"])

@@ -435,6 +435,14 @@ class TaskService:
                 if child_cancel:
                     child_cancel.set()
             return
+        if current.get("task_state") in {"failed", "cancelled"} and current.get("job_id"):
+            # A terminal job is never an active continuation. Preserve its
+            # exact binding and require the existing owner-reviewed retry.
+            for child_id in self.store.pause_terminal_goal_after_job(current["job_id"]):
+                child_cancel = self._cancel.get(child_id)
+                if child_cancel:
+                    child_cancel.set()
+            return
         if current.get("task_state") == "completed" and current.get("job_id"):
             goal = self.store.advance_goal_after_completed_job(current["job_id"]) or goal
         # A crash may land between an owner-approved failed-step reset
@@ -1634,7 +1642,7 @@ class TaskService:
                 state = "cancelled" if cancel.is_set() or str(exc) == "Task cancelled" else "failed"
                 settled = db.finish_running_job(job_id, state, error=str(exc))
                 if settled and not row.get("parent_job_id"):
-                    for child_id in db.pause_exhausted_goal_after_job(job_id):
+                    for child_id in db.pause_terminal_goal_after_job(job_id):
                         child_cancel = self._cancel.get(child_id)
                         if child_cancel:
                             child_cancel.set()

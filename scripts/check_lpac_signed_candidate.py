@@ -12,9 +12,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 if __package__:
+    from .check_lpac_actual_worker_credentials import _synthetic_dpapi_denial
     from .check_packaged_lpac_protocol_boundaries import _run_case
     from .run_lpac_minimal_worker_probe import _broker_request, response_category
 else:
+    from check_lpac_actual_worker_credentials import _synthetic_dpapi_denial
     from check_packaged_lpac_protocol_boundaries import _run_case
     from run_lpac_minimal_worker_probe import _broker_request, response_category
 
@@ -74,10 +76,12 @@ def check_signed_candidate(bundle: Path) -> bool:
         ):
             try:
                 code, output, error = _run_case(bundle / "omnix-isolated-worker.exe", argument, payload,
-                                                parent_watch=watch, product_runtime=True)
+                                                parent_watch=watch, product_runtime=True,
+                                                token_check=_synthetic_dpapi_denial)
                 passed = code == 0 and len(error) <= 4096 and response_category(output, wanted) == "expected"
             except (OSError, ValueError, RuntimeError):
                 passed = False
             results.append(passed)
-            print(f"Hosted signed product launcher: kind={kind} result={'passed' if passed else 'failed'}; synthetic key only")
+            print(f"Hosted signed product launcher: kind={kind} result={'passed' if passed else 'failed'}; "
+                  "synthetic key and DPAPI token impersonation only")
     return all(results)

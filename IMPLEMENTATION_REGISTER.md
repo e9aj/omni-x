@@ -1252,3 +1252,9 @@ P0-05 remains Blocked. [Run 50621481356](https://github.com/e9aj/omni-x/actions/
 P0-06 remains Blocked for OS-cold input. A paired [asset comparison](desktop/scripts/compare-startup-assets.mjs) of 1764f33 and the clipboard deferral measured 754,544 versus 754,240 initial JS/CSS bytes and 208,353 versus 208,315 gzip bytes. This is an asset measurement only. The [bundle check](desktop/scripts/check-startup-bundle.mjs) verifies the clipboard import remains deferred.
 
 Local evidence includes 2,431 Python tests passed and 59 skipped at 7036a64; 36 Rust tests passed, one ignored, Clippy passed, and type checking and production build passed at 15c9bc6. The complete frontend suite passed 475 tests at 479a499 after correcting the Guardian approval fixture. Goal terminal recovery, bounded Workforce corroboration, migration media omission disclosure and Guardian closure handoff remain subject to packaged acceptance.
+
+### Signed worker and preflight evidence
+
+[Hosted Windows run 50623541367](https://github.com/e9aj/omni-x/actions/runs/50623541367) at 49b6a90 passed the actual narrow broker and Guardian protocols using a disposable source-built runtime and synthetic signing key. The legacy full workers still failed at Winsock initialisation (10107), and instrumented isolation remained unverified. These results do not enable production execution. The new hosted check also requires synthetic DPAPI denial under each signed worker token; its result is pending.
+
+The [paired preflight benchmark](scripts/benchmark_worker_staging_preflight.py) on 32 MiB of synthetic local files measured 65.1 ms full-source hashing and 24.9 ms staging preflight median across five alternating warm-cache pairs. Copied bytes are still verified against the signed inventory. This does not measure LPAC launch or cold desktop startup.

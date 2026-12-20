@@ -53,9 +53,13 @@ def protocol_cases(parent_pid: int, parent_created: int):
 
 def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = False,
               immutable_runtime: bool = False, token_evidence: list | None = None,
-              diagnostic_attach=None, product_runtime: bool = False) -> tuple[int, bytes, bytes]:
+              diagnostic_attach=None, product_runtime: bool = False, token_check=None) -> tuple[int, bytes, bytes]:
     import msvcrt
 
+    if token_check is not None and (not callable(token_check) or not product_runtime
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
+        raise ValueError("token checks require a hosted product-runtime diagnostic")
     if not callable(request) and (not isinstance(request, bytes) or not request or len(request) > 2048):
         raise ValueError("synthetic protocol request is out of bounds")
     opened: set[int] = set()
@@ -81,6 +85,8 @@ def _run_case(executable: Path, argument: str, request, *, parent_watch: bool = 
                         parent_watch=parent_watch, immutable_runtime=immutable_runtime, product_runtime=product_runtime,
                         capture_token_boundaries=token_evidence is not None,
                         diagnostic_attach=diagnostic_attach) as worker:
+            if token_check is not None and token_check(worker._process.hProcess) is not True:
+                raise ValueError("hosted worker token check failed")
             if token_evidence is not None:
                 if not worker.token_boundaries:
                     raise ValueError("synthetic worker token evidence unavailable")

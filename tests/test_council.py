@@ -114,7 +114,9 @@ def test_council_pins_primary_route_and_never_calls_fallback(monkeypatch):
         def complete(self, *_args, **_kwargs):
             raise ProviderError("synthetic primary failure")
 
-    monkeypatch.setattr("omnix.routing.ModelClient", FailingClient)
+    monkeypatch.setattr("omnix.routing.execute_provider",
+                        lambda settings, messages, tools, parameters, *_args, **_kwargs:
+                        FailingClient(settings).complete(messages, tools, parameters))
     settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1", "m2", "m3"])
     result = CouncilService(settings).run([], CouncilConfig(mode="standard"))
     assert attempted == [("omniroute", "m1")]
@@ -138,7 +140,9 @@ def test_council_preserves_existing_route_guard_and_rejects_changed_model(monkey
         router.route_guard = lambda route: guards.append(route) or True
         return router
 
-    monkeypatch.setattr("omnix.routing.ModelClient", SuccessfulClient)
+    monkeypatch.setattr("omnix.routing.execute_provider",
+                        lambda settings, messages, tools, parameters, *_args, **_kwargs:
+                        SuccessfulClient(settings).complete(messages, tools, parameters))
     settings = Settings(provider="omniroute", model="m1", mode="FREE", free_models=["m1"])
     result = CouncilService(settings, factory).run([], CouncilConfig(mode="standard"))
     assert attempted == [("omniroute", "m1")]
@@ -148,7 +152,7 @@ def test_council_preserves_existing_route_guard_and_rejects_changed_model(monkey
 
 
 def test_council_existing_guard_can_deny_requested_route_before_inference(monkeypatch):
-    monkeypatch.setattr("omnix.routing.ModelClient", lambda _settings: pytest.fail("denied route reached inference"))
+    monkeypatch.setattr("omnix.routing.execute_provider", lambda *_args, **_kwargs: pytest.fail("denied route reached inference"))
 
     def factory(settings):
         router = Router(settings)

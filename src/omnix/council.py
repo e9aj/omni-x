@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field, replace
-from time import perf_counter
+from time import monotonic, perf_counter
+from threading import BoundedSemaphore, Event
 from typing import Any, Callable, Literal
 
 from .config import Settings
@@ -17,8 +18,13 @@ from .routing import Route, Router
 from .providers import PROVIDERS, ProviderError, verified_zero_price_route
 from .model_ranking import evidence_rank
 from .usage_evidence import reported_usage
+from .provider_process import ProviderCleanupError
 
 CouncilMode = Literal["standard", "council", "advanced", "research"]
+
+# Bound concurrent Council inference across requests as well as within one run.
+_COUNCIL_SLOTS = BoundedSemaphore(5)
+_COUNCIL_CLEANUP_UNVERIFIED = Event()
 
 
 @dataclass(frozen=True)
@@ -197,20 +203,25 @@ class CouncilService:
         health = self.model_health_provider() if not config.models and self.model_count(config) > 1 else {}
         refs, selection_basis, count = self._resolve_routes(config, health if isinstance(health, dict) else {})
         started = perf_counter()
+        cancelled = Event()
+        deadline = monotonic() + max(0.1, config.timeout_seconds)
         candidates: list[Candidate] = []
         workers = max(1, min(config.max_concurrency, count))
         pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="omnix-council")
-        futures: list[Future[Candidate]] = [pool.submit(self._ask, ref, messages, config, index) for index, ref in enumerate(refs)]
+        futures: list[Future[Candidate]] = [pool.submit(self._ask, ref, messages, config, index, cancelled, deadline)
+                                           for index, ref in enumerate(refs)]
         try:
             for future in as_completed(futures, timeout=max(0.1, config.timeout_seconds)):
                 candidate = future.result()
                 candidates.append(candidate)
         except FuturesTimeoutError:
+            finished = [future.done() and not future.cancelled() for future in futures]
+            cancelled.set()
             completed = {candidate.order for candidate in candidates}
             for index, (ref, future) in enumerate(zip(refs, futures)):
                 if index in completed:
                     continue
-                if future.done() and not future.cancelled():
+                if finished[index]:
                     candidates.append(future.result())
                 else:
                     future.cancel()
@@ -218,6 +229,7 @@ class CouncilService:
                     # at this checkpoint and must never be counted as zero.
                     candidates.append(Candidate(ref.provider, ref.model, error="CouncilTimeout", order=index))
         finally:
+            cancelled.set()
             pool.shutdown(wait=False, cancel_futures=True)
         # Preserve the user's configured model order. Completion speed and
         # lexical properties are not evidence that one answer is more correct.
@@ -233,10 +245,26 @@ class CouncilService:
                              (perf_counter() - started) * 1000,
                              [item.error for item in candidates if item.error], selection_basis)
 
-    def _ask(self, ref: ModelRef, messages: list[dict[str, Any]], config: CouncilConfig, order: int) -> Candidate:
+    def _ask(self, ref: ModelRef, messages: list[dict[str, Any]], config: CouncilConfig, order: int,
+             cancelled: Event, deadline: float) -> Candidate:
         started = perf_counter()
         candidate = Candidate(ref.provider, ref.model, order=order)
+        if cancelled.is_set() or monotonic() >= deadline:
+            candidate.error = "CouncilTimeout"
+            return candidate
+        if _COUNCIL_CLEANUP_UNVERIFIED.is_set():
+            candidate.error = "Council worker cleanup is unverified; inspect owned workers before restarting"
+            return candidate
+        if not _COUNCIL_SLOTS.acquire(blocking=False):
+            candidate.error = "Council capacity unavailable; retry later"
+            return candidate
         try:
+            if _COUNCIL_CLEANUP_UNVERIFIED.is_set():
+                candidate.error = "Council worker cleanup is unverified; inspect owned workers before restarting"
+                return candidate
+            if cancelled.is_set() or monotonic() >= deadline:
+                candidate.error = "CouncilTimeout"
+                return candidate
             mode = "FREE" if config.free_only else self.settings.mode
             settings = Settings(**{**self.settings.__dict__, "provider": ref.provider, "model": ref.model,
                                    "mode": mode, "allow_paid": False if config.free_only else self.settings.allow_paid,
@@ -249,7 +277,8 @@ class CouncilService:
                 requested = Route(ref.provider, ref.model)
                 router.route_guard = (lambda route: route == requested and
                                       (existing_guard is None or existing_guard(route)))
-            result, route = router.complete(messages, parameters=self._parameters(config))
+            options = {"cancel_event": cancelled, "deadline": deadline} if isinstance(router, Router) else {}
+            result, route = router.complete(messages, parameters=self._parameters(config), **options)
             if route.provider != ref.provider or route.model != ref.model:
                 raise ValueError("Council provider returned a different model route")
             message = ((result.get("choices") or [{}])[0].get("message") or {})
@@ -262,8 +291,13 @@ class CouncilService:
                 candidate.input_tokens, candidate.output_tokens = tokens
                 candidate.usage_reported = True
             candidate.provider, candidate.model = route.provider, route.model
+        except ProviderCleanupError:
+            _COUNCIL_CLEANUP_UNVERIFIED.set()
+            candidate.error = "Council worker cleanup is unverified; inspect owned workers before restarting"
         except Exception as exc:  # isolate one model failure from the Council
             candidate.error = council_error_category(exc)
+        finally:
+            _COUNCIL_SLOTS.release()
         candidate.latency_ms = (perf_counter() - started) * 1000
         return candidate
 

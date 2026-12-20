@@ -72,3 +72,45 @@ def test_probe_requires_hosted_opt_in(monkeypatch, capsys):
     monkeypatch.delenv("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC", raising=False)
     assert runner.main() == 1
     assert "hosted opt-in required" in capsys.readouterr().out
+
+
+def test_worker_variant_prepares_only_owned_copies_in_order(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "core").write_bytes(b"original")
+    root = tmp_path / "owned"
+    root.mkdir()
+    calls = []
+
+    def copy(src, dst):
+        calls.append(("copy", dst.name))
+        dst.mkdir()
+        (dst / "core").write_bytes((src / "core").read_bytes())
+
+    def prepare_images(dst, env):
+        calls.append(("images", dst.name))
+        assert env == {"hosted": "test"}
+        (dst / "core").write_bytes(b"prepared")
+        return True
+
+    def prepare_workers(dst, env):
+        calls.append(("workers", dst.name))
+        assert (dst / "core").read_bytes() == b"prepared"
+        assert (dst.parent / "bundle" / "core").read_bytes() == b"original"
+
+    monkeypatch.setattr(runner, "copy_bundle", copy)
+    monkeypatch.setattr(runner, "prepare_disposable_images", prepare_images)
+    monkeypatch.setattr(runner, "prepare_worker_comparison", prepare_workers)
+    result = runner.prepare_worker_variant(root, source, {"hosted": "test"})
+    assert result == root / "manifest-bundle"
+    assert calls == [("copy", "bundle"), ("copy", "manifest-bundle"),
+                     ("images", "manifest-bundle"), ("workers", "manifest-bundle")]
+    assert (source / "core").read_bytes() == b"original"
+
+
+def test_worker_variant_fails_closed_when_manifest_preparation_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "copy_bundle", lambda *_: None)
+    monkeypatch.setattr(runner, "prepare_disposable_images", lambda *_: False)
+    monkeypatch.setattr(runner, "prepare_worker_comparison", lambda *_: pytest.fail("unexpected preparation"))
+    with pytest.raises(ValueError, match="preparation unavailable"):
+        runner.prepare_worker_variant(tmp_path, tmp_path / "source", {})

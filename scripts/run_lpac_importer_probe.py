@@ -10,11 +10,28 @@ import uuid
 try:
     from .cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from .prepare_lpac_importer_probe import prepare_package
-    from .run_lpac_socket_dependencies import check_host_and_protected_workers
+    from .run_lpac_socket_dependencies import check_host_and_protected_workers, copy_bundle
+    from .check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
 except ImportError:
     from cleanup_lpac_cpython_experiment import create_experiment, remove_experiment
     from prepare_lpac_importer_probe import prepare_package
-    from run_lpac_socket_dependencies import check_host_and_protected_workers
+    from run_lpac_socket_dependencies import check_host_and_protected_workers, copy_bundle
+    from check_lpac_socket_manifest import prepare_disposable_images, prepare_worker_comparison
+
+
+def prepare_worker_variant(root: Path, source: Path, environment: dict[str, str]) -> Path:
+    """Prepare the same verified diagnostic image variant used by the worker comparison.
+
+    The instrumented Python importer cannot run while the unmodified core fails
+    at native DLL load. Keep the original build and its independent copy intact.
+    """
+    original, variant = root / "bundle", root / "manifest-bundle"
+    copy_bundle(source, original)
+    copy_bundle(source, variant)
+    if not prepare_disposable_images(variant, environment):
+        raise ValueError("diagnostic image preparation unavailable")
+    prepare_worker_comparison(variant, environment)
+    return variant
 
 
 def main() -> int:
@@ -46,7 +63,8 @@ def main() -> int:
         if build.returncode != 0:
             print("LPAC importer probe: diagnostic build unavailable")
         else:
-            bundle = root / "dist" / "omnix-backend"
+            source = root / "dist" / "omnix-backend"
+            bundle = prepare_worker_variant(root, source, dict(os.environ))
             check_env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(bundle), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")
             success = check_host_and_protected_workers(bundle, check_env, "instrumented-importer")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):

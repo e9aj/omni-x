@@ -106,6 +106,7 @@ type Props = {
   keepReviewedDifferentMigrationNote: () => Promise<void>;
   recoverReviewedMigrationToNewNote: (request: import("./MigrationAlternateRecovery").MigrationAlternateRecoveryRequest) => Promise<boolean>;
   recoverReviewedMigrationSelectionToNewNote: (request: import("./migration-selection-alternate-recovery").MigrationSelectionAlternateRequest) => Promise<boolean>;
+  recoverReviewedMigrationRedactedToNewNote: (request: import("./migration-redacted-alternate-recovery").RedactedAlternateRecoveryRequest) => Promise<boolean>;
   setMigrationRecoveryReview: Dispatch<SetStateAction<{ note: UnconfirmedMigrationNote; content: string; sha256: string; } | undefined>>;
   migrationSelectionPlan: MigrationSelectionPlan | null;
   migrationPlanIssue: string;
@@ -202,6 +203,7 @@ export default function MigrationConversationView({
   keepReviewedDifferentMigrationNote,
   recoverReviewedMigrationToNewNote,
   recoverReviewedMigrationSelectionToNewNote,
+  recoverReviewedMigrationRedactedToNewNote,
   setMigrationRecoveryReview,
   migrationSelectionPlan,
   migrationPlanIssue,
@@ -308,6 +310,7 @@ export default function MigrationConversationView({
                   conversationId={migrationSelection} disabled={!status.connected || migrationBusy || !migrationSourceVerified}
                   onRecover={recoverReviewedMigrationToNewNote}
                   onRecoverSelection={recoverReviewedMigrationSelectionToNewNote}
+                  onRecoverRedacted={recoverReviewedMigrationRedactedToNewNote}
                 /></MigrationFragmentRecovery></Suspense></MigrationWindowRecovery></Suspense></MigrationMultiWindowRecovery></Suspense>
                 <button type="button" disabled={!status.connected || migrationBusy || !!migrationRecoveryIssue} onClick={() => void keepReviewedDifferentMigrationNote()}>Keep existing note and release recovery lock</button>
                 <button type="button" disabled={migrationBusy} onClick={() => setMigrationRecoveryReview(undefined)}>Cancel review</button>

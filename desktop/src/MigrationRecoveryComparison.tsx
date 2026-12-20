@@ -8,11 +8,13 @@ import { compareMigrationExcerptRecovery } from "./migration-excerpt-recovery";
 import MigrationRedactedRecovery from "./MigrationRedactedRecovery";
 import MigrationAlternateRecovery, { type MigrationAlternateRecoveryRequest } from "./MigrationAlternateRecovery";
 import type { MigrationSelectionAlternateRequest } from "./migration-selection-alternate-recovery";
+import type { RedactedAlternateRecoveryRequest } from "./migration-redacted-alternate-recovery";
 
-export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover, onRecoverSelection }: {
+export default function MigrationRecoveryComparison({ note, existingSha256, sourcePath, sourceSha256, conversationId, disabled, onRecover, onRecoverSelection, onRecoverRedacted }: {
   note: UnconfirmedMigrationNote; existingSha256: string; sourcePath: string; sourceSha256: string; conversationId: string; disabled: boolean;
   onRecover: (request: MigrationAlternateRecoveryRequest) => Promise<boolean>;
   onRecoverSelection: (request: MigrationSelectionAlternateRequest) => Promise<boolean>;
+  onRecoverRedacted: (request: RedactedAlternateRecoveryRequest) => Promise<boolean>;
 }) {
   const [result, setResult] = useState<Comparison>();
   const [busy, setBusy] = useState(false);
@@ -63,7 +65,7 @@ export default function MigrationRecoveryComparison({ note, existingSha256, sour
     } finally { if (generation.current === ticket) setBusy(false); }
   }
   if (note.redacted) return <MigrationRedactedRecovery note={note} existingSha256={existingSha256}
-    sourcePath={sourcePath} sourceSha256={sourceSha256} conversationId={conversationId} disabled={disabled} />;
+    sourcePath={sourcePath} sourceSha256={sourceSha256} conversationId={conversationId} disabled={disabled} onRecover={onRecoverRedacted} />;
   return <section className="candidate" aria-label="Compare original import with existing note">
     <h5>Compare original import</h5>
     <p className="muted">{note.excerpt

@@ -4501,6 +4501,49 @@ export function App() {
       return false;
     } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
   }
+  async function recoverReviewedMigrationRedactedToNewNote(request: import("./migration-redacted-alternate-recovery").RedactedAlternateRecoveryRequest): Promise<boolean> {
+    const { note, existingSha256, sourcePath, sourceSha256, conversationId, phrases, destination } = request;
+    if (!status.connected || migrationBusy || migrationImportInFlightRef.current || migrationRecoveryIssue ||
+        !migrationSourceVerified || sourcePath !== migrationPath.trim() || sourceSha256 !== migrationSourceHash ||
+        migrationUnconfirmedNotes.length >= 20 || !migrationTools!.migrationDestinationsAvailable([destination], migrationUnconfirmedNotes) ||
+        !migrationUnconfirmedNotes.some((entry) => migrationTools!.migrationRecoveryMatches([entry], [note]))) return false;
+    migrationImportInFlightRef.current = true;
+    setMigrationBusy(true);
+    let journaled = false;
+    try {
+      const { recoverRedactedMigrationToNewDestination } = await import("./migration-redacted-alternate-recovery");
+      const current = () => {
+        const latest = migrationRedactedContext.current;
+        if (!latest.verified || latest.issue || latest.path !== sourcePath || latest.hash !== sourceSha256) return false;
+        try { return migrationTools!.readMigrationRecovery(localStorage).some((entry) => migrationTools!.migrationRecoveryMatches([entry], [note])); }
+        catch { return false; }
+      };
+      const size = await recoverRedactedMigrationToNewDestination({ note, existingSha256, sourcePath, sourceSha256, conversationId, phrases, destination,
+        isCurrent: current,
+        inspect: (path, id, sha256) => invoke("backend_brain_inspect_conversation", { path, conversationId: id, sourceSha256: sha256 }),
+        read: (path) => invoke("backend_brain_note", { path }),
+        journal: (entry) => {
+          try { journalMigrationNotes([entry]); journaled = true; }
+          catch { setMigrationRecoveryIssue("Conversation recovery could not be saved locally. New imports are paused."); throw new Error("Recovery could not be saved."); }
+        },
+        create: (path, content) => invoke("backend_brain_create", { path, content }),
+        settle: (entry) => {
+          try { settleMigrationNotes([entry.path], [...migrationUnconfirmedNotes, entry]); }
+          catch { setMigrationRecoveryIssue("Conversation recovery could not be updated locally. New imports remain paused."); throw new Error("Recovery cleanup failed."); }
+        },
+      });
+      noteListRevision.current++;
+      setNotes((items) => [...items.filter((item) => item.path !== destination), { path: destination, size, updated: Date.now() / 1000 }].sort((a, b) => a.path.localeCompare(b.path)));
+      setMigrationImportedPath(destination);
+      setMigrationRecoveryReview(undefined);
+      setMigrationStatus(`Created and verified the redacted note at ${destination}. The original note and its recovery lock remain unchanged.`);
+      void refreshBrainGraph().catch(() => undefined);
+      return true;
+    } catch {
+      setMigrationStatus(journaled ? "The new create could not be confirmed. Check its recovery lock before retrying." : "Redacted recovery could not be verified. No create was attempted.");
+      return false;
+    } finally { migrationImportInFlightRef.current = false; setMigrationBusy(false); }
+  }
   async function markSingleConversationReviewed() {
     const selected = migrationItems.find((item) => item.id === migrationSelection);
     if (!selected || !migrationFullReview || migrationBusy || !migrationTools!.migrationReviewAllowed(migrationSourceHash, migrationSourceVerified, migrationFullReview.source_sha256)) return;
@@ -7887,6 +7930,7 @@ export function App() {
   keepReviewedDifferentMigrationNote,
   recoverReviewedMigrationToNewNote,
   recoverReviewedMigrationSelectionToNewNote,
+  recoverReviewedMigrationRedactedToNewNote,
   setMigrationRecoveryReview,
   migrationSelectionPlan,
   migrationPlanIssue,

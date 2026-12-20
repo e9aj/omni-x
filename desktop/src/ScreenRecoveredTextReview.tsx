@@ -7,6 +7,7 @@ import ScreenTextExcerpt from "./ScreenTextExcerpt";
 import ScreenSelectiveRedaction from "./ScreenSelectiveRedaction";
 import ScreenTextHistoryReview from "./ScreenTextHistoryReview";
 import ScreenCheckpointComparison from "./ScreenCheckpointComparison";
+import ScreenRecoveredCheckpointExport from "./ScreenRecoveredCheckpointExport";
 
 export default function ScreenRecoveredTextReview({ checkpoint, revision, currentText, disabled, onStage, onClear }: {
   checkpoint: ScreenTextCheckpoint; revision: number; currentText: string; disabled: boolean;
@@ -56,6 +57,7 @@ export default function ScreenRecoveredTextReview({ checkpoint, revision, curren
     {draft.history && <button type="button" disabled={disabled} onClick={() => {
       setDraft({ ...draft, history: null }); setReview(null); setConsent(false); setNotice("Temporary edit history cleared from this view.");
     }}>Clear temporary edit history</button>}
+    <ScreenRecoveredCheckpointExport draft={draft} disabled={disabled} />
     <button type="button" disabled={disabled || !draft.text.trim()} onClick={preview}>Preview recovered Studio draft</button>
     {current && <section aria-label="Exact recovered Studio draft">
       <label>Exact Studio draft<textarea className="document-preview" readOnly value={current.payload} /></label>

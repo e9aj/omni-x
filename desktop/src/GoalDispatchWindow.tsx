@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import GoalWindowRenewal from "./GoalWindowRenewal";
 
 type Window = { seconds: number; started_at: number | null };
-type Goal = { id: string; state: string; updated: number; steps: Array<{ id: string; dispatch_window?: Window }> };
+type Goal = { id: string; state: string; updated: number; paid_authorized: boolean; steps: Array<{ id: string; dispatch_window?: Window }> };
 type Review = { goal_id: string; current_seconds: number | null; seconds: number | null; review_sha256: string };
 
 export default function GoalDispatchWindow({ goal, disabled, onSaved }: {
@@ -50,7 +51,7 @@ export default function GoalDispatchWindow({ goal, disabled, onSaved }: {
   const deadline = saved?.started_at == null ? null : saved.started_at + saved.seconds;
   return <details className="candidate">
     <summary>Goal dispatch window {saved ? `· ${saved.seconds} seconds` : "· optional"}</summary>
-    <p className="muted">Limits new milestone and specialist job claims from the first Start. Time continues during pauses and restarts. Already-running work is not interrupted. A new goal is required after expiry.</p>
+    <p className="muted">Limits new milestone and specialist job claims from the first Start. Time continues during pauses and restarts. Already-running work is not interrupted. An expired paused unpaid goal can receive a separately reviewed renewal.</p>
     {deadline !== null && <p role="status">Dispatch deadline: {new Date(deadline * 1000).toLocaleString()}.</p>}
     {goal.state === "draft" && <fieldset disabled={disabled || busy}>
       <legend>Review before starting</legend>
@@ -65,5 +66,6 @@ export default function GoalDispatchWindow({ goal, disabled, onSaved }: {
       </section>}
     </fieldset>}
     {notice && <p role="status">{notice}</p>}
+    {goal.state === "paused" && <GoalWindowRenewal key={`${goal.id}:${goal.updated}`} goal={goal} disabled={disabled} onSaved={onSaved} />}
   </details>;
 }

@@ -2195,6 +2195,20 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_goal_window_renewal(request_body: Value) state {
+        if !request_body.as_object().is_some_and(|body| {
+            body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
+                && body.get("goal_id").and_then(Value::as_str).is_some_and(|id| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                && body.get("seconds").and_then(Value::as_u64).is_some_and(|n| (60..=86400).contains(&n))
+                && body.get("reason").and_then(Value::as_str).is_some_and(|reason| (20..=500).contains(&reason.trim().chars().count()))
+        }) || request_body.to_string().len() > 4000 {
+            return Err("goal window renewal is invalid".into());
+        }
+        request(&state, "POST", "/v1/goal-window-renewal", Some(request_body))
+    }
+}
+
+blocking_backend_command! {
     backend_goal_allowance_review(request_body: Value) state {
         if !request_body.as_object().is_some_and(|body| {
             body.get("action").and_then(Value::as_str).is_some_and(|action| matches!(action, "preview" | "save"))
@@ -4091,6 +4105,7 @@ fn main() {
             backend_brain_import_multi_window,
             backend_custom_instructions,
             backend_goal_dispatch_window,
+            backend_goal_window_renewal,
             backend_goal_allowance_review,
             backend_proactive_assistance,
             backend_brain_import_conversation_batch,

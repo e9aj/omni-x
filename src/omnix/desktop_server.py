@@ -800,6 +800,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/v1/goal-dispatch-window":
                 from .goal_dispatch_window import goal_dispatch_window_request
                 self._json(200, goal_dispatch_window_request(self._store(), self._body()))
+            elif self.path == "/v1/goal-window-renewal":
+                from .goal_window_renewal import goal_window_renewal_request
+                self._json(200, goal_window_renewal_request(self.server.tasks, self._body()))
             elif self.path == "/v1/goal-allowance-review":
                 from .goal_allowance_review import goal_allowance_request
                 self._json(200, goal_allowance_request(self.server.tasks, self._body()))

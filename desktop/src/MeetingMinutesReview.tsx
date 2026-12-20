@@ -2,6 +2,7 @@ import { useState } from "react";
 import { extractMeetingMinutes, previewMeetingMinutesReconciliation, renderReviewedMeetingMinutes, type MinuteItem } from "./meeting-minutes";
 import { MeetingFollowUpReview } from "./MeetingFollowUpReview";
 import { MeetingMinutesBrainRestore } from "./MeetingMinutesBrainRestore";
+import { MeetingMinutesFileReview } from "./MeetingMinutesFileReview";
 
 export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Meeting minutes");
@@ -66,6 +67,7 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     <p>Find explicit Decision, Action and Open question lines or bullets under their headings. No inference or provider request is used.</p>
     <button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={extract}>{source ? "Start a fresh extraction" : "Extract local minutes items"}</button>
     <MeetingMinutesBrainRestore transcript={transcript} onRestore={restore} />
+    <MeetingMinutesFileReview title={title} items={items} source={source} transcript={transcript} onRestore={restore} />
     {source && !current && <p role="alert">The transcript changed. Review the effect on existing edits before reconciling, or start a fresh extraction.
       {" "}<button type="button" disabled={!transcript.trim() || transcript.length > 20_000} onClick={previewReconciliation}>Preview reconciliation</button></p>}
     {reconciliation && reconciliation.previous === source && reconciliation.current === transcript && !current &&

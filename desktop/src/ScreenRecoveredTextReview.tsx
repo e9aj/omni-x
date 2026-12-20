@@ -10,6 +10,7 @@ import ScreenCheckpointComparison from "./ScreenCheckpointComparison";
 import ScreenRecoveredCheckpointExport from "./ScreenRecoveredCheckpointExport";
 import ScreenRecoveredBrainSave from "./ScreenRecoveredBrainSave";
 import ScreenRecoveredChatReview from "./ScreenRecoveredChatReview";
+import ScreenLocalCheckpointCompare from "./ScreenLocalCheckpointCompare";
 import type { RecoveredScreenChatReview } from "./screen-recovered-chat";
 
 export default function ScreenRecoveredTextReview({ checkpoint, revision, currentText, disabled, saveDisabled, chatDisabled, onStage, onClear, onSave, onChat }: {
@@ -74,6 +75,8 @@ export default function ScreenRecoveredTextReview({ checkpoint, revision, curren
     </section>}
     <ScreenCheckpointComparison baseline={draft.text} current={currentText} disabled={disabled} onStage={onStage}
       onApply={text => { typing.current = false; edit(text); setNotice("Selected current changes applied to this recovered draft only. Earlier text remains in temporary history."); }} />
+    <ScreenLocalCheckpointCompare text={draft.text} disabled={disabled} onStage={onStage}
+      onApply={text => { typing.current = false; edit(text); setNotice("Selected changes applied to this recovered draft only. The checkpoint files remain unchanged."); }} />
     <button type="button" disabled={disabled} onClick={onClear}>Clear recovered text and temporary revisions</button>
     {notice && <p role="status">{notice}</p>}
   </section>;

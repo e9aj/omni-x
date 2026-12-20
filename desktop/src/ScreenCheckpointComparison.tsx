@@ -5,8 +5,8 @@ import ScreenRecoveredMergeReview from "./ScreenRecoveredMergeReview";
 
 const PAGE_SIZE = 15;
 
-export default function ScreenCheckpointComparison({ baseline, current, disabled, onStage, onApply }: {
-  baseline: string; current: string; disabled: boolean; onStage: (content: string, title: string) => boolean; onApply: (text: string) => void;
+export default function ScreenCheckpointComparison({ baseline, current, disabled, onStage, onApply, localFiles = false }: {
+  baseline: string; current: string; disabled: boolean; onStage: (content: string, title: string) => boolean; onApply: (text: string) => void; localFiles?: boolean;
 }) {
   const [comparison, setComparison] = useState<ScreenTextComparison | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -32,8 +32,8 @@ export default function ScreenCheckpointComparison({ baseline, current, disabled
   }
   if (!baseline.trim() || !current.trim()) return null;
   return <details className="candidate">
-    <summary>Compare recovered text with the current screenshot review</summary>
-    <p className="muted">Compare the edited checkpoint as the baseline with the current reviewed text. This reads no image and changes neither text. Changed lines may contain private information.</p>
+    <summary>{localFiles ? "Compare two local text checkpoints" : "Compare recovered text with the current screenshot review"}</summary>
+    <p className="muted">{localFiles ? "Compare the recovered draft as the baseline with the second checkpoint. This reads no image and changes neither file." : "Compare the edited checkpoint as the baseline with the current reviewed text. This reads no image and changes neither text."} Changed lines may contain private information.</p>
     <fieldset disabled={disabled}>
       <legend>Local checkpoint comparison</legend>
       <button type="button" onClick={compare}>Compare these text snapshots</button>
@@ -59,7 +59,7 @@ export default function ScreenCheckpointComparison({ baseline, current, disabled
           <label className="checkbox-row"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I reviewed this report for accuracy and private details.</label>
           <button type="button" disabled={!consent} onClick={() => {
             if (disabled || !consent || !fresh || !confirmCheckpointChanges(selection, fresh, baseline, current, selected)) return;
-            if (onStage(selection.report, "Selected screenshot text changes")) { setConsent(false); setNotice("Selected changes opened as an unsaved Studio draft. Nothing was sent or saved."); }
+            if (onStage(selection.report, localFiles ? "Selected checkpoint text changes" : "Selected screenshot text changes")) { setConsent(false); setNotice("Selected changes opened as an unsaved Studio draft. Nothing was sent or saved."); }
           }}>Open reviewed changes in Studio</button>
         </>}
       </>}

@@ -1926,6 +1926,19 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_brain_inspect_message_window(path: String, conversation_id: String, source_sha256: String, offset: u32) state {
+        if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
+            conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
+            source_sha256.len() != 64 || !source_sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) ||
+            offset > 100_000 || offset % 4 != 0 {
+            return Err("visible message review request is invalid".into());
+        }
+        request(&state, "GET", &format!("/v1/brain/import/conversations/message-window?path={}&conversation_id={}&source_sha256={}&offset={}",
+            encode_query(&path), encode_query(&conversation_id), encode_query(&source_sha256), offset), None)
+    }
+}
+
+blocking_backend_command! {
     backend_brain_inspect_conversation(path: String, conversation_id: String, source_sha256: String) state {
         if path.trim().is_empty() || path.len() > 400 || !matches!(path.to_ascii_lowercase().rsplit('.').next(), Some("json" | "zip")) ||
             conversation_id.trim().is_empty() || conversation_id.len() > 220 ||
@@ -3873,6 +3886,7 @@ fn main() {
             backend_brain_search_visible_conversations,
             backend_brain_search_conversations,
             backend_brain_inspect_conversation,
+            backend_brain_inspect_message_window,
             backend_brain_locate_reviewed_conversation,
             backend_brain_find_conversation_duplicates,
             backend_brain_import_conversation,

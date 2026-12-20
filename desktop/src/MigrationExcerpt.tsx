@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { migrationExcerptMatches, previewMigrationExcerptRanges, type MigrationExcerpt, type MigrationExcerptRange, type MigrationExcerptSource } from "./migration-excerpt";
 import MigrationRedactedDraft from "./MigrationRedactedDraft";
 import MigrationMessageSelection from "./MigrationMessageSelection";
+import MigrationMessageWindow from "./MigrationMessageWindow";
 import type { RedactedMigrationDraft } from "./migration-redacted-draft";
 
-export default function MigrationExcerpt({ source: rawSource, disabled, onStage, onImport, onImportRedacted }: {
-  source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
+export default function MigrationExcerpt({ path, source: rawSource, disabled, onStage, onImport, onImportRedacted }: {
+  path: string; source: MigrationExcerptSource; disabled: boolean; onStage: (note: string, title: string) => boolean;
   onImport: (preview: MigrationExcerpt, destination: string) => Promise<void>;
   onImportRedacted: (preview: RedactedMigrationDraft, destination: string) => Promise<void>;
 }) {
@@ -43,6 +44,7 @@ export default function MigrationExcerpt({ source: rawSource, disabled, onStage,
     void onImport(current, destination.trim());
   }
   return <>
+  <MigrationMessageWindow key={path + ":" + source.conversation_id + ":" + source.source_sha256} path={path} source={source} disabled={disabled} onStage={onStage} />
   <MigrationMessageSelection key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImport} />
   <MigrationRedactedDraft key={source.conversation_id + ":" + source.source_sha256} source={source} disabled={disabled} onStage={onStage} onImport={onImportRedacted} />
   <details className="candidate">

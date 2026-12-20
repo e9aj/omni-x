@@ -328,6 +328,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, DocumentExtractor(workspace_dir(), allow_ocr=allow_ocr).extract(relative))
             except (ValueError, OSError) as exc:
                 self._json(400, {"error": str(exc)[:300]})
+        elif urlsplit(self.path).path == "/v1/brain/import/conversations/message-window":
+            from .document_intelligence import DocumentExtractor
+            from .migration_message_window import inspect_message_window
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                if set(query) != {"path", "conversation_id", "source_sha256", "offset"} or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("visible message request is invalid")
+                offset = query["offset"][0]
+                if not offset.isascii() or not offset.isdecimal() or len(offset) > 6:
+                    raise ValueError("visible message page is invalid")
+                self._json(200, inspect_message_window(DocumentExtractor(workspace_dir()),
+                    query["path"][0], query["conversation_id"][0], query["source_sha256"][0], int(offset)))
+            except (ValueError, OSError):
+                self._json(400, {"error": "Visible messages are unavailable or the export changed. Inspect the export again."})
         elif urlsplit(self.path).path == "/v1/brain/import/conversations/full":
             from .conversation_migration import inspect_conversation
             from .document_intelligence import DocumentExtractor

@@ -1642,6 +1642,30 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_compare(archive_a: String, archive_b: String, passphrase_a: String,
+        passphrase_b: String, offset: usize, sha256_a: Option<String>, sha256_b: Option<String>) state {
+        let valid_password = |s: &str| (12..=1024).contains(&s.chars().count());
+        let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if archive_a.is_empty() || archive_a.len() > 400 || archive_b.is_empty() || archive_b.len() > 400
+            || !valid_password(&passphrase_a) || !valid_password(&passphrase_b)
+            || offset > 2000 || offset % 50 != 0 || sha256_a.is_some() != sha256_b.is_some()
+            || (offset > 0 && sha256_a.is_none())
+            || sha256_a.as_ref().is_some_and(|s| !valid_hash(s))
+            || sha256_b.as_ref().is_some_and(|s| !valid_hash(s))
+        {
+            return Err("invalid archive comparison".into());
+        }
+        let mut body = json!({"archive_a": archive_a, "archive_b": archive_b,
+            "passphrase_a": passphrase_a, "passphrase_b": passphrase_b, "offset": offset});
+        if let (Some(a), Some(b)) = (sha256_a, sha256_b) {
+            body["sha256_a"] = json!(a);
+            body["sha256_b"] = json!(b);
+        }
+        request(&state, "POST", "/v1/backup/compare", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_rekey(action: String, archive: String, old_passphrase: String,
         destination: Option<String>, new_passphrase: Option<String>, archive_sha256: Option<String>,
         confirmed: Option<bool>) state {
@@ -4233,6 +4257,7 @@ fn main() {
             backend_set_workspace_runtime,
             backend_backup_notes,
             backend_backup_export,
+            backend_backup_compare,
             backend_backup_rekey,
             backend_backup_stage,
             backend_backup_verify_stage,

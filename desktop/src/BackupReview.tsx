@@ -5,6 +5,7 @@ import { BackupExport } from "./BackupExport";
 import { BackupNoteRecovery } from "./BackupNoteRecovery";
 import { BackupStageVerify } from "./BackupStageVerify";
 import { BackupRekey } from "./BackupRekey";
+import { BackupArchiveComparison } from "./BackupArchiveComparison";
 
 type Review = {
   comparison: {
@@ -49,6 +50,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
     <h3>Portable recovery review</h3>
     <BackupExport connected={connected} />
     <BackupRekey connected={connected} />
+    <BackupArchiveComparison connected={connected} />
     <BackupStage connected={connected} />
     <BackupStageVerify connected={connected} />
     <BackupNoteRecovery connected={connected} />

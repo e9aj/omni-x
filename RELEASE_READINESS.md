@@ -869,3 +869,7 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — exact-head acceptance follow-up
 
 **Not release-ready.** Windows run 50609625746 failed at 1a797fcd. The owner-chain dialog lookup and semantic Goal edits need packaged verification. The no-manifest candidate failed full worker and boundary checks. The cold input target remains unmet at 8,618 ms in this run. No release or deployment is authorised.
+
+### 20 December 2026 — governed journeys and boundary evidence
+
+**Not release-ready.** Reviewed Goal successor drafts and alternate-branch Brain imports have focused local tests. The LPAC probe now reports redacted native error codes for failed synthetic checks. Production isolation and packaged acceptance remain unverified, and restricted execution stays disabled. No release or deployment is authorised.

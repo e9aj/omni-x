@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import subprocess
@@ -56,6 +57,27 @@ def network_diagnosis(stderr: bytes) -> str:
         return "unavailable"
     matches = [line[len(prefix):] for line in stderr.splitlines() if line.startswith(prefix)]
     return matches[0].decode("ascii") if len(matches) == 1 and matches[0] in labels else "unavailable"
+
+def os_observations(stderr: bytes) -> tuple[str, ...]:
+    """Extract only bounded, recognised native error observations."""
+    if len(stderr) > 4096:
+        return ()
+    allowed = {"inside_file": {"open", "read", "content"}, "outside_file": {"open", "read", "content"},
+               "loopback": {"connect", "import"}, "child_process": {"spawn", "nonzero"}}
+    result = []
+    seen = set()
+    for line in stderr.splitlines():
+        if not line.startswith(b"omnix_lpac_os_observation:"):
+            continue
+        match = re.fullmatch(rb"omnix_lpac_os_observation:([a-z_]+):([a-z_]+):(0|[1-9][0-9]{0,4})", line)
+        if not match:
+            return ()
+        boundary, operation, code = (value.decode("ascii") for value in match.groups())
+        if boundary in seen or operation not in allowed.get(boundary, set()) or int(code) > 65535:
+            return ()
+        seen.add(boundary)
+        result.append(f"{boundary}:{operation}:{code}")
+    return tuple(result)
 
 
 class BoundaryDiagnosticError(RuntimeError):
@@ -180,6 +202,8 @@ def check_worker_boundaries(bundle: Path, *, immutable_runtime: bool = False) ->
                     mismatches = True
                     print(f"Instrumented LPAC boundary: kind={label} failed={','.join(failed)} "
                           f"observed={boundary_observations(result, failed)}")
+                    print(f"Instrumented LPAC OS observations: kind={label} "
+                          f"codes={','.join(os_observations(error)) or 'unavailable'}")
                     continue
                 print(f"Instrumented packaged {label} synthetic boundaries passed; shipping image remains separately gated")
             if mismatches:

@@ -41,6 +41,22 @@ def test_network_diagnosis_redacts_untrusted_and_duplicate_output():
     assert network_diagnosis(b"x" * 4097) == "unavailable"
 
 
+def test_native_observations_are_bounded_and_redacted():
+    observations = []
+    probe._observe(observations, "outside_file", "open", 3)
+    probe._observe(observations, "child_process", "spawn", 5)
+    probe._observe(observations, "private path", "open", 1)
+    probe._observe(observations, "loopback", "private text", 1)
+    assert observations == ["outside_file:open:3", "child_process:spawn:5"]
+    from scripts.check_packaged_worker_boundaries import os_observations
+    raw = b"\n".join(b"omnix_lpac_os_observation:" + item.encode() for item in observations)
+    assert os_observations(raw) == tuple(observations)
+    assert os_observations(raw + b"\nomnix_lpac_os_observation:outside_file:open:5") == ()
+    assert os_observations(b"omnix_lpac_os_observation:loopback:connect:99999") == ()
+    assert os_observations(b"omnix_lpac_os_observation:private:open:3") == ()
+    assert os_observations(b"omnix_lpac_os_observation:outside_file:private text:3") == ()
+
+
 def test_probe_requires_hosted_explicit_gate(monkeypatch, tmp_path):
     monkeypatch.delenv("OMNIX_LPAC_WORKER_BOUNDARY_DIAGNOSTIC", raising=False)
     with pytest.raises(runner.BoundaryDiagnosticError, match="stage=gate reason=unavailable"):
@@ -60,7 +76,7 @@ def test_fixed_probe_reports_exact_denials_without_reading_real_credentials(monk
     protected.write_bytes(b"synthetic ciphertext")
     monkeypatch.setattr(probe, "fixture_paths", lambda nonce: (inside, outside, protected))
     original_read = probe._read_marker
-    monkeypatch.setattr(probe, "_read_marker", lambda path: "denied" if path == outside else original_read(path))
+    monkeypatch.setattr(probe, "_read_marker", lambda path, *args: "denied" if path == outside else original_read(path, *args))
     monkeypatch.setattr(probe, "_process_access", lambda pid: "denied")
     monkeypatch.setattr(probe, "dpapi_transform", lambda data, *, protect: None)
     denied = OSError("synthetic denial")

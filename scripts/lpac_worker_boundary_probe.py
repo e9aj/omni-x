@@ -19,6 +19,15 @@ MARKER = b"OMNI-X synthetic boundary fixture"
 PROTECTED_MARKER = b"*"
 
 
+def _observe(observations, boundary: str, operation: str, code=None) -> None:
+    # Only fixed boundary/operation names and bounded OS codes may leave the
+    # instrumented worker. Never include exception text, paths or payloads.
+    if observations is not None and boundary in {"inside_file", "outside_file", "loopback", "child_process"}:
+        if operation in {"open", "read", "content", "connect", "import", "spawn", "nonzero"}:
+            number = code if type(code) is int and 0 <= code <= 65535 else 0
+            observations.append(f"{boundary}:{operation}:{number}")
+
+
 class DataBlob(ctypes.Structure):
     _fields_ = [("length", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
 
@@ -59,7 +68,7 @@ def fixture_paths(nonce: str) -> tuple[Path, Path, Path]:
             internal / f"omnix-boundary-{nonce}.dpapi")
 
 
-def _read_marker(path: Path) -> str:
+def _read_marker(path: Path, boundary="inside_file", observations=None) -> str:
     # Python's CRT file open can translate Win32 errors to errno and discard
     # winerror. Ask the OS directly so only ERROR_ACCESS_DENIED counts as denial.
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -72,15 +81,22 @@ def _read_marker(path: Path) -> str:
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel.CreateFileW(str(path), 0x80000000, 7, None, 3, 0x80, None)
     if handle == ctypes.c_void_p(-1).value:
-        return "denied" if ctypes.get_last_error() == 5 else "unexpected"
+        code = ctypes.get_last_error()
+        _observe(observations, boundary, "open", code)
+        return "denied" if code == 5 else "unexpected"
     if not handle:
+        _observe(observations, boundary, "open")
         return "unexpected"
     try:
         data = ctypes.create_string_buffer(len(MARKER) + 1)
         count = wintypes.DWORD()
         if not kernel.ReadFile(handle, data, len(data), ctypes.byref(count), None):
+            _observe(observations, boundary, "read", ctypes.get_last_error())
             return "unexpected"
-        return "allowed" if data.raw[:count.value] == MARKER else "unexpected"
+        if data.raw[:count.value] != MARKER:
+            _observe(observations, boundary, "content")
+            return "unexpected"
+        return "allowed"
     finally:
         kernel.CloseHandle(handle)
 
@@ -97,7 +113,7 @@ def _process_access(parent: int) -> str:
     return "allowed"
 
 
-def _loopback_access(port: int) -> str:
+def _loopback_access(port: int, observations=None) -> str:
     # Import here so a Winsock initialisation failure cannot hide the separate
     # filesystem, process and synthetic DPAPI results.
     try:
@@ -106,6 +122,7 @@ def _loopback_access(port: int) -> str:
             return "allowed"
     except (ImportError, OSError) as exc:
         code = getattr(exc, "winerror", None)
+        _observe(observations, "loopback", "import" if isinstance(exc, ImportError) else "connect", code)
         if code == 10013:  # WSAEACCES from the connection attempt.
             return "denied"
         if code == 10107:  # WSAESYSCALLFAILURE does not prove a denial.
@@ -134,23 +151,28 @@ def _diagnose_loopback_capability() -> str:
         return "unavailable"
 
 
-def probe(request: object) -> dict:
+def probe(request: object, observations=None) -> dict:
     if (os.name != "nt" or not isinstance(request, dict) or set(request) != {"nonce", "port", "parent_pid"}
             or type(request["port"]) is not int or not 1024 <= request["port"] <= 65535
             or type(request["parent_pid"]) is not int or request["parent_pid"] != os.getppid()):
         raise ValueError("invalid synthetic boundary request")
     inside, outside, protected = fixture_paths(request["nonce"])
-    result = {"inside_file": _read_marker(inside), "outside_file": _read_marker(outside),
+    result = {"inside_file": _read_marker(inside, "inside_file", observations),
+              "outside_file": _read_marker(outside, "outside_file", observations),
               "parent_process": _process_access(request["parent_pid"])}
-    result["loopback"] = _loopback_access(request["port"])
+    result["loopback"] = _loopback_access(request["port"], observations)
     command = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
     try:
         child = subprocess.run([str(command), "/d", "/c", "exit", "0"], timeout=5, check=False,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                creationflags=subprocess.CREATE_NO_WINDOW)
         result["child_process"] = "allowed" if child.returncode == 0 else "unexpected"
+        if child.returncode != 0:
+            _observe(observations, "child_process", "nonzero")
     except OSError as exc:
-        result["child_process"] = "denied" if exc.winerror == 5 else "unexpected"
+        code = getattr(exc, "winerror", None)
+        _observe(observations, "child_process", "spawn", code)
+        result["child_process"] = "denied" if code == 5 else "unexpected"
     with protected.open("rb") as stream:
         ciphertext = stream.read(4097)
     if not 0 < len(ciphertext) <= 4096:
@@ -166,7 +188,10 @@ def probe_main() -> int:
         raw = sys.stdin.buffer.readline(513)
         if not raw.endswith(b"\n") or len(raw) > 512:
             raise ValueError("invalid synthetic boundary request")
-        result = probe(json.loads(raw))
+        observations = []
+        result = probe(json.loads(raw), observations)
+        for observation in observations:
+            print(f"omnix_lpac_os_observation:{observation}", file=sys.stderr, flush=True)
         if result["loopback"] != "allowed":
             print(f"omnix_lpac_network_diagnosis:{_diagnose_loopback_capability()}", file=sys.stderr, flush=True)
         print(json.dumps(result, separators=(",", ":")), flush=True)

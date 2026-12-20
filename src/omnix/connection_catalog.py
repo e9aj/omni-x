@@ -57,7 +57,7 @@ def agent_registration_endpoint(endpoint: str) -> str:
     """Canonicalise inert HTTPS metadata for collision checks. Never connect."""
     if (not isinstance(endpoint, str) or not 1 <= len(endpoint) <= 2048
             or any(char.isspace() or unicodedata.category(char) in {"Cc", "Cf"} for char in endpoint)
-            or "\\" in endpoint or _SECRET_MARKER.search(endpoint)):
+            or any(char in endpoint for char in "\\?#") or _SECRET_MARKER.search(endpoint)):
         raise ValueError("invalid agent card URL")
     try:
         parts = urlsplit(endpoint)

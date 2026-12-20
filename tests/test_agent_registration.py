@@ -24,6 +24,7 @@ def candidate(**changes):
 
 @pytest.mark.parametrize("changes", [
     {"endpoint": "http://127.0.0.1/card"}, {"endpoint": "https://user:secret@example.com/card"},
+    {"endpoint": "https://example.com/card?"}, {"endpoint": "https://example.com/card#"},
     {"endpoint": "https://example.com/card?key=secret"}, {"endpoint": "https://example.com/#fragment"},
     {"endpoint": "https://example.com/password=example"}, {"name": "password=example"},
     {"name": "name\u202e"}, {"permissions": ["discover", "delegate"]},

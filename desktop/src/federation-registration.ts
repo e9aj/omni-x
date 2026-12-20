@@ -11,7 +11,7 @@ const secretMarker = /(?:\b(?:api[_-]?key|access[_-]?token|password|client[_-]?s
 export function prepareAgentRegistration(name: string, endpoint: string, auth: string): AgentRegistration {
   name = name.trim(); endpoint = endpoint.trim();
   if (!name || name.length > 100 || unsafe.test(name) || !endpoint || endpoint.length > 2048 ||
-      unsafe.test(endpoint) || secretMarker.test(name) || secretMarker.test(endpoint) || /[\\\s]/u.test(endpoint) || !["none", "bearer"].includes(auth)) {
+      unsafe.test(endpoint) || /[?#]/u.test(endpoint) || secretMarker.test(name) || secretMarker.test(endpoint) || /[\\\s]/u.test(endpoint) || !["none", "bearer"].includes(auth)) {
     throw new Error("Enter a valid name, HTTPS Agent Card URL and authentication type.");
   }
   let url: URL;

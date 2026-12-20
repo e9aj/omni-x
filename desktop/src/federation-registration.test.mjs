@@ -24,7 +24,7 @@ test("registration is discovery-only, local metadata and an exact reviewed snaps
 
 test("rejects unsafe URLs, secrets and hidden controls without fetching anything", () => {
   for (const value of ["http://example.com/card", "https://user:pass@example.com/card",
-    "https://example.com/card?token=x", "https://example.com/card#part", "https://example.com/\\evil",
+    "https://example.com/card?", "https://example.com/card#", "https://example.com/card?token=x", "https://example.com/card#part", "https://example.com/\\evil",
     "https://example.com/\u202ehidden", "https://example.com/sk-abcdefghijklmnop1234"]) {
     assert.throws(() => prepare("Agent", value, "none"), value);
   }

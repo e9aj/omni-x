@@ -1172,3 +1172,9 @@ Migration review, recovery and selection tools now load on entry to the migratio
 ### 20 December 2026 — hosted trace and packaged journey evidence
 
 [Windows run 50606813972](https://github.com/e9aj/omni-x/actions/runs/50606813972) at 85745e7 passed Brain save/reopen/search, selective conversation import, Studio saves, Goal Mode and shutdown. Profile export failed to open its owned dialog and the Markdown destination readback lost a character. The native dialog and exact scoped edit corrections await hosted verification. The same run recorded 8,279 ms initial accessible input, 7,026 ms hidden builder, 1,310 ms warm and 1,184 ms median across ten repeated launches. OS caches were uncontrolled. The trace mapped and unmapped python313.dll for both workers. The staged DLL was readable and executable; all 388 imported symbols resolved. Minimal manifest bytes were readable but CreateActCtxW returned access denied in LPAC. The precise underlying policy or resource is unproven. No capability was added.
+
+### 20 December 2026 — Markdown workspace startup split
+
+The [Markdown workspace](desktop/src/MarkdownKnowledgeWorkspace.tsx) and its recovery and review tools load when the workspace opens. Import confirmation, destination locks and recovery readiness remain enforced. A same-host production build comparison against 5f64807 measured 691,470 versus 686,518 initial JavaScript bytes and 195,079 versus 193,873 bytes with Node default gzip. This measures assets only and does not establish cold WebView startup. A focused rendering test checks the initial locked state.
+
+Exact 1a797fcd passed 2,318 Python tests with 50 skipped and one Windows-native test reserved for hosted validation. Bandit reported no medium or high findings. The production worker boundary and three-second cold target remain unverified.

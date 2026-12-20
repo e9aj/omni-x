@@ -696,3 +696,9 @@ High, open. The native save-dialog change avoids blocking the WebView callback a
 ### 20 December 2026 — hosted activation context evidence
 
 High, open. The hosted trace at 85745e7 showed Python image mapping followed by unloading, no denied DLL file operation in the captured correlated events, and access denied when creating even a readable minimal activation context. The exact policy or missing resource remains unknown. A source-built no-manifest experiment does not establish production isolation. Network denial and the three-second cold target remain unproven.
+
+### 20 December 2026 — Markdown workspace startup split
+
+The [Markdown workspace](desktop/src/MarkdownKnowledgeWorkspace.tsx) and its recovery and review tools load when the workspace opens. Import confirmation, destination locks and recovery readiness remain enforced. A same-host production build comparison against 5f64807 measured 691,470 versus 686,518 initial JavaScript bytes and 195,079 versus 193,873 bytes with Node default gzip. This measures assets only and does not establish cold WebView startup. A focused rendering test checks the initial locked state.
+
+Exact 1a797fcd passed 2,318 Python tests with 50 skipped and one Windows-native test reserved for hosted validation. Bandit reported no medium or high findings. The production worker boundary and three-second cold target remain unverified.

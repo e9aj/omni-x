@@ -853,3 +853,7 @@ Exact 895be66 passed 2,287 Python tests with 50 skipped and one native test rese
 ### 20 December 2026 — hosted trace follow-up
 
 **Not release-ready.** The 85745e7 hosted run passed several packaged journeys but failed profile export, Markdown input and production LPAC worker boot. The loader trace narrowed the failure to activation-context creation with a readable manifest, with the underlying policy still unproven. The initial input measurement was 8,279 ms and warm 1,310 ms. The export and scoped edit corrections require hosted acceptance. At 7c8226e, 420 frontend tests, the production build and npm audit passed locally. The Python run exposed a stale source-location assertion now corrected to verify the lazy-loaded migration view. Revert the relevant source commits for rollback. No release or deployment is authorised.
+
+### 20 December 2026 — Markdown startup and isolation follow-up
+
+**Not release-ready.** Deferring the Markdown workspace reduced initial production JavaScript by 4,952 bytes and Node default gzip by 1,206 bytes in a same-host comparison. This does not measure cold WebView performance. The workspace retains its confirmation and recovery controls. Actual packaged worker isolation and the three-second cold input target remain unverified. No release or deployment is authorised. Revert the source commit for rollback without changing stored data.

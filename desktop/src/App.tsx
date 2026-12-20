@@ -9,7 +9,9 @@ import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, Simulat
 import Icon from "./NavigationIcon";
 import { scheduleWorkspaceFrame } from "./startup-frame";
 import { loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
-import { Suspense, lazy, Component, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import { FeatureLoadBoundary } from "./FeatureLoadBoundary";
+import type { MarkdownMigrationPreview } from "./MarkdownKnowledgeWorkspace";
 import type { SkillRevisionSnapshot } from "./skill-revision-comparison";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -105,8 +107,8 @@ type ChatSession = { id: string; title: string; updated: number };
 type Approval = { id: string; action: string; expires_at: number };
 type BrainNote = { path: string; size: number; updated: number };
 type MigrationConversation = { id: string; title: string; preview: string; message_count: number; preview_truncated: boolean; import_truncated: boolean };
-type MarkdownMigrationPreview = { source_sha256: string; note_sha256: string; note_bytes: number; characters: number; offset: number; next_offset: number | null; preview: string; truncated: boolean };
 const MAX_MARKDOWN_PREVIEW_CHARS = 100_000;
+const MarkdownKnowledgeWorkspace = lazy(() => import("./MarkdownKnowledgeWorkspace"));
 const MigrationConversationView = lazy(() => import("./MigrationConversationView"));
 const SafeMarkdown = lazy(() => import("./SafeMarkdown"));
 const ProfileSettings = lazy(() => import("./ProfileSettings"));
@@ -146,9 +148,6 @@ const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 
 
 
-const MarkdownSourceExcerpt = lazy(() => import("./MarkdownSourceExcerpt"));
-const MarkdownLinkReview = lazy(() => import("./MarkdownLinkReview").then((module) => ({ default: module.MarkdownLinkReview })) );
-const MarkdownImportCheck = lazy(() => import("./MarkdownImportCheck").then((module) => ({ default: module.MarkdownImportCheck })));
 const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
 const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
@@ -163,8 +162,6 @@ const SecurityView = lazy(() => import("./SecurityView"));
 const WorkflowPanel = lazy(() => import("./WorkflowPanel"));
 const VoicePanel = lazy(() => import("./VoicePanel"));
 const BackupReview = lazy(() => import("./BackupReview").then((module) => ({ default: module.BackupReview })));
-const MarkdownPageSelection = lazy(() => import("./MarkdownPageSelection").then((module) => ({ default: module.MarkdownPageSelection })));
-const MarkdownRecoveryReview = lazy(() => import("./MarkdownRecoveryReview"));
 const GoalJsonChecks = lazy(() => import("./GoalJsonChecks").then((module) => ({ default: module.GoalJsonChecks })));
 const GoalAutomaticCheck = lazy(() => import("./GoalAutomaticCheck").then((module) => ({ default: module.GoalAutomaticCheck })));
 const GoalDispatchWindow = lazy(() => import("./GoalDispatchWindow"));
@@ -182,15 +179,6 @@ const DiagnosticsExportReview = lazy(() => import("./DiagnosticsExportReview"));
 const DiagnosticsComparison = lazy(() => import("./DiagnosticsComparison"));
 const OfflineRecoveryReview = lazy(() => import("./OfflineRecoveryReview"));
 const WorkspaceProfileUpdate = lazy(() => import("./WorkspaceProfileUpdate").then((module) => ({ default: module.WorkspaceProfileUpdate })));
-class FeatureLoadBoundary extends Component<{ children: ReactNode; feature?: string }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() {
-    if (this.state.failed) return <section role="alert"><p>{this.props.feature || "Studio"} could not load. Your workspace draft remains in memory until you close or reload the workspace.</p><button type="button" onClick={() => { if (window.confirm("Reload the workspace? Unsaved drafts will be lost.")) window.location.reload(); }}>Reload workspace</button></section>;
-    return this.props.children;
-  }
-}
-
 const MAX_STUDIO_CHARS = 100_000;
 type UniversalSearchResult = { entity: "conversation" | "task" | "memory" | "workflow" | "workforce" | "agent" | "note"; reference: string; title: string; snippet: string; updated: number; score: number; agent_index?: number };
 type UniversalTaskDetail = { task: TaskItem; delegations: Array<Record<string, unknown>> };
@@ -7789,46 +7777,16 @@ export function App() {
   migrationBatchStatus,
   migrationBatchImportedPaths
 }} /></Suspense></FeatureLoadBoundary>
-            <section className="candidate" aria-label="Markdown and Obsidian knowledge import">
-              <h3>Import Markdown knowledge</h3>
-              <p className="muted">Review a Markdown file from the local workspace in 8,000-character pages, then copy the complete unchanged file into a new Brain note (up to 5 MB). Use a destination such as projects/my-project/notes.md to organise project knowledge. Source content is untrusted and is not added to agent context or sent to a provider. Existing notes are never overwritten.</p>
-              <label>Markdown source path<input aria-label="Markdown source path" maxLength={400} value={markdownMigrationPath} disabled={markdownMigrationBusy} onChange={(event) => { setMarkdownMigrationPath(event.target.value); setMarkdownMigrationPreview(undefined); setMarkdownMigrationConfirming(undefined); setMarkdownSelectionMode(false); setMarkdownSelectedPages(undefined); }} placeholder="relative/path/to/note.md" /></label>
-              <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownMigrationPath.trim()} onClick={() => void inspectMarkdownMigration()}>{markdownMigrationBusy ? "Inspecting…" : "Inspect Markdown source"}</button>
-              {markdownMigrationPreview && <>
-                <p className="muted" role="status">Showing characters {markdownMigrationPreview.offset + 1}–{markdownMigrationPreview.offset + Array.from(markdownMigrationPreview.preview).length} of {markdownMigrationPreview.characters.toLocaleString()}. {markdownSelectionMode ? "Import copies only the selected pages." : "Import copies the complete file, including pages you have not viewed."}</p>
-                <textarea className="document-preview" aria-label="Markdown knowledge preview" readOnly value={markdownMigrationPreview.preview} />
-                <FeatureLoadBoundary feature="Markdown excerpt review"><Suspense fallback={<p role="status">Loading Markdown excerpt review…</p>}>
-                  <MarkdownSourceExcerpt key={`${markdownMigrationPreview.source_sha256}:${markdownMigrationPreview.offset}`}
-                    source={{ source_sha256: markdownMigrationPreview.source_sha256, page: markdownMigrationPreview.offset / 8_000 + 1, text: markdownMigrationPreview.preview }}
-                    disabled={markdownMigrationBusy || studioSaving} onStage={stageReviewedLocalDraft} />
-                </Suspense></FeatureLoadBoundary>
-                {(markdownMigrationPreview.offset > 0 || markdownMigrationPreview.next_offset !== null) && <div className="migration-pages" role="group" aria-label="Markdown source review pages"><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.offset === 0} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.offset - 8_000)}>Previous page</button><button type="button" disabled={markdownMigrationBusy || markdownMigrationPreview.next_offset === null} onClick={() => void inspectMarkdownMigrationPage(markdownMigrationPreview.next_offset!)}>Next page</button></div>}
-                <Suspense fallback={<p role="status">Loading link review…</p>}><MarkdownLinkReview
-                  key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}:${markdownMigrationPreview.offset}`}
-                  path={markdownMigrationPath.trim()} page={markdownMigrationPreview} destination={markdownMigrationDestination}
-                  disabled={!status.connected || markdownMigrationBusy || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense>
-                <Suspense fallback={<p role="status">Loading page selection…</p>}><MarkdownPageSelection key={`${markdownMigrationPath.trim()}:${markdownMigrationPreview.source_sha256}`}
-                  path={markdownMigrationPath.trim()} sourceSha256={markdownMigrationPreview.source_sha256}
-                  characters={markdownMigrationPreview.characters} viewedPage={markdownMigrationPreview.offset / 8_000 + 1} mode={markdownSelectionMode}
-                  disabled={!status.connected || markdownMigrationBusy}
-                  onMode={(mode) => { setMarkdownSelectionMode(mode); setMarkdownSelectedPages(undefined); setMarkdownMigrationConfirming(undefined); }}
-                  onSelect={(selection) => { setMarkdownSelectedPages(selection); setMarkdownMigrationConfirming(undefined); }} /></Suspense>
-                <label>New Brain note path<input aria-label="Markdown Brain destination" maxLength={400} value={markdownMigrationDestination} onChange={(event) => { setMarkdownMigrationDestination(event.target.value); setMarkdownMigrationConfirming(undefined); }} placeholder="projects/my-project/notes.md" /></label>
-                {markdownImportPreview && <Suspense fallback={<p role="status">Loading import verification…</p>}><MarkdownImportCheck
-                  sourcePath={markdownMigrationPath.trim()} fingerprint={markdownImportPreview}
-                  scope={markdownSelectionMode && markdownSelectedPages ? { kind: "pages", first: markdownSelectedPages.first_page,
-                    last: markdownSelectedPages.last_page, pages: markdownSelectedPages.pages } : { kind: "full" }}
-                  suggestedDestination={markdownMigrationDestination} disabled={!status.connected || markdownMigrationBusy} /></Suspense>}
-                {!markdownMigrationConfirming && <button type="button" disabled={!status.connected || markdownMigrationBusy || !markdownImportPreview || !!markdownRecoveryIssue || !migrationTools || markdownMigrationUnconfirmed.length >= 10 || !migrationTools.markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration()}>{markdownMigrationBusy ? "Reviewing…" : "Review Markdown import"}</button>}
-                {markdownMigrationConfirming && <div className="candidate" role="group" aria-label={markdownSelectionMode ? "Confirm selected Markdown import" : "Confirm complete Markdown import"}><p className="muted">{markdownSelectionMode && markdownSelectedPages ? `Copy source pages ${markdownSelectedPages.pages?.join(", ") ?? `${markdownSelectedPages.first_page}–${markdownSelectedPages.last_page}`} into a new Brain note.` : "Copy the complete unchanged file, including any pages not viewed, into a new Brain note."} No provider request or agent-memory update will occur.</p><p>Source: {markdownMigrationConfirming.sourcePath}</p><p>Source SHA-256: <code>{markdownMigrationConfirming.sourceSha256}</code></p><p>Destination: {markdownMigrationConfirming.destination}</p><p>Complete note: {markdownMigrationConfirming.noteBytes.toLocaleString()} bytes · {markdownMigrationConfirming.characters.toLocaleString()} source characters</p><button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue || !migrationTools || !matchesMarkdownImportConfirmation(markdownMigrationConfirming, markdownMigrationPath, markdownMigrationDestination, markdownImportPreview) || !migrationTools!.markdownDestinationAvailable(markdownMigrationDestination.trim(), markdownMigrationUnconfirmed)} onClick={() => void importMarkdownMigration(true)}>{markdownMigrationBusy ? "Importing…" : markdownSelectionMode ? "Confirm selected-page import" : "Confirm complete-file import"}</button><button type="button" disabled={markdownMigrationBusy} onClick={() => { setMarkdownMigrationConfirming(undefined); setMarkdownMigrationStatus("Markdown import cancelled. No note was created."); }}>Cancel import</button></div>}
-              </>}
-              {markdownRecoveryIssue && <div className="candidate" role="alert"><p>{markdownRecoveryIssue}</p><button type="button" disabled={markdownMigrationBusy || !migrationTools} onClick={discardUnreadableMarkdownRecovery}>Discard recovery metadata after inspecting Brain</button></div>}
-              {markdownMigrationStatus && <p className="muted" role="status">{markdownMigrationStatus}</p>}
-              {markdownMigrationUnconfirmed.length > 0 && <div className="candidate"><p>Unconfirmed create-only Markdown destinations remain locked across restart and source or path edits. Check each exact Brain note before importing there again.</p>{markdownMigrationUnconfirmed.map((note) => <div key={note.path}>
-                <button type="button" disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onClick={() => void inspectUnconfirmedMarkdownNote(note)}>Check exact Markdown note {note.path}</button>
-                <Suspense fallback={<p role="status">Loading note review…</p>}><MarkdownRecoveryReview note={note} disabled={!status.connected || markdownMigrationBusy || !!markdownRecoveryIssue} onKeep={releaseReviewedDifferentMarkdownNote} /></Suspense>
-              </div>)}</div>}
-            </section>
+            <FeatureLoadBoundary feature="Markdown knowledge import"><Suspense fallback={<p role="status">Loading Markdown import…</p>}>
+              <MarkdownKnowledgeWorkspace {...{ connected: status.connected, toolsReady: !!migrationTools, studioSaving,
+                markdownMigrationPath, setMarkdownMigrationPath, markdownMigrationDestination, setMarkdownMigrationDestination,
+                markdownMigrationPreview, setMarkdownMigrationPreview, markdownSelectionMode, setMarkdownSelectionMode,
+                markdownSelectedPages, setMarkdownSelectedPages, markdownImportPreview, markdownMigrationConfirming,
+                setMarkdownMigrationConfirming, markdownMigrationStatus, setMarkdownMigrationStatus, markdownMigrationBusy,
+                markdownRecoveryIssue, markdownMigrationUnconfirmed, inspectMarkdownMigration, inspectMarkdownMigrationPage,
+                importMarkdownMigration, discardUnreadableMarkdownRecovery, inspectUnconfirmedMarkdownNote,
+                releaseReviewedDifferentMarkdownNote, stageReviewedLocalDraft }} />
+            </Suspense></FeatureLoadBoundary>
             {selectedNote && (
               <>
                 <input value={selectedNote} aria-label="Selected note path" readOnly />

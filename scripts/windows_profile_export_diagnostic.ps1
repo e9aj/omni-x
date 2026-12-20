@@ -31,6 +31,47 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
     [System.Windows.Automation.PropertyCondition]::new($type, $edit)))
   $editCount = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($type, $edit))
   $comboCount = Count-Matches ([System.Windows.Automation.PropertyCondition]::new($type, [System.Windows.Automation.ControlType]::ComboBox))
+  # Distinguish a host container from an editable filename without reporting
+  # names, values, window handles or paths.
+  $hostType = 'unavailable'
+  $hostEdits = -1
+  $hostVisibleEdits = -1
+  $hostWritableEdits = -1
+  $hostValue = 'unavailable'
+  try {
+    $hosts = $dialog.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($id, 'FileNameControlHost'))
+    if ($hosts.Count -eq 1) {
+      $filenameHost = $hosts[0]
+      $current = $filenameHost.Current
+      $hostType = if ($current.ControlType -eq $edit) { 'edit' }
+        elseif ($current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox) { 'combo' }
+        elseif ($current.ControlType -eq [System.Windows.Automation.ControlType]::Pane) { 'pane' }
+        elseif ($current.ControlType -eq [System.Windows.Automation.ControlType]::Custom) { 'custom' }
+        else { 'other' }
+      $hostValue = 'unsupported'
+      try {
+        $pattern = $filenameHost.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $hostValue = if ($pattern.Current.IsReadOnly) { 'read_only' } else { 'writable' }
+      } catch { }
+      $children = $filenameHost.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit))
+      $hostEdits = [Math]::Min(99, $children.Count)
+      $hostVisibleEdits = 0
+      $hostWritableEdits = 0
+      for ($i = 0; $i -lt $hostEdits; $i++) {
+        try {
+          $child = $children[$i]
+          $state = $child.Current
+          if ($state.IsEnabled -and -not $state.IsOffscreen -and -not $state.IsPassword) {
+            $hostVisibleEdits++
+            try {
+              $pattern = $child.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+              if (-not $pattern.Current.IsReadOnly) { $hostWritableEdits++ }
+            } catch { }
+          }
+        } catch { }
+      }
+    }
+  } catch { }
   $class = 'unavailable'
   try {
     $class = switch ([string]$dialog.Current.ClassName) {
@@ -39,7 +80,7 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
       default { 'other' }
     }
   } catch { }
-  return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount"
+  return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount host-type=$hostType host-value=$hostValue host-edits=$hostEdits host-visible=$hostVisibleEdits host-writable=$hostWritableEdits"
 }
 
 function Get-OmnixDialogFilenameControl($dialog) {

@@ -144,3 +144,12 @@ def test_responsive_region_diagnostics_preserve_geometry_requirements():
     assert '$regions[1].Rect.Width -lt 380' in checks
     assert 'throw "Responsive layout region unavailable' in checks
     assert 'Responsive region evidence:' in checks
+
+def test_filename_failure_evidence_is_bounded_and_does_not_report_values():
+    helper = (ROOT / "scripts/windows_profile_export_diagnostic.ps1").read_text(encoding="utf-8")
+    evidence = helper[helper.index("function Get-OmnixDialogFilenameEvidence"):helper.index("function Get-OmnixDialogFilenameControl")]
+    assert "host-type=$hostType" in evidence and "host-writable=$hostWritableEdits" in evidence
+    assert "[Math]::Min(99, $children.Count)" in evidence
+    assert "$filenameHost.GetCurrentPattern" in evidence
+    assert ".Current.Value" not in evidence and ".Current.Name" not in evidence
+    assert "$host =" not in evidence

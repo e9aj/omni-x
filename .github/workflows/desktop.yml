@@ -53,6 +53,9 @@ jobs:
         run: |
           npm run typecheck
           npm run build
+      - name: Validate packaged layout geometry calculations
+        shell: pwsh
+        run: ./scripts/test_windows_layout_geometry.ps1
       - name: Build managed Python backend sidecar
         run: |
           python -m pip install --upgrade pip pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
@@ -629,6 +632,11 @@ jobs:
               $actualHeight = $resizedRect.Bottom - $resizedRect.Top
               if ($actualWidth -ne $layout.Width -or $actualHeight -ne $layout.Height) { throw "Packaged window resize mismatch: expected=$($layout.Width)x$($layout.Height), actual=${actualWidth}x${actualHeight}" }
               $root = [System.Windows.Automation.AutomationElement]::FromHandle($desktop.MainWindowHandle)
+              # UI Automation returns physical coordinates. GetWindowRect may be
+              # DPI-virtualised, so use the UIA root for all UIA comparisons.
+              . ./scripts/windows_layout_geometry.ps1
+              $uiaBounds = $root.Current.BoundingRectangle
+              if ($uiaBounds.Width -le 0 -or $uiaBounds.Height -le 0) { throw 'Packaged UI Automation root has empty bounds' }
               $composerCondition = [System.Windows.Automation.AndCondition]::new(
                 [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Message OMNI-X'),
                 [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
@@ -646,7 +654,11 @@ jobs:
                   try {
                     $rect = $item.Current.BoundingRectangle
                     if ($rect.Width -le 0 -or $rect.Height -le 0) { $empty++; continue }
-                    if ($rect.Left -lt ($resizedRect.Left + ($actualWidth * $column.Minimum))) { $beforeThreshold++; continue }
+                    if (-not (Test-OmnixLayoutRegionPosition $uiaBounds.Left $uiaBounds.Width $rect.Left $column.Minimum)) {
+                      $beforeThreshold++
+                      Write-Host "Responsive region position: region=$($column.Name) uia_root_width=$([int]$uiaBounds.Width) region_offset=$([int]($rect.Left - $uiaBounds.Left)) win32_width=$actualWidth"
+                      continue
+                    }
                     $candidates += [pscustomobject]@{ Name = $column.Name; Rect = $rect }
                   } catch { $unreadable++ }
                 }

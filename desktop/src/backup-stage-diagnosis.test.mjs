@@ -24,10 +24,17 @@ function mount(invoke) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
   } }).outputText;
   const module = { exports: {} };
+  const navigation = { exports: {} };
+  const navigationSource = readFileSync(new URL("./backup-diagnosis-navigation.ts", import.meta.url), "utf8");
+  const navigationCode = ts.transpileModule(navigationSource, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } }).outputText;
+  new Function("module", "exports", navigationCode)(navigation, navigation.exports);
   new Function("module", "exports", "require", code)(module, module.exports, id => {
     if (id === "react") return react;
     if (id === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: Symbol.for("fragment") };
     if (id === "@tauri-apps/api/core") return { invoke };
+    if (id === "./backup-diagnosis-navigation") return navigation.exports;
     throw new Error(id);
   });
   return () => { cursor = 0; return module.exports.BackupStageDiagnosis({ connected: true }); };

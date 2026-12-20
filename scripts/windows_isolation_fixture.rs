@@ -141,8 +141,8 @@ fn probe_staged_vcruntime() -> i32 {
 // Diagnostic only. Create and release a context for one fixed embedded
 // resource. Never activate it or change any token, ACL or loader policy.
 fn probe_activation_context(resource: usize) -> i32 {
-    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-    let path = std::path::Path::new(&root).join("_internal").join("python313.dll");
+    let Some(internal) = staged_internal() else { return 93; };
+    let path = internal.join("python313.dll");
     create_diagnostic_context(&path, Some(resource))
 }
 
@@ -151,8 +151,8 @@ fn probe_activation_context(resource: usize) -> i32 {
 fn probe_external_activation_context(name: &str) -> i32 {
     if !matches!(name, "omnix-lpac-original.manifest" | "omnix-lpac-no-controls.manifest" |
         "omnix-lpac-minimal.manifest") { return 92; }
-    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-    let path = std::path::Path::new(&root).join("_internal").join(name);
+    let Some(internal) = staged_internal() else { return 93; };
+    let path = internal.join(name);
     create_diagnostic_context(&path, None)
 }
 
@@ -174,8 +174,7 @@ fn create_diagnostic_context(path: &std::path::Path, resource: Option<usize>) ->
 // Hosted diagnostic only. Resolve the exact imported symbols, without invoking
 // them. Exit codes identify a bounded index and error class, never raw output.
 fn probe_import_symbols() -> i32 {
-    let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-    let internal = std::path::Path::new(&root).join("_internal");
+    let Some(internal) = staged_internal() else { return 93; };
     let Ok(file) = fs::File::open(internal.join("omnix-lpac-import-symbols.txt")) else { return 94; };
     let mut data = String::new();
     if file.take(2_000_001).read_to_string(&mut data).is_err() || data.len() > 2_000_000 { return 95; }
@@ -373,8 +372,8 @@ fn run() -> i32 {
                 "omnix-python-minimal.dll") {
                 return 92;
             }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let image = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let image = internal.join(&args[2]);
             let wide: Vec<u16> = image.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
@@ -398,8 +397,8 @@ fn run() -> i32 {
             // Diagnose the exact staged runtime DLL's file execute right.
             // This does not load or run the DLL, alter its ACL, or grant access.
             if args[2] != "python313.dll" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let runtime = internal.join(&args[2]);
             if fs::File::open(&runtime).is_err() { return 20; }
             match fs::OpenOptions::new().access_mode(0x20).open(&runtime) { // FILE_EXECUTE
                 Ok(_) => 0,
@@ -450,8 +449,8 @@ fn run() -> i32 {
             // search on the exact staged Python DLL. This runs only in the
             // disposable LPAC diagnostic worker and grants no capability.
             if args[2] != "python313.dll" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let runtime = internal.join(&args[2]);
             if fs::File::open(&runtime).is_err() { return 20; }
             if fs::OpenOptions::new().access_mode(0x20).open(&runtime).is_err() { return 25; }
             let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -488,8 +487,8 @@ fn run() -> i32 {
             // A disposable DLL in the same staged _internal folder separates
             // a general loader restriction from a Python-image-specific one.
             if args[2] != "omnix-lpac-loader-control.dll" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let path = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let path = internal.join(&args[2]);
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
@@ -508,8 +507,8 @@ fn run() -> i32 {
             // is returned to the parent; the process exit code carries only
             // a numeric NTSTATUS. A zero status after failure is inconclusive.
             if args[2] != "python313.dll" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let runtime = internal.join(&args[2]);
             let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let module = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);
@@ -524,8 +523,8 @@ fn run() -> i32 {
             // only the DLL's directory and System32. Neither call changes a
             // process-wide search path, ACL, LPAC capability or child policy.
             if args[2] != "python313.dll" { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
-            let runtime = std::path::Path::new(&root).join("_internal").join(&args[2]);
+            let Some(internal) = staged_internal() else { return 93; };
+            let runtime = internal.join(&args[2]);
             let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let narrow = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x0900);
@@ -554,10 +553,10 @@ fn run() -> i32 {
                 name.len() < 5 || name.len() > 80 || !name.to_ascii_lowercase().ends_with(".dll")
                     || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
             }) { return 92; }
-            let Ok(root) = env::var("LOCALAPPDATA") else { return 93; };
+            let Some(internal) = staged_internal() else { return 93; };
             let mut imported = Vec::with_capacity(names.len());
             for (index, name) in names.iter().enumerate() {
-                let staged = std::path::Path::new(&root).join("_internal").join(name);
+                let staged = internal.join(name);
                 let (path, flags) = if staged.is_file() { (staged, 0x1100) }
                     else { (std::path::PathBuf::from(*name), 0) };
                 let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -577,7 +576,7 @@ fn run() -> i32 {
             // Retain the direct imports while loading the primary image. A
             // success here isolates search/activation ordering; a failure
             // leaves resource access or Python DLL initialisation unresolved.
-            let runtime = std::path::Path::new(&root).join("_internal").join("python313.dll");
+            let runtime = internal.join("python313.dll");
             let wide: Vec<u16> = runtime.as_os_str().encode_wide().chain(Some(0)).collect();
             unsafe {
                 let primary = LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), 0x1100);

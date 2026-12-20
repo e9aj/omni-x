@@ -213,7 +213,11 @@ def _read_archive(source: Path) -> bytes:
 
 def _verified_contents(source: Path, passphrase: str) -> tuple[dict[str, int], bytes, list[tuple[str, bytes]]]:
     """Authenticate every entry before permitting any staging write."""
-    blob = _read_archive(source)
+    return _verified_blob(_read_archive(source), passphrase)
+
+
+def _verified_blob(blob: bytes, passphrase: str) -> tuple[dict[str, int], bytes, list[tuple[str, bytes]]]:
+    """Validate the exact bounded archive bytes already read from a pinned handle."""
     if not blob.startswith(MAGIC):
         raise ValueError("encrypted export format is invalid")
     salt, nonce = blob[len(MAGIC):len(MAGIC)+16], blob[len(MAGIC)+16:len(MAGIC)+28]
@@ -563,6 +567,9 @@ def main() -> None:
     export.add_argument("--database", type=Path, required=True)
     export.add_argument("--vault", type=Path, required=True)
     export.add_argument("--output", type=Path, required=True)
+    rekey = action.add_parser("rekey", help="create a separately verified copy with a new passphrase")
+    rekey.add_argument("--input", type=Path, required=True)
+    rekey.add_argument("--output", type=Path, required=True)
     verify = action.add_parser("verify", help="authenticate and check an export without restoring")
     verify.add_argument("--input", type=Path, required=True)
     stage = action.add_parser("stage", help="restore into a new private directory without touching live OMNI-X data")
@@ -598,6 +605,18 @@ def main() -> None:
         if password != getpass.getpass("Confirm passphrase: "):
             parser.error("passphrases differ")
         result = create_encrypted_export(args.database, args.vault, args.output, password)
+    elif args.action == "rekey":
+        from .backup_rekey import preview_archive_rekey, rekey_encrypted_export
+        preview = preview_archive_rekey(args.input, password)
+        print("Authenticated source SHA-256:", preview["archive_sha256"])
+        print("New encrypted file:", args.output)
+        print("The original remains usable with its original passphrase.")
+        if input("Create this new encrypted copy? Type CREATE to continue: ") != "CREATE":
+            parser.error("archive rotation cancelled")
+        new_password = getpass.getpass("New passphrase: ")
+        if new_password != getpass.getpass("Confirm new passphrase: "):
+            parser.error("passphrases differ")
+        result = rekey_encrypted_export(args.input, args.output, password, new_password, preview["archive_sha256"])
     elif args.action == "verify":
         result = verify_encrypted_export(args.input, password)
     elif args.action == "stage":

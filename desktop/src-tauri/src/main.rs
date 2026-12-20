@@ -1571,6 +1571,36 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
+    backend_backup_rekey(action: String, archive: String, old_passphrase: String,
+        destination: Option<String>, new_passphrase: Option<String>, archive_sha256: Option<String>,
+        confirmed: Option<bool>) state {
+        let valid_password = |s: &str| (12..=1024).contains(&s.chars().count());
+        let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+        if archive.is_empty() || archive.len() > 400 || !valid_password(&old_passphrase) {
+            return Err("invalid archive rotation request".into());
+        }
+        let mut body = json!({"action": action, "archive": archive, "old_passphrase": old_passphrase});
+        match action.as_str() {
+            "preview" if destination.is_none() && new_passphrase.is_none() && archive_sha256.is_none() && confirmed.is_none() => {},
+            "create" => {
+                let Some(destination) = destination else { return Err("new archive path required".into()); };
+                let Some(password) = new_passphrase else { return Err("new passphrase required".into()); };
+                let Some(hash) = archive_sha256 else { return Err("review fingerprint required".into()); };
+                if destination.is_empty() || destination.len() > 400 || !valid_password(&password) || !valid_hash(&hash) || confirmed != Some(true) {
+                    return Err("invalid archive rotation confirmation".into());
+                }
+                body["destination"] = json!(destination);
+                body["new_passphrase"] = json!(password);
+                body["archive_sha256"] = json!(hash);
+                body["confirmed"] = json!(true);
+            },
+            _ => return Err("invalid archive rotation action".into()),
+        }
+        request(&state, "POST", "/v1/backup/rekey", Some(body))
+    }
+}
+
+blocking_backend_command! {
     backend_backup_export(
         destination: String,
         passphrase: String,
@@ -4005,6 +4035,7 @@ fn main() {
             backend_set_workspace_runtime,
             backend_backup_notes,
             backend_backup_export,
+            backend_backup_rekey,
             backend_backup_stage,
             backend_backup_verify_stage,
             backend_backup_review,

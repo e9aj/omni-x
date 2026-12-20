@@ -4,6 +4,7 @@ import { BackupStage } from "./BackupStage";
 import { BackupExport } from "./BackupExport";
 import { BackupNoteRecovery } from "./BackupNoteRecovery";
 import { BackupStageVerify } from "./BackupStageVerify";
+import { BackupRekey } from "./BackupRekey";
 
 type Review = {
   comparison: {
@@ -47,6 +48,7 @@ export function BackupReview({ connected }: { connected: boolean }) {
   return <section aria-label="Portable recovery review">
     <h3>Portable recovery review</h3>
     <BackupExport connected={connected} />
+    <BackupRekey connected={connected} />
     <BackupStage connected={connected} />
     <BackupStageVerify connected={connected} />
     <BackupNoteRecovery connected={connected} />

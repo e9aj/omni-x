@@ -822,6 +822,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("Invalid backup note request.")
                 self._json(200, result)
+            elif self.path == "/v1/backup/rekey":
+                from .backup_rekey_request import rekey_backup_request
+                vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))
+                self._json(200, rekey_backup_request(self._body(), data_dir() / "omnix.sqlite3", vault))
             elif self.path == "/v1/backup/export":
                 from .backup_review import export_backup
                 vault = Path(os.environ.get("OMNIX_VAULT_DIR", str(Path.home() / "OMNI-X" / "Brain")))

@@ -65,3 +65,12 @@ def test_preview_handler_reads_only_local_health(monkeypatch):
     assert output[0][1]["routes"] == [{"provider": "omniroute", "model": "m1", "probe": "available"}]
     with pytest.raises(ValueError):
         Handler._council_preview(handler, {"mode": "standard", "models": [], "prompt": "not accepted"})
+
+
+def test_non_omniroute_preview_does_not_read_unrelated_probe_history():
+    current = Settings(provider="openrouter", model="example:free", mode="FREE")
+    service = CouncilService(current, lambda _: pytest.fail("preview contacted a provider"),
+                             model_health_provider=lambda: pytest.fail("unrelated probe history was read"))
+    assert service.preview(CouncilConfig())["routes"] == [
+        {"provider": "openrouter", "model": "example:free", "probe": "untested"}
+    ]

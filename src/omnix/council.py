@@ -142,7 +142,9 @@ class CouncilService:
     def preview(self, config: CouncilConfig | None = None) -> dict[str, Any]:
         """Read local routing evidence only. No provider, task or usage record is created."""
         config = config or CouncilConfig()
-        health = self.model_health_provider()
+        # Stored probes describe OmniRoute only. Other providers must not depend
+        # on the unrelated probe store being available for a local preview.
+        health = self.model_health_provider() if self.settings.provider == "omniroute" else {}
         if not isinstance(health, dict):
             health = {}
         refs, basis, _ = self._resolve_routes(config, health)

@@ -563,3 +563,7 @@ Medium - The reviewed local Nemotron alias binds to a loopback endpoint and rech
 High - [Hosted run 50566029454](https://github.com/e9aj/omni-x/actions/runs/50566029454) identified `_socket` import access denied after the disposable source-built Python comparison reached the importer. The original packaged Python runtime still failed to load. Manifest-modified images invalidate signatures and cannot be distributed. No production capability was enabled. Actual worker filesystem, network, process and credential isolation remains unproved.
 
 Medium - Queued local text is protected at rest with session-bound authenticated encryption and reviewed before sending. Sending includes the text in the conversation and selected provider request. Secret-pattern detection is heuristic. Owners should exclude sensitive material and review the destination.
+
+### 20 December 2026 - reviewed local transfers and routing
+
+Medium - Portable migration plans contain an export fingerprint, positions and destination folder in unencrypted JSON. The checksum detects corruption and cannot authenticate a sender. Import requires explicit review and does not transfer source text or authorise note creation. Queue continuation stops before attachments and rechecks policy. Council route previews do not contact providers or authorise execution. Production LPAC isolation and OS-cold startup remain unverified.

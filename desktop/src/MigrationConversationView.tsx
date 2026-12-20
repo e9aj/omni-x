@@ -237,6 +237,7 @@ export default function MigrationConversationView({
               {migrationSourceHash && <Suspense fallback={<p role="status">Loading batch receipt tools…</p>}><MigrationBatchReceiptReview
                 sourcePath={migrationPath.trim()} sourceHash={migrationSourceHash}
                 receipts={migrationBatchAudit?.sourcePath === migrationPath.trim() && migrationBatchAudit.sourceHash === migrationSourceHash ? migrationBatchAudit.receipts : undefined}
+                onOpenSource={(offset, id) => void inspectConversationExport(offset, id)}
                 disabled={!status.connected || migrationBusy || !migrationSourceVerified} /></Suspense>}
               {migrationSourceHash && <Suspense fallback={<p role="status">Loading local text search…</p>}><MigrationVisibleSearch key={`${migrationPath.trim()}:${migrationSourceHash}`} path={migrationPath.trim()} source={migrationSourceHash} disabled={!status.connected || migrationBusy || !migrationSourceVerified} onOpen={(offset, id) => void inspectConversationExport(offset, id)} /></Suspense>}
               {migrationSourceHash && <section className="candidate" aria-label="Find a conversation in this export">

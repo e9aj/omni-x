@@ -3,14 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import type { MigrationBatchReceipt, MigrationBatchAudit } from "./migration-batch-audit";
 import { auditRestoredMigrationBatch, decodeMigrationBatchReceipt, encodeMigrationBatchReceipt,
   MIGRATION_BATCH_RECEIPT_LIMIT, type MigrationBatchReceiptPlan } from "./migration-batch-receipt-plan";
+import { prepareMigrationBatchRepair } from "./migration-batch-repair";
 
 const LABELS: Record<MigrationBatchAudit["state"], string> = {
   exact: "Exact reviewed text", different: "Saved note differs", missing: "Saved note missing",
   source_unverified: "Original source could not be verified", note_unavailable: "Saved note could not be checked",
 };
 
-export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, receipts, disabled }: {
+export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, receipts, disabled, onOpenSource }: {
   sourcePath: string; sourceHash: string; receipts?: MigrationBatchReceipt[]; disabled: boolean;
+  onOpenSource: (offset: number, id: string) => void;
 }) {
   const context = JSON.stringify([sourcePath, sourceHash, receipts]);
   const live = useRef({ context, disabled });
@@ -73,6 +75,24 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
     } catch { if (current(ticket)) setNotice("The receipt could not be verified. Reinspect the original export and retry."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
+  async function reopenMissing(path: string) {
+    if (disabled || busy || !plan || !results?.some(item => item.path === path && item.state === "missing")) return;
+    const entry = plan.entries.find(item => item.path === path);
+    if (!entry) return;
+    const ticket = ++generation.current;
+    setBusy(true); setNotice("Rechecking the exact source and missing destination…");
+    try {
+      const target = await prepareMigrationBatchRepair(plan, entry.position, sourcePath, sourceHash,
+        offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
+        (path, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path, conversationId, sourceSha256 }),
+        path => invoke("backend_brain_note", { path }), () => current(ticket));
+      if (!current(ticket)) return;
+      setNotice(`Source row opened for fresh full-note review. Enter ${target.path} as the destination if still appropriate. No note was created and no recovery lock was released.`);
+      onOpenSource(target.offset, target.conversationId);
+    } catch {
+      if (current(ticket)) { setResults(undefined); setNotice("The source or destination changed or could not be checked. Verify the receipt again. Nothing was changed."); }
+    } finally { if (ticket === generation.current) setBusy(false); }
+  }
   return <details className="candidate">
     <summary>Save or reopen batch verification receipts</summary>
     <p className="muted">Receipts contain source and note fingerprints, export positions and Brain destination paths. They exclude conversation text, titles, IDs and source paths. Paths and fingerprints may reveal private information. Checksums detect changes and do not authenticate the sender.</p>
@@ -95,7 +115,10 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
         <button type="button" onClick={() => void verify()}>Verify reviewed receipt against Brain</button>
         <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); }}>Discard loaded receipt</button>
       </>}
-      {results && <ul>{results.map(result => <li key={result.path}>{result.path} · {LABELS[result.state]}</li>)}</ul>}
+      {results && <ul>{results.map(result => <li key={result.path}>{result.path} · {LABELS[result.state]}
+        {result.state === "missing" && <button type="button" disabled={disabled || busy} onClick={() => void reopenMissing(result.path)}>Recheck and open source for new review</button>}
+      </li>)}</ul>}
+      {results?.some(result => result.state === "missing") && <p className="muted">A missing note can be reviewed again in the normal import form. Existing recovery locks remain in force. Nothing is retried automatically.</p>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}
   </details>;

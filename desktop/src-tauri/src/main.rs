@@ -2945,9 +2945,15 @@ blocking_backend_command! {
 }
 
 blocking_backend_command! {
-    backend_goal_execution_preview(id: String) state {
+    backend_goal_execution_preview(id: String, handoff_sha256: Option<String>) state {
         if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid goal identifier".into()); }
-        request(&state, "GET", &format!("/v1/goals/{id}/execution-preview"), None)
+        let query = if let Some(digest) = handoff_sha256 {
+            if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+                return Err("invalid handoff fingerprint".into());
+            }
+            format!("?handoff_sha256={digest}")
+        } else { String::new() };
+        request(&state, "GET", &format!("/v1/goals/{id}/execution-preview{query}"), None)
     }
 }
 

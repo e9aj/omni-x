@@ -20,3 +20,21 @@ export function goalHandoffRows(value: GoalHandoff, goalId: string, index: numbe
     return { ...source, title: steps[source.milestone - 1].title };
   });
 }
+
+/** Verify explicitly requested local text against the previously displayed fingerprint. */
+export async function verifiedGoalHandoffText(raw: unknown, review: GoalHandoff): Promise<string> {
+  const invalid = (): never => { throw new Error("The exact handoff could not be verified."); };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || review.status !== "ready" ||
+      typeof review.handoff_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(review.handoff_sha256) ||
+      !Number.isSafeInteger(review.handoff_chars) || review.handoff_chars! < 1 || review.handoff_chars! > 10000 ||
+      !globalThis.crypto?.subtle) return invalid();
+  const value = raw as Record<string, unknown>;
+  if (Object.keys(value).sort().join(",") !== "goal_id,handoff_sha256,step_id,step_index,text" ||
+      value.goal_id !== review.goal_id || value.step_id !== review.step_id || value.step_index !== review.step_index ||
+      value.handoff_sha256 !== review.handoff_sha256 || typeof value.text !== "string" ||
+      value.text.length > 20000 || Array.from(value.text).length !== review.handoff_chars) return invalid();
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value.text));
+  const actual = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (actual !== review.handoff_sha256) return invalid();
+  return value.text;
+}

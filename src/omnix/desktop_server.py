@@ -613,7 +613,15 @@ class Handler(BaseHTTPRequestHandler):
                     elif parts[4] == "recovery-proposal":
                         self._json(200, {"proposal": self.server.tasks.goal_recovery_proposal(parts[3])})
                     elif parts[4] == "execution-preview":
-                        self._json(200, {"preview": self.server.tasks.goal_execution_preview(parts[3])})
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        if query:
+                            if set(query) != {"handoff_sha256"} or len(query["handoff_sha256"]) != 1:
+                                raise ValueError("Invalid handoff review request.")
+                            from .goal_handoff_text import reviewed_goal_handoff_text
+                            self._json(200, {"handoff": reviewed_goal_handoff_text(
+                                self.server.tasks, parts[3], query["handoff_sha256"][0])})
+                        else:
+                            self._json(200, {"preview": self.server.tasks.goal_execution_preview(parts[3])})
                     else:
                         self._json(200, {"goal_id": parts[3], "bindings":
                                          self.server.tasks.store.goal_evidence_bindings(parts[3])})

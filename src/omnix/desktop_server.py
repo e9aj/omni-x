@@ -1099,9 +1099,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("local Nemotron model alias is invalid")
                     if alias:
                         validate_nemotron_alias(alias)
+                    if alias != settings.nemotron_local_alias:
+                        clear_local_thinking(settings)
                     settings.nemotron_local_alias = alias
                     settings.nemotron_local_alias_endpoint = endpoint if alias else ""
                 elif endpoint != (settings.nemotron_local_endpoint or DEFAULT_NEMOTRON_ENDPOINT):
+                    clear_local_thinking(settings)
                     settings.nemotron_local_alias = ""
                     settings.nemotron_local_alias_endpoint = ""
                 settings.nemotron_local_endpoint = endpoint

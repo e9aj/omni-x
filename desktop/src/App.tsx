@@ -1980,18 +1980,23 @@ export function App() {
     navigateTo("Studio", "Studio");
   }
 
-  async function saveReviewedScreenshotText() {
-    const path = screenNotePath.trim();
-    if (!status.connected || screenNoteInFlightRef.current || screenNoteSaving || screenResizeBusy || screenNoteRecoveryIssue || !screenNoteDestinationAvailable(path, screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5) return;
+  async function saveReviewedScreenshotText(recovered?: { path: string; content: string; isCurrent: () => boolean }): Promise<boolean> {
+    const path = recovered?.path ?? screenNotePath.trim();
+    if (!status.connected || screenNoteInFlightRef.current || screenNoteSaving || screenResizeBusy || screenNoteRecoveryIssue || !screenNoteDestinationAvailable(path, screenNoteUnconfirmed, screenNoteSavedPath) || screenNoteUnconfirmed.length >= 5 || (recovered && !recovered.isCurrent())) return false;
     let content: string;
-    try { content = renderReviewedScreenText(screenOcrText); }
-    catch (error) { setClipboardImageStatus(String(error)); return; }
+    try { content = recovered?.content ?? renderReviewedScreenText(screenOcrText); }
+    catch (error) { setClipboardImageStatus(String(error)); return false; }
     screenNoteInFlightRef.current = true;
     setScreenNoteSaving(true);
     setClipboardImageStatus("Creating and verifying a local Brain note from the reviewed text…");
     let writeStarted = false;
     try {
+      if (recovered) {
+        const { requireMissingRecoveredScreenNote } = await import("./screen-recovered-brain");
+        await requireMissingRecoveredScreenNote(path, (destination) => invoke("backend_brain_note", { path: destination }), recovered.isCurrent);
+      }
       const noteFingerprint = await fingerprintScreenNote(path, content);
+      if (recovered && !recovered.isCurrent()) throw new Error("The recovered review changed. No note was created.");
       // Record the uncertain destination before sending the create-only request.
       // A crash after this point leaves a checkable lock rather than an unknown retry.
       try {
@@ -2017,16 +2022,20 @@ export function App() {
       setScreenNoteUnconfirmed((items) => items.filter((item) => item.path !== path));
       noteListRevision.current++;
       setNotes((items) => [...items.filter((item) => item.path !== path), { path, size: noteFingerprint.note_bytes, updated: Date.now() / 1000 }]);
-      setScreenNoteSavedPath(path);
-      setScreenNoteVerifiedContent(readback.content);
+      if (!recovered) {
+        setScreenNoteSavedPath(path);
+        setScreenNoteVerifiedContent(readback.content);
+      }
       setClipboardImageStatus(`Created and verified Brain note ${path}. The screenshot image was not saved or sent.`);
       void refreshBrainGraph().catch(() => setClipboardImageStatus(`Saved and verified ${path}; the Brain graph could not be refreshed.`));
+      return true;
     } catch (error) {
       if (writeStarted) {
         setClipboardImageStatus("The note outcome or recovery cleanup is unconfirmed. Inspect its exact path below; no create is retried and no provider was called.");
       } else {
         setClipboardImageStatus(String(error));
       }
+      return false;
     } finally { screenNoteInFlightRef.current = false; setScreenNoteSaving(false); }
   }
 
@@ -8428,7 +8437,8 @@ export function App() {
               {screenChatDraftBlock && <button type="button" disabled={running || !!queuedDraftId} onClick={removeScreenshotTextFromChat}>Remove staged screenshot text from Chat draft</button>}
               {screenChatDraftBlock && !prompt.includes(screenChatDraftBlock) && <p role="alert">The staged screenshot block was edited or replaced. Review the Chat draft manually; OMNI-X will not rewrite uncertain text.</p>}
               {screenChatDraftBlock && !screenChatDraftMatchesReview(prompt, screenChatDraftBlock, screenOcrText) && <button type="button" disabled={running || !!queuedDraftId} onClick={() => { if (!window.confirm("Discard the entire unsent Chat draft, including any other text in it? This does not affect saved notes or an already submitted request.")) return; setPrompt(""); setScreenChatDraftBlock(""); setScreenChatDraftError(""); setClipboardImageStatus("The entire unsent Chat draft was discarded. No provider was called."); navigateTo("Chat"); }}>Discard entire unsent Chat draft</button>}
-              <FeatureLoadBoundary feature="Screenshot text checkpoint"><Suspense fallback={<p role="status">Loading text checkpoint review…</p>}><ScreenTextCheckpoint text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
+              <FeatureLoadBoundary feature="Screenshot text checkpoint"><Suspense fallback={<p role="status">Loading text checkpoint review…</p>}><ScreenTextCheckpoint text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} saveDisabled={!status.connected || !!screenNoteRecoveryIssue} onStage={stageReviewedLocalDraft}
+                onSave={(path, content, isCurrent) => saveReviewedScreenshotText({ path, content, isCurrent })} /></Suspense></FeatureLoadBoundary>
               <FeatureLoadBoundary feature="Screenshot text comparison"><Suspense fallback={<p role="status">Loading local comparison…</p>}><ScreenTextComparison key={screenComparisonEpoch} text={screenOcrText} disabled={screenOcrBusy || screenCropBusy || screenResizeBusy || screenNoteSaving || studioSaving} onStage={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
               <button type="button" disabled={screenNoteSaving || screenResizeBusy || (!clipboardImageUrl && !screenOcrText)} onClick={() => { setScreenComparisonEpoch((value) => value + 1); clearClipboardImage(); }}>Clear screenshot review</button>
               {clipboardImageStatus && <p role="status" aria-live="polite">{clipboardImageStatus}</p>}

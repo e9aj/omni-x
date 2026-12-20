@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { createScreenTextCheckpoint, readScreenTextCheckpoint, SCREEN_CHECKPOINT_MAX_BYTES, type ScreenTextCheckpoint } from "./screen-text-checkpoint";
 import ScreenRecoveredTextReview from "./ScreenRecoveredTextReview";
 
-export default function ScreenTextCheckpointReview({ text, disabled, onStage }: {
-  text: string; disabled: boolean; onStage: (content: string, title: string) => boolean;
+export default function ScreenTextCheckpointReview({ text, disabled, saveDisabled, onStage, onSave }: {
+  text: string; disabled: boolean; saveDisabled: boolean; onStage: (content: string, title: string) => boolean;
+  onSave: (path: string, content: string, isCurrent: () => boolean) => Promise<boolean>;
 }) {
   const [exported, setExported] = useState<ScreenTextCheckpoint | null>(null);
   const [recovered, setRecovered] = useState<ScreenTextCheckpoint | null>(null);
@@ -73,7 +74,7 @@ export default function ScreenTextCheckpointReview({ text, disabled, onStage }: 
         const file = event.target.files?.[0]; event.target.value = ""; void selectFile(file);
       }} /></label>
       {recovered && <ScreenRecoveredTextReview key={recoveredRevision} checkpoint={recovered} revision={recoveredRevision}
-        currentText={text} disabled={disabled || busy} onStage={onStage} onClear={() => {
+        currentText={text} disabled={disabled || busy} saveDisabled={saveDisabled} onStage={onStage} onSave={onSave} onClear={() => {
           setRecovered(null); setNotice("Recovered text and temporary revisions cleared from this view.");
         }} />}
     </fieldset>

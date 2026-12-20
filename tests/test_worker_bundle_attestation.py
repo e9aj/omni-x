@@ -225,3 +225,33 @@ def test_staging_preflight_rejects_invalid_structure_or_identity(tmp_path, chang
         pin = "0" * 64
     with pytest.raises(att.WorkerAttestationError):
         att.prepare_worker_staging(bundle, metadata, pin)
+
+
+def test_resource_overlay_requires_product_pin_and_exact_signed_bundle(monkeypatch, tmp_path):
+    from scripts.prepare_signed_worker_bundle_config import prepare_overlay
+    from scripts.verify_packaged_isolated_worker import verify_installed_signed
+
+    bundle, metadata, pin, *_ = signed_fixture(tmp_path)
+    output = tmp_path / "worker-config.json"
+    monkeypatch.setattr(att, "PRODUCT_WORKER_SIGNING_KEY_SHA256", None)
+    with pytest.raises(ValueError):
+        prepare_overlay(bundle, metadata, output)
+    with pytest.raises(ValueError):
+        verify_installed_signed(bundle)
+    assert not output.exists()
+    monkeypatch.setattr(att, "PRODUCT_WORKER_SIGNING_KEY_SHA256", pin)
+    verify_installed_signed(bundle)
+    with pytest.raises(ValueError):
+        prepare_overlay(bundle, metadata, bundle / "config.json")
+    prepare_overlay(bundle, metadata, output)
+    resources = json.loads(output.read_text(encoding="utf-8"))["bundle"]["resources"]
+    assert resources == {str(metadata / name): f"isolated-worker-attestation/{name}"
+                         for name in ("manifest.json", "signature.ed25519", "public-key.der")}
+    with pytest.raises(FileExistsError):
+        prepare_overlay(bundle, metadata, output)
+    (bundle / "_internal/python313.dll").write_bytes(b"changed runtime")
+    with pytest.raises(att.WorkerAttestationError):
+        prepare_overlay(bundle, metadata, tmp_path / "other.json")
+    with pytest.raises(att.WorkerAttestationError):
+        verify_installed_signed(bundle)
+    assert not (tmp_path / "other.json").exists()

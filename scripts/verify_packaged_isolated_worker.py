@@ -68,6 +68,16 @@ def compare_bundles(installed: Path, staged: Path) -> None:
         raise ValueError("installed isolated worker differs from staged bundle")
 
 
+def verify_installed_signed(bundle: Path) -> None:
+    """Require the installed bytes and neighbouring attestation to match the product pin."""
+    from omnix import worker_bundle_attestation as attestation
+
+    pin = attestation.PRODUCT_WORKER_SIGNING_KEY_SHA256
+    if not pin:
+        raise ValueError("product worker signing identity is unavailable")
+    attestation.verify_worker_bundle(bundle.absolute(), bundle.absolute().parent / "isolated-worker-attestation", pin)
+
+
 def verify_archive(executable: Path, reader_factory=None) -> None:
     """Inspect the locally built archive index without executing code from it."""
     if reader_factory is None:
@@ -88,6 +98,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--compare-with", type=Path)
+    parser.add_argument("--require-signed", action="store_true", help="Require the independently pinned installed attestation")
     args = parser.parse_args()
     bundle = args.bundle.resolve(strict=True)
     executable = bundle / "omnix-isolated-worker.exe"
@@ -96,6 +107,9 @@ def main() -> None:
     if args.compare_with:
         compare_bundles(args.bundle, args.compare_with)
         print("Installed isolated worker: exact staged bundle verified")
+    if args.require_signed:
+        verify_installed_signed(bundle)
+        print("Installed isolated worker: product-pinned attestation verified")
     verify_archive(executable)
     print("Packaged isolated worker: narrow module graph verified")
 

@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'test_windows_startup_resources.ps1')
 . (Join-Path $PSScriptRoot 'compare_windows_startup_control.ps1')
 $phase = Read-OmnixWebViewPhaseMarker -Lines @(
   'control_environment_ms=4500 post_environment_builder_ms=3000',

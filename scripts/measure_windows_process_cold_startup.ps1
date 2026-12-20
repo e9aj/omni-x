@@ -48,6 +48,7 @@ public static class OmnixInputWindow {
 Add-Type -AssemblyName UIAutomationClient
 . (Join-Path $PSScriptRoot 'windows_webview_udf.ps1')
 . (Join-Path $PSScriptRoot 'windows_accessible_input.ps1')
+. (Join-Path $PSScriptRoot 'windows_startup_resources.ps1')
 $root = Join-Path $env:RUNNER_TEMP ('omnix-startup-fixture-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $root) { throw 'Synthetic startup fixture already exists' }
 [void][IO.Directory]::CreateDirectory($root)
@@ -132,7 +133,17 @@ try {
           if ($end -ge $start) { $builderMs = $end - $start }
         }
       }
-      $results += [pscustomobject]@{ round = $round; sample = $label; input_ms = $inputMs; hidden_builder_ms = $builderMs }
+      # Observe only after the accessible-input timer has stopped. These are
+      # cumulative CPU and instantaneous working-set sums for owned processes.
+      $resourceProcesses = @($processes | Where-Object {
+        $owned.Contains([int]$_.ProcessId) -and ($_.ProcessId -eq $desktop.Id -or
+          $_.Name -ieq 'msedgewebview2.exe' -or $_.Name -match '^omnix-backend(?:-x86_64-pc-windows-msvc)?\.exe$')
+      } | ForEach-Object {
+        $role = if ($_.ProcessId -eq $desktop.Id) { 'desktop' } elseif ($_.Name -ieq 'msedgewebview2.exe') { 'webview' } else { 'backend' }
+        [pscustomobject]@{ id = [int]$_.ProcessId; name = [string]$_.Name; role = $role }
+      })
+      $resources = Get-OmnixStartupResourceObservation $resourceProcesses $desktop.StartTime
+      $results += [pscustomobject]@{ round = $round; sample = $label; input_ms = $inputMs; hidden_builder_ms = $builderMs; resources = $resources }
       if (-not [OmnixInputWindow]::RequestExactClose($desktop.Id, 'OMNI-X')) { throw 'Startup fixture could not close its exact window' }
       if (-not $desktop.WaitForExit(20000)) { throw 'Startup fixture desktop did not close gracefully' }
       foreach ($handle in $handles) {
@@ -146,14 +157,19 @@ try {
   }
   foreach ($result in $results) {
     Write-Host "Hosted startup sample: round=$($result.round); $($result.sample); accessible_input_ms=$($result.input_ms); hidden_builder_ms=$($result.hidden_builder_ms)"
+    foreach ($role in @('desktop', 'backend', 'webview')) {
+      $observation = $result.resources[$role]
+      Write-Host "Hosted startup resources: round=$($result.round); sample=$($result.sample); role=$role; count=$($observation.count); complete=$($observation.complete); cpu_ms=$($observation.cpu_ms); working_set_sum_bytes=$($observation.working_set_sum_bytes)"
+    }
   }
   # Publish only fixed labels and numeric observations after all probes finish.
   # The separate control step can then compare medians on this same runner.
   if ($env:GITHUB_ENV) {
-    $summary = ConvertTo-Json -InputObject @($results) -Compress -Depth 3
+    $summary = ConvertTo-Json -InputObject @($results) -Compress -Depth 5
     "OMNIX_STARTUP_PRODUCT_SAMPLES=$summary" >> $env:GITHUB_ENV
   }
   Write-Host 'Three fixed pairs use the same installed app and exact enabled-input probe. Each first process uses a fresh synthetic WebView data directory; each second reuses it after process exit. OS caches, antivirus and runtime installation are uncontrolled. This is not an OS-cold measurement.'
+  Write-Host 'Resource observations are post-input cumulative CPU and summed working sets; shared pages may be counted more than once. Incomplete groups are unavailable.'
 } finally {
   try {
     if ($desktop -and -not $desktop.HasExited) {

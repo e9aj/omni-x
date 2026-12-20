@@ -6,7 +6,8 @@ import { parseWorkforceProposalHistory } from "./workforce-proposal-history.ts";
 
 const evidence = { older_tasks: 3, recent_tasks: 3, older_average_tokens: 100,
   recent_average_tokens: 300, older_failed: 1, recent_failed: 0, older_average_rating: 4,
-  recent_average_rating: 4, sample_sha256: "a".repeat(64), route_sha256: "b".repeat(64) };
+  recent_average_rating: 4, sample_sha256: "a".repeat(64), route_sha256: "b".repeat(64),
+  assignment_sha256: "c".repeat(64) };
 const id = "12345678-1234-1234-1234-123456789abc";
 const proposal = { id, workforce_id: id, agent_id: id, source_revision: "c".repeat(64),
   agent_role: "Reviewer", signal: "token_regression", proposed_instruction: "Review context",
@@ -18,7 +19,9 @@ const page = p => ({ proposals: [p], older_cursor: null, page_limit: 20, disclos
 test("token review evidence is bounded and bound to the correct signal", () => {
   assert.equal(isTokenRegressionEvidence(evidence), true);
   assert.equal(parseImprovementInboxPage(page(proposal)).proposals[0].signal, "token_regression");
-  for (const bad of [{ ...evidence, route_sha256: "unverified" }, { ...evidence, older_failed: 4 },
+  const { assignment_sha256: _assignment, ...legacy } = evidence;
+  assert.equal(isTokenRegressionEvidence(legacy), true);
+  for (const bad of [{ ...evidence, route_sha256: "unverified" }, { ...evidence, assignment_sha256: "unverified" }, { ...evidence, older_failed: 4 },
     { ...evidence, recent_average_rating: NaN }, { ...evidence, raw_prompt: "private" }]) {
     assert.equal(isTokenRegressionEvidence(bad), false);
     assert.throws(() => parseImprovementInboxPage(page({ ...proposal, evidence: { ...proposal.evidence, token_regression: bad } })));

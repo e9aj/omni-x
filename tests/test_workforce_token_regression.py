@@ -14,7 +14,9 @@ def seed(store, *, tokens=(100, 100, 100, 300, 300, 300), ratings=(4, 4, 4, 4, 4
     parent = store.create_job("synthetic parent")
     ids = []
     for index, (amount, rating) in enumerate(zip(tokens, ratings)):
-        child = store.create_job("private synthetic task", parent_job_id=parent, policy={
+        prompt = ("Goal milestone:\nprivate synthetic assignment\n\nSpecialist role: Reviewer\n"
+                  "Saved specialist instructions:\n" + team["tasks"][0]["prompt"])
+        child = store.create_job(prompt, parent_job_id=parent, policy={
             "agent_id": team["tasks"][0]["agent_id"], "workforce_id": team_id,
             "workforce_name": team["name"], "workforce_revision": team["revision"]},
             delegation_role="Reviewer")
@@ -42,6 +44,7 @@ def test_token_regression_is_reviewed_revision_bound_and_private(tmp_path):
         assert valid_token_regression(evidence)
         assert evidence["older_average_tokens"] == 100
         assert evidence["recent_average_tokens"] == 300
+        assert len(evidence["assignment_sha256"]) == 64
         overview = store.workforce_learning_overview()
         proposal = next(p for p in overview["improvement_proposals"] if p["signal"] == "token_regression")
         assert proposal["state"] == "pending" and proposal["evidence_current"]
@@ -54,6 +57,49 @@ def test_token_regression_is_reviewed_revision_bound_and_private(tmp_path):
         with pytest.raises(ValueError, match="no longer current"):
             store.decide_workforce_improvement_proposal(proposal["id"], "approved", proposal["evidence_sha256"])
         assert next(t for t in store.workforce() if t["id"] == team["id"])["revision"] == team["revision"]
+    finally:
+        store.db.close()
+
+
+@pytest.mark.parametrize("replacement", [
+    "Unrelated task with forged attribution",
+    "Goal milestone:\ndifferent assignment\n\nSpecialist role: Reviewer\nSaved specialist instructions:\nReview evidence",
+])
+def test_changed_or_unverified_assignment_blocks_proposal_and_approval(tmp_path, replacement):
+    store = Store(tmp_path / "changed.sqlite3")
+    try:
+        _, ids = seed(store)
+        proposal = next(p for p in store.workforce_learning_overview()["improvement_proposals"]
+                        if p["signal"] == "token_regression")
+        store.db.execute("UPDATE jobs SET prompt=? WHERE id=?", (replacement, ids[-1]))
+        store.db.commit()
+        assert token_regression_evidence(store.db, sample(store, ids)) is None
+        with pytest.raises(ValueError, match="no longer current"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "approved", proposal["evidence_sha256"])
+        with pytest.raises(ValueError, match="no longer current"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "refresh", proposal["evidence_sha256"])
+    finally:
+        store.db.close()
+
+
+def test_legacy_token_evidence_requires_fresh_assignment_review(tmp_path):
+    store = Store(tmp_path / "legacy.sqlite3")
+    try:
+        seed(store)
+        proposal = next(p for p in store.workforce_learning_overview()["improvement_proposals"]
+                        if p["signal"] == "token_regression")
+        legacy = proposal["evidence"]
+        del legacy["token_regression"]["assignment_sha256"]
+        assert valid_token_regression(legacy["token_regression"])
+        store.db.execute("UPDATE workforce_improvement_proposals SET evidence_json=? WHERE id=?",
+                         (json.dumps(legacy), proposal["id"]))
+        store.db.commit()
+        legacy_digest = store._improvement_evidence_sha256(legacy)
+        with pytest.raises(ValueError, match="evidence changed"):
+            store.decide_workforce_improvement_proposal(proposal["id"], "approved", legacy_digest)
+        refreshed = store.decide_workforce_improvement_proposal(proposal["id"], "refresh", legacy_digest)
+        assert refreshed["evidence"]["token_regression"]["assignment_sha256"]
+        assert refreshed["state"] == "pending"
     finally:
         store.db.close()
 

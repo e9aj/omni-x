@@ -7,7 +7,7 @@ import type { TokenRegressionEvidence } from "./workforce-token-regression";
 
 function TokenRegressionObservation({ evidence }: { evidence?: TokenRegressionEvidence }) {
   if (!evidence) return null;
-  return <p className="muted">Same-route token observation · preceding three: {evidence.older_average_tokens.toLocaleString()} tokens per task, {evidence.older_average_rating}/5, {evidence.older_failed} failed · latest three: {evidence.recent_average_tokens.toLocaleString()} tokens per task, {evidence.recent_average_rating}/5, {evidence.recent_failed} failed. Task mix may differ. Review the proposed instruction before approval.</p>;
+  return <p className="muted">{evidence.assignment_sha256 ? "Same verified assignment and route" : "Legacy same-route comparison without verified assignment"} · preceding three: {evidence.older_average_tokens.toLocaleString()} tokens per task, {evidence.older_average_rating}/5, {evidence.older_failed} failed · latest three: {evidence.recent_average_tokens.toLocaleString()} tokens per task, {evidence.recent_average_rating}/5, {evidence.recent_failed} failed. Task conditions may differ. Review the proposed instruction before approval.</p>;
 }
 
 type Proposal = WorkforceLearning["improvement_proposals"][number];
@@ -55,7 +55,7 @@ export default function WorkforceLearningDashboard({
     <p className="muted">Deterministic signals use aggregate outcomes for the exact saved agent revision. They do not explain cause and never change an agent. Generated proposals contain generic guidance, not task text.</p>
     {workforceLearning.improvement_opportunities.map((item) => <article className="candidate" key={`${item.team_id}:${item.agent_id}:${item.workforce_revision}:${item.signal}`}>
       <strong>{item.team_name} · {item.role}</strong>
-      <span>{item.signal === "repeated_failures" ? `${item.failed_tasks} failed of ${item.settled_tasks} settled task observations` : item.signal === "retry_pressure" ? `Repeated provider retry pressure across ${item.settled_tasks} settled observations` : item.signal === "token_regression" ? "Higher reported tokens across the latest three versus preceding three rated outcomes on the same provider and model" : `Average owner rating ${item.average_user_rating ?? "unavailable"}/5 across ${item.rating_count} reviewed outcomes`} · revision {item.workforce_revision.slice(0, 12)}</span>
+      <span>{item.signal === "repeated_failures" ? `${item.failed_tasks} failed of ${item.settled_tasks} settled task observations` : item.signal === "retry_pressure" ? `Repeated provider retry pressure across ${item.settled_tasks} settled observations` : item.signal === "token_regression" ? "Higher reported tokens across the latest three versus preceding three rated outcomes for the same verified assignment and provider/model" : `Average owner rating ${item.average_user_rating ?? "unavailable"}/5 across ${item.rating_count} reviewed outcomes`} · revision {item.workforce_revision.slice(0, 12)}</span>
       {item.reviewable_task_ids.map((taskId, index) => <button type="button" key={taskId} disabled={!status.connected || learningBusy} onClick={() => { onOpenFailedTask(taskId); }}>{index === 0 ? "Review a failed task" : `Review failed task ${index + 1}`}</button>)}
     </article>)}
   </section> : null}

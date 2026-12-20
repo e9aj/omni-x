@@ -178,6 +178,7 @@ const GoalEmptyResultReview = lazy(() => import("./GoalEmptyResultReview"));
 const GoalAllowanceReview = lazy(() => import("./GoalAllowanceReview"));
 const GoalEvidenceRepair = lazy(() => import("./GoalEvidenceRepair"));
 const GoalRecoveryInspection = lazy(() => import("./GoalRecoveryInspection"));
+const GoalSpecialistInspection = lazy(() => import("./GoalSpecialistInspection"));
 const GoalOutlineFileReview = lazy(() => import("./GoalOutlineFileReview").then(module => ({ default: module.GoalOutlineFileReview })));
 const GoalEvidenceImpactReview = lazy(() => import("./GoalEvidenceImpactReview"));
 const ProactiveAssistance = lazy(() => import("./ProactiveAssistance"));
@@ -8323,6 +8324,11 @@ export function App() {
                               "The exact specialist tree could not be verified within the review limit. Acceptance is unavailable."}
                             {goalResultReview.tree.tasks.filter(task => task.state !== "completed").map(task => <p key={task.id}><code>{task.id}</code> · {task.state}</p>)}
                           </div>
+                          {goalResultReview.tree.status === "failed" && goalResultReview.tree.review_sha256 && item.job_id &&
+                            <FeatureLoadBoundary feature="Specialist task inspection"><Suspense fallback={<p role="status">Loading specialist inspection…</p>}>
+                              <GoalSpecialistInspection key={goalResultReview.tree.review_sha256} goalId={goal.id} stepId={item.id}
+                                jobId={item.job_id} treeSha256={goalResultReview.tree.review_sha256} disabled={goalBusy || !status.connected} />
+                            </Suspense></FeatureLoadBoundary>}
                           {goalResultReview.tree.status === "failed" && <label><input type="checkbox" checked={goalTreeAcknowledged}
                             onChange={event => setGoalTreeAcknowledged(event.target.checked)} /> I reviewed the listed incomplete specialist tasks and accept this root result despite them.</label>}
                           {goalResultPageControls(goal, item)}

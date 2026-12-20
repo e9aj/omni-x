@@ -18,6 +18,9 @@ def _digest(value):
 
 
 def goal_recovery_inspection(service, body):
+    if isinstance(body, dict) and body.get("kind") == "milestone_tree":
+        from .goal_specialist_inspection import inspect_goal_specialists
+        return inspect_goal_specialists(service.store, body)
     if not isinstance(body, dict) or body.get("action") not in ("list", "page"):
         raise ValueError("Invalid recovery inspection request.")
     required = {"action", "goal_id", "proposal_sha256"}

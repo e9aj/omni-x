@@ -37,6 +37,23 @@ def prepare_worker_variant(root: Path, source: Path, environment: dict[str, str]
     return variant
 
 
+def observe_ctypes(bundle: Path, rustc: str, system_root: str) -> str:
+    """Enable immutable diagnostic staging only for this hosted observation."""
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC") != "1"):
+        raise ValueError("hosted diagnostic required")
+    previous = os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC")
+    try:
+        os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = "1"
+        observation, _ = probe_socket_extension(bundle, rustc, system_root, preload_core=True, ctypes=True)
+        return observation
+    finally:
+        if previous is None:
+            os.environ.pop("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", None)
+        else:
+            os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] = previous
+
+
 def main() -> int:
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
@@ -75,8 +92,7 @@ def main() -> int:
             system_root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT")
             if (rustc and system_root and _plain_file_or_directory(extension, False)
                     and 0 < extension.stat().st_size <= 64 * 1024 * 1024):
-                observation, _ = probe_socket_extension(bundle, rustc, system_root, preload_core=True, ctypes=True)
-                print(observation)
+                print(observe_ctypes(bundle, rustc, system_root))
             else:
                 print("LPAC ctypes after core load: observation unavailable")
             check_env = dict(os.environ, OMNIX_LPAC_ONEDIR=str(bundle), OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC="1")

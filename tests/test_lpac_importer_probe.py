@@ -129,3 +129,26 @@ def test_worker_variant_fails_closed_when_manifest_preparation_unavailable(tmp_p
     monkeypatch.setattr(runner, "prepare_worker_comparison", lambda *_: pytest.fail("unexpected preparation"))
     with pytest.raises(ValueError, match="preparation unavailable"):
         runner.prepare_worker_variant(tmp_path, tmp_path / "source", {})
+
+
+@pytest.mark.parametrize("previous", [None, "previous"])
+def test_ctypes_observation_scopes_hosted_staging_gate(tmp_path, monkeypatch, previous):
+    import os
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("OMNIX_LPAC_DEPENDENCY_DIAGNOSTIC", "1")
+    if previous is None:
+        monkeypatch.delenv("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", raising=False)
+    else:
+        monkeypatch.setenv("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC", previous)
+    def probe(*_args, **kwargs):
+        assert os.environ["OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC"] == "1"
+        assert kwargs == {"preload_core": True, "ctypes": True}
+        raise RuntimeError("synthetic failure")
+    monkeypatch.setattr(runner, "probe_socket_extension", probe)
+    with pytest.raises(RuntimeError):
+        runner.observe_ctypes(tmp_path, "rustc", "system")
+    assert os.environ.get("OMNIX_LPAC_IMMUTABLE_DIAGNOSTIC") == previous
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    with pytest.raises(ValueError, match="hosted diagnostic"):
+        runner.observe_ctypes(tmp_path, "rustc", "system")

@@ -21,4 +21,8 @@ const clipboard = "node_modules/@tauri-apps/plugin-clipboard-manager/dist-js/ind
 if (!manifest[clipboard]?.isDynamicEntry || !all.has(clipboard) || initial.has(clipboard)) {
   throw new Error("Clipboard must be reachable only after an explicit feature import");
 }
-console.log("Clipboard is deferred from the initial production bundle.");
+const recovery = "src/OfflineRecoveryDisclosure.tsx";
+if (!manifest[recovery]?.isDynamicEntry || !all.has(recovery) || initial.has(recovery)) {
+  throw new Error("Offline recovery must be deferred from the initial production bundle");
+}
+console.log("Clipboard and offline recovery are deferred from the initial production bundle.");

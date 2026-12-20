@@ -8,7 +8,6 @@ import type { ProfilePreferences } from "./profile-settings-types";
 import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, SimulationReport } from "./WorkforceEditor";
 import Icon from "./NavigationIcon";
 import { scheduleWorkspaceFrame } from "./startup-frame";
-import OfflineRecoveryDisclosure from "./OfflineRecoveryDisclosure";
 import { loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
 import { Suspense, lazy, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { FeatureLoadBoundary } from "./FeatureLoadBoundary";
@@ -73,6 +72,8 @@ import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 import { encodeOptionalPreferenceJson, encodePreferenceJson, encodePreferenceString, usePreferencePersistence } from "./preference-persistence";
 import { readPinnedConversations, savePinnedConversations } from "./pinned-conversations";
+
+const OfflineRecoveryDisclosure = lazy(() => import("./OfflineRecoveryDisclosure"));
 
 type BackendStatus = {
   connected: boolean;
@@ -7658,8 +7659,12 @@ export function App() {
           </p>
         )}
         {!booting && (!status.connected || (section === "Settings" && settingsTab === "Diagnostics")) && (
-            <OfflineRecoveryDisclosure connected={status.connected} onCheck={refreshStatus}
-              draft={section === "Chat" && !temporarySession && !queuedDraftId && !queuedTextFiles.length ? prompt : undefined} />
+            <FeatureLoadBoundary feature="Local connection recovery">
+              <Suspense fallback={<p role="status">Loading local connection recovery…</p>}>
+                <OfflineRecoveryDisclosure connected={status.connected} onCheck={refreshStatus}
+                  draft={section === "Chat" && !temporarySession && !queuedDraftId && !queuedTextFiles.length ? prompt : undefined} />
+              </Suspense>
+            </FeatureLoadBoundary>
         )}
         {modelsError && section !== "Models" && (
           <p className="offline-notice" role="status">{readableModelError(modelsError)} <button type="button" onClick={() => navigateTo("Models", "Models")}>Check models</button></p>

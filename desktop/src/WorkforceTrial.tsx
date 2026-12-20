@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { WorkforceTrialRatingCorrection } from "./WorkforceTrialRatingCorrection";
 
 type Side = "baseline" | "candidate";
 type Plan = { proposal_id: string; source_revision: string; evidence_sha256: string; route_sha256: string; review_sha256: string;
@@ -8,7 +9,7 @@ type Plan = { proposal_id: string; source_revision: string; evidence_sha256: str
 type Measurement = { state: string; duration_seconds: number | null; reported_tokens: number | null; result_sha256: string | null };
 type Status = { state: string; trial_id?: string; provider?: string; model?: string;
   sides?: Record<Side, Measurement>; ratings?: Record<Side, number> | null; attempt_count?: number; max_attempts?: number;
-  can_retire?: boolean; history?: Array<{ trial_id: string; state: string; retired: boolean; sides: Record<Side, Measurement> }> };
+  can_retire?: boolean; rating_corrections?: number; history?: Array<{ trial_id: string; state: string; retired: boolean; sides: Record<Side, Measurement> }> };
 type Retirement = { trial_id: string; snapshot_sha256: string; attempt_count: number; max_attempts: number;
   summary: Status };
 type Review = { summary: Status; snapshot_sha256: string; results: Record<Side, string> };
@@ -147,6 +148,9 @@ export function WorkforceTrial({ proposalId, onApproved }: { proposalId: string;
       {status.ratings && <p>Owner quality ratings · source {status.ratings.baseline}/5 · proposed {status.ratings.candidate}/5</p>}
       {status.state === "rated" && <button type="button" disabled={busy} onClick={() => void run(previewApproval)}>
         Review trial for proposal approval</button>}
+      {status.state === "rated" && status.trial_id && <WorkforceTrialRatingCorrection
+        key={`${status.trial_id}:${status.rating_corrections ?? 0}`} proposalId={proposalId}
+        trialId={status.trial_id} onRecorded={refresh} />}
     </div>}
     {approval && <section aria-label="Controlled trial approval">
       <p>Review the exact results and ratings before approving the proposal. This does not apply the instruction.</p>

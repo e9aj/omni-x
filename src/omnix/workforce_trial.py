@@ -168,8 +168,10 @@ def _summarise_receipt(store, receipt):
         result["sides"][side] = {"job_id": job_id, "state": job["state"] if job else "unavailable", "duration_seconds": duration,
                                 "reported_tokens": sum(r["input_tokens"] + r["output_tokens"] for r in usage) if valid else None,
                                 "result_sha256": _hash(job["result"]) if job and job["state"] == "completed" and isinstance(job["result"], str) else None}
-    ratings = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_trial_rated' LIMIT 2", (receipt["trial_id"],)).fetchall()
-    result["ratings"] = json.loads(ratings[0]["detail"]) if len(ratings) == 1 else None
+    from .workforce_trial_rating_review import rating_history
+    ratings = rating_history(store, receipt["trial_id"])
+    result["ratings"] = {key: ratings[key] for key in ("snapshot_sha256", "ratings")} if ratings else None
+    result["rating_corrections"] = ratings["corrections"] if ratings else 0
     result["state"] = "rated" if result["ratings"] else "settled" if all(s["state"] in {"completed", "failed", "cancelled"} for s in result["sides"].values()) else "running"
     return result
 
@@ -219,6 +221,9 @@ def workforce_trial(service, ident, body):
     if action in {"retire_preview", "retire"}:
         from .workforce_trial_retirement import retire_trial
         return retire_trial(service, ident, body)
+    if action in {"rating_correction_preview", "rating_correction_save"}:
+        from .workforce_trial_rating_review import review_rating_correction
+        return review_rating_correction(service, ident, body)
     if action in {"approval_preview", "approve"}:
         from .workforce_trial_approval import review_or_approve_trial
         return review_or_approve_trial(service.store, ident, body)

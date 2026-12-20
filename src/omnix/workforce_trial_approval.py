@@ -47,6 +47,11 @@ def trial_approval_review(store, proposal):
     binding = {"proposal_id": proposal["id"], "source_revision": proposal["source_revision"],
                "evidence_sha256": receipt["evidence_sha256"], "trial_id": receipt["trial_id"],
                "snapshot_sha256": snapshot, "ratings": ratings["ratings"]}
+    from .workforce_trial_rating_review import rating_history
+    history = rating_history(store, receipt["trial_id"])
+    if history and history["corrections"]:
+        # Bind the correction chain even if ratings return to their original values.
+        binding["rating_event_sha256"] = history["sha256"]
     return binding | {"review_sha256": digest(binding)}
 
 

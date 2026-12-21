@@ -896,3 +896,7 @@ The hosted trace decoder now counts fixed registry categories for successful and
 ### 21 December 2026 - Registry phase interpretation
 
 Registry activity is grouped into before, during and after observed Python image mapping. No registry key or raw event content is emitted. Event ordering does not establish causation. The hosted Windows compiler and synthetic control remain required. P0-05 and P0-06 remain open, with restricted execution disabled.
+
+### 21 December 2026 - Profile export verification
+
+The [474312a Windows run](https://github.com/e9aj/omni-x/actions/runs/50696851241) failed filename verification after the shell exposed a pane without a writable control in the queried view. Raw-view discovery is now bounded to the exact host and process. Existing foreground, ownership, unique-control and readback checks remain mandatory. No keyboard input is sent by this path. Hosted acceptance remains open. P0-05 and P0-06 remain blocked.

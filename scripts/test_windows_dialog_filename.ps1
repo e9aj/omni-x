@@ -3,6 +3,23 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 . (Join-Path $PSScriptRoot 'windows_profile_export_diagnostic.ps1')
 
+$leaf = [pscustomobject]@{ Id = 3; First = $null; Next = $null }
+$secondNode = [pscustomobject]@{ Id = 2; First = $null; Next = $null }
+$firstNode = [pscustomobject]@{ Id = 1; First = $leaf; Next = $secondNode }
+$root = [pscustomobject]@{ First = $firstNode }
+$firstChild = { param($node) $node.First }
+$nextSibling = { param($node) $node.Next }
+$rawNodes = @(Get-OmnixBoundedRawDescendants $root $firstChild $nextSibling 3)
+if (($rawNodes.Id -join ',') -ne '1,2,3') { throw 'Raw filename tree traversal failed' }
+$limited = $false
+try { [void](Get-OmnixBoundedRawDescendants $root $firstChild $nextSibling 2) } catch { $limited = $true }
+if (-not $limited) { throw 'Incomplete raw filename tree was accepted' }
+$secondNode.Next = $firstNode
+$cycle = $false
+try { [void](Get-OmnixBoundedRawDescendants $root $firstChild $nextSibling 5) } catch { $cycle = $true }
+if (-not $cycle) { throw 'Cyclic raw filename tree was accepted' }
+Write-Host 'Bounded raw filename tree checks passed'
+
 function New-FilenameEdit($id, $enabled = $true, $readOnly = $false, $password = $false, $label = '') {
   $edit = [pscustomobject]@{
     Id = $id; ReadOnly = $readOnly

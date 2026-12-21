@@ -1478,3 +1478,7 @@ The fd5f679 clean checkout passed 560 frontend checks and its production build. 
 Meeting minutes now support search and bounded pages while retaining original review indices and selections. Focused meeting, migration and Workforce tests passed, as did TypeScript. The 30dc53a clean checkout passed 561 frontend checks and its production build.
 
 The hosted LPAC decoder now labels fixed registry activity categories by observed Python image mapping phase. Event order is observational. The local .NET SDK is unavailable, so compilation and the synthetic decoder control require the hosted Windows job.
+
+### 21 December 2026 - Owned dialog raw view inspection
+
+The packaged profile export helper can inspect the bounded raw UI Automation subtree of the exact filename host when the control view exposes no writable field. Selection requires one writable, non-password edit in the dialog process, with the existing foreground and ownership checks retained. Synthetic traversal, limit, cycle and native identity tests passed locally. The actual hosted dialog remains unverified.

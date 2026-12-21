@@ -83,6 +83,25 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
   return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount host-type=$hostType host-value=$hostValue host-edits=$hostEdits host-visible=$hostVisibleEdits host-writable=$hostWritableEdits"
 }
 
+function Get-OmnixBoundedRawDescendants($root, [scriptblock]$firstChild, [scriptblock]$nextSibling, [int]$limit = 128) {
+  # A raw UIA view may expose a filename edit omitted from the control view.
+  # Bound both traversal and sibling walks. An incomplete tree is unusable.
+  $queue = [System.Collections.Generic.Queue[object]]::new()
+  $results = [System.Collections.Generic.List[object]]::new()
+  $queue.Enqueue($root)
+  while ($queue.Count -gt 0) {
+    $node = $queue.Dequeue()
+    $child = & $firstChild $node
+    while ($null -ne $child) {
+      if ($results.Count -ge $limit) { throw 'The owned dialog raw tree exceeds the review limit' }
+      $results.Add($child)
+      $queue.Enqueue($child)
+      $child = & $nextSibling $child
+    }
+  }
+  return $results.ToArray()
+}
+
 function Get-OmnixDialogFilenameControl($dialog) {
   # Explorer-style common dialogs document edt1 (1152) and cmb13 (1148).
   # Some UI Automation providers expose the label on the combo, not its edit.
@@ -123,6 +142,19 @@ function Get-OmnixDialogFilenameControl($dialog) {
       if (Get-WritableFilenameValue $combo $comboType) { $hostCombos += $combo }
     }
     if ($hostCombos.Count -eq 1) { return $hostCombos[0] }
+    # Some shell providers expose the filename host only in the raw view.
+    # Accept a unique writable Edit within that exact host and process only.
+    # A partial traversal, a foreign process or an ambiguous edit fails closed.
+    if ($hostCombos.Count -eq 0 -and $dialog.Current.ProcessId -gt 0 -and
+        $hostElement.Current.ProcessId -eq $dialog.Current.ProcessId) {
+      $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+      $raw = @(Get-OmnixBoundedRawDescendants $hostElement { param($node) $walker.GetFirstChild($node) } { param($node) $walker.GetNextSibling($node) })
+      $rawEdits = @($raw | Where-Object {
+        try { $_.Current.ProcessId -eq $dialog.Current.ProcessId -and (Get-WritableFilenameValue $_ $editType) }
+        catch { $false }
+      })
+      if ($rawEdits.Count -eq 1) { return $rawEdits[0] }
+    }
     throw 'The owned dialog filename host has no unique writable control'
   }
   # Modern Common Item Dialogs may expose ValuePattern on the editable
@@ -219,7 +251,8 @@ function Set-OmnixOwnedDialogFilename([IntPtr]$owner, [IntPtr]$handle, [string]$
     return
   }
   $verified = Get-OmnixDialogFilenameControl $dialog
-  if (($edit.GetRuntimeId() -join ',') -ne ($verified.GetRuntimeId() -join ',')) {
+  if ($dialog.Current.ProcessId -le 0 -or $verified.Current.ProcessId -ne $dialog.Current.ProcessId -or
+      ($edit.GetRuntimeId() -join ',') -ne ($verified.GetRuntimeId() -join ',')) {
     throw 'The owned dialog filename control changed'
   }
   $value = $verified.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)

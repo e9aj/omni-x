@@ -20,7 +20,10 @@ const historyReview = load("screen-text-history-review", { "./screen-text-histor
 const recovered = load("screen-recovered-draft", {
   "./screen-text-checkpoint": checkpoint, "./screen-text-history": history, "./screen-text-history-review": historyReview,
 });
-const chat = load("screen-recovered-chat", { "./screen-recovered-draft": recovered, "./screen-text-checkpoint": checkpoint });
+const binding = load("screen-recovered-chat-binding", { "./screen-text-checkpoint": checkpoint });
+const chat = load("screen-recovered-chat", {
+  "./screen-recovered-draft": recovered, "./screen-recovered-chat-binding": binding,
+});
 const source = { sha256: "a".repeat(64), text: "Public line\npassword=example" };
 let draft = recovered.newRecoveredScreenDraft(source, 1);
 assert.throws(() => chat.prepareRecoveredScreenChat(draft), /private patterns/);

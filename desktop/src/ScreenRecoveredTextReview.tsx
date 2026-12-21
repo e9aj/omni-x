@@ -11,6 +11,7 @@ import ScreenRecoveredCheckpointExport from "./ScreenRecoveredCheckpointExport";
 import ScreenRecoveredBrainSave from "./ScreenRecoveredBrainSave";
 import ScreenRecoveredChatReview from "./ScreenRecoveredChatReview";
 import ScreenLocalCheckpointCompare from "./ScreenLocalCheckpointCompare";
+import ScreenRecoveredPrivacyReview from "./ScreenRecoveredPrivacyReview";
 import type { RecoveredScreenChatReview } from "./screen-recovered-chat";
 
 export default function ScreenRecoveredTextReview({ checkpoint, revision, currentText, disabled, saveDisabled, chatDisabled, onStage, onClear, onSave, onChat }: {
@@ -59,6 +60,8 @@ export default function ScreenRecoveredTextReview({ checkpoint, revision, curren
       onChange={(event) => edit(event.target.value, true)} /></label>
     <ScreenTextExcerpt source={draft.text} disabled={disabled} onApply={(text) => { typing.current = false; edit(text); }} />
     <ScreenSelectiveRedaction source={draft.text} disabled={disabled} onApply={(text) => { typing.current = false; edit(text); }} />
+    <ScreenRecoveredPrivacyReview text={draft.text} revision={revision} checkpointSha256={draft.checkpointSha256}
+      disabled={disabled} onApply={(text) => { typing.current = false; edit(text); }} />
     <ScreenTextHistoryReview history={draft.history} revision={revision} text={draft.text} disabled={disabled} onRestore={restore} />
     {draft.history && <button type="button" disabled={disabled} onClick={() => {
       setDraft({ ...draft, history: null }); setReview(null); setConsent(false); setNotice("Temporary edit history cleared from this view.");

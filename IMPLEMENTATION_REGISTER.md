@@ -1460,3 +1460,9 @@ Native tool results without a name can be deduplicated using an unambiguous prec
 ### 20 December 2026 - Local recovery navigation
 
 Backup diagnosis can revisit earlier pages with a fresh passphrase and the same authenticated snapshot. Studio checkpoint review can restore selected body ranges while preserving the current title and holding the current draft. Focused Node tests and TypeScript passed. No backup or Brain note is changed by review.
+
+### 21 December 2026 - Recovered Screen privacy and Guardian scope review
+
+Recovered Screen text now supports an explicit local pattern check, exact redaction preview and consent before editing the temporary draft. Guardian scope review pages saved activity in groups of 25 and fences stale responses. Neither action executes checks or sends text.
+
+The focused interaction tests and TypeScript production build passed. The recovered Screen preparation is deferred from startup, with a build guard for the static import graph. A local production build measured 701410 entry bytes against 702536 at 474312a. This is a bundle-size measurement and does not establish cold startup latency. The full Python suite passed at 54273d8. Security passed at 474312a, while CI and Windows were still running when reviewed.

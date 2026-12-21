@@ -880,3 +880,9 @@ P0-05 remains high and blocked. The hosted native activation probe returned acce
 ### 20 December 2026 - Exact hosted loader evidence
 
 [daff71b CI](https://github.com/e9aj/omni-x/actions/runs/50692533117) and [Security](https://github.com/e9aj/omni-x/actions/runs/50692533144) passed. [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/50692533165) failed packaged smoke and actual worker gates. Both Python images mapped and unmapped. The trace recorded no denied DLL file request and the side-by-side summary contained no error. The separate narrow worker debugger captured no loader status for either worker. Activation-context denial remains a candidate, not a proven production cause. P0-05 remains high and blocked. Restricted execution stays disabled. The trace window now excludes the protocol suite, which still runs with its original gate.
+
+### 21 December 2026 - Hosted worker and startup evidence
+
+P0-05 remains high and blocked. The [54273d8 Windows run](https://github.com/e9aj/omni-x/actions/runs/50696107432) failed the actual provider and Guardian gates with access denied during Python runtime loading. The native fixture passed its separate boundaries. The manifest-removed diagnostic copy loaded, while the original activation context was denied. The trace did not establish the specific denied resource. Restricted execution remains disabled.
+
+P0-06 remains open. Fresh-profile hosted input samples were 797, 797 and 1157 ms. These do not control OS caches or host load. Deferred Screen preparation reduces the measured entry bundle by 1126 bytes and provides no independent latency proof.

@@ -39,7 +39,7 @@ import { exactScreenNoteReadback, fingerprintScreenNote, isExplicitMissingScreen
 import { moveScreenTextHistory, recordScreenManualTextChange, recordScreenTextChange, type ScreenTextHistory } from "./screen-text-history";
 import { restoreReviewedScreenTextHistory, type ScreenTextHistoryReview } from "./screen-text-history-review";
 import { clearStagedScreenChatBlock, removeScreenChatBlock, screenChatDraftMatchesReview, stageScreenChatBlock } from "./screen-chat-draft";
-import { recoveredScreenChatMatches, stageRecoveredScreenChat, type RecoveredScreenChatBinding, type RecoveredScreenChatReview } from "./screen-recovered-chat";
+import { recoveredScreenChatMatches, stageRecoveredScreenChat, type RecoveredScreenChatBinding, type RecoveredScreenChatReview } from "./screen-recovered-chat-binding";
 import type { SecurityDirectoryReviewComparison, SecurityReviewComparison } from "./security-review-compare";
 import type { SecuritySarifPreview } from "./security-sarif-preview";
 import type { SecurityClosureReview } from "./security-closure-review";

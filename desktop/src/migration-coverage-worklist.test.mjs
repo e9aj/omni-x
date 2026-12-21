@@ -22,6 +22,12 @@ test("worklist includes skipped and truncated rows in source order with no text"
       skipped_rows: [{ index: 1, reason: "invalid_row" }], truncated_rows: [0] }] };
   const report = JSON.parse(migrationCoverageWorklist(input, source));
   assert.deepEqual(report.rows, [{ source_row: 1, issue: "truncated" }, { source_row: 2, issue: "invalid_row" }]);
+  assert.equal(report.issue_filter, "all");
+  const filtered = JSON.parse(migrationCoverageWorklist(input, source, "invalid_row"));
+  assert.equal(filtered.issue_filter, "invalid_row");
+  assert.deepEqual(filtered.rows, [{ source_row: 2, issue: "invalid_row" }]);
+  assert.deepEqual(JSON.parse(migrationCoverageWorklist(input, source, "truncated")).rows, [{ source_row: 1, issue: "truncated" }]);
+  assert.throws(() => migrationCoverageWorklist(input, source, "unknown"));
   assert.throws(() => migrationCoverageWorklist(input, "b".repeat(64)));
   assert.throws(() => migrationCoverageWorklist({ ...input, pages: [{ ...input.pages[0], title: "private" }] }, source));
 });

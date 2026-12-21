@@ -1,3 +1,4 @@
+import WorkforceAgentExperience from "./WorkforceAgentExperience";
 import type { Dispatch, SetStateAction, ReactNode } from "react";
 import type { WorkforceLearning } from "./workforce-learning-types";
 import type { WorkforceProposalHistory } from "./workforce-proposal-history";
@@ -129,19 +130,9 @@ export default function WorkforceLearningDashboard({
     <WorkforceReconsiderationInbox connected={status.connected} onChanged={onRefresh} />
     {workforceLearningStatus && <small role="status">{workforceLearningStatus}</small>}
   </section>
-  {workforceLearning?.agents.length ? <section aria-label="Saved agent experience">
-    <h4>Agent experience by saved revision</h4>
-    <p className="muted">A saved native specialist can prepare an editable skill candidate only when its exact current revision has three consecutive completed attributed tasks and no low owner-rating signal. OMNI-X checks that evidence again when you request a candidate. No skill is created or enabled automatically.</p>
-    {skillCandidateStatus && <p role="status">{skillCandidateStatus}</p>}
-    {workforceLearning.agents.map((agent) => <article className="candidate" key={`${agent.team_id}:${agent.agent_id}:${agent.workforce_revision}`}>
-      <strong>{agent.team_name} · {agent.role} · agent {agent.agent_id.slice(0, 8)}</strong>
-      <textarea className="document-preview" aria-label={`Saved agent experience ${agent.agent_id.slice(0, 8)}`} readOnly value={`${agent.team_name} · ${agent.role} · agent ${agent.agent_id.slice(0, 8)} · revision ${agent.workforce_revision.slice(0, 12)} · ${agent.observed_tasks} observed task${agent.observed_tasks === 1 ? "" : "s"}`} />
-      <span>Team revision {agent.workforce_revision.slice(0, 12)} · {agent.observed_tasks} observed · {agent.completed} completed · {agent.failed} failed · {agent.cancelled} cancelled</span>
-      <span>{agent.average_attempts == null ? "Attempt count unavailable" : `${agent.average_attempts} average provider attempts per observed task`} · {agent.average_duration_seconds == null ? "Duration unavailable" : `${agent.average_duration_seconds} s average across ${agent.duration_samples} timed task${agent.duration_samples === 1 ? "" : "s"}`}</span>
-      <span>{agent.average_user_rating == null ? "No user rating" : `${agent.average_user_rating}/5 across ${agent.rating_count} reviewed task${agent.rating_count === 1 ? "" : "s"}`} · {agent.provider_reported_token_samples ? `${agent.provider_reported_tokens.toLocaleString()} provider-reported tokens across ${agent.provider_reported_token_samples} records · ${agent.average_provider_reported_tokens?.toLocaleString()} average per usage record` : "No provider-reported token usage"}</span>
-      <button type="button" disabled={!status.connected || skillCandidateBusy} aria-label={`Review skill candidate from ${agent.role} at revision ${agent.workforce_revision.slice(0, 12)}`} onClick={() => void stageWorkforceSkillCandidate(agent)}>{skillCandidateBusy ? "Checking evidence…" : "Review skill candidate"}</button>
-    </article>)}
-  </section> : null}
+  {workforceLearning?.agents.length ? <WorkforceAgentExperience agents={workforceLearning.agents}
+    connected={status.connected} busy={skillCandidateBusy} notice={skillCandidateStatus}
+    onReview={stageWorkforceSkillCandidate} /> : null}
   {workforceLearning?.limitations.map((item) => <small className="muted" key={item}>{item}</small>)}
   <p className="muted">Provider-reported tokens are available only when a provider returns usage; these counts do not show cost or establish equal task complexity. Task ratings and written feedback are reviewed in Brain. Proposals never change team instructions automatically.</p>
 </section>);

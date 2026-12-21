@@ -1466,3 +1466,9 @@ Backup diagnosis can revisit earlier pages with a fresh passphrase and the same 
 Recovered Screen text now supports an explicit local pattern check, exact redaction preview and consent before editing the temporary draft. Guardian scope review pages saved activity in groups of 25 and fences stale responses. Neither action executes checks or sends text.
 
 The focused interaction tests and TypeScript production build passed. The recovered Screen preparation is deferred from startup, with a build guard for the static import graph. A local production build measured 701410 entry bytes against 702536 at 474312a. This is a bundle-size measurement and does not establish cold startup latency. The full Python suite passed at 54273d8. Security passed at 474312a, while CI and Windows were still running when reviewed.
+
+### 21 December 2026 - Saved evidence and migration worklists
+
+Workforce saved-agent evidence can be searched and reviewed in bounded pages. AI Migration worklists can be filtered by a fixed issue category or truncated conversations, with exact preview and fresh coverage verification before export. Both preserve existing approval requirements.
+
+The fd5f679 clean checkout passed 560 frontend checks and its production build. Focused tests and TypeScript passed for the new journeys. The [fd5f679 Security run](https://github.com/e9aj/omni-x/actions/runs/50698430868) passed. The current hosted Windows results remain pending.

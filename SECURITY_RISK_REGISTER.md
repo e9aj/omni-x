@@ -886,3 +886,9 @@ P0-05 remains high and blocked. The hosted native activation probe returned acce
 P0-05 remains high and blocked. The [54273d8 Windows run](https://github.com/e9aj/omni-x/actions/runs/50696107432) failed the actual provider and Guardian gates with access denied during Python runtime loading. The native fixture passed its separate boundaries. The manifest-removed diagnostic copy loaded, while the original activation context was denied. The trace did not establish the specific denied resource. Restricted execution remains disabled.
 
 P0-06 remains open. Fresh-profile hosted input samples were 797, 797 and 1157 ms. These do not control OS caches or host load. Deferred Screen preparation reduces the measured entry bundle by 1126 bytes and provides no independent latency proof.
+
+### 21 December 2026 - Registry activity diagnostic
+
+P0-05 remains high and blocked. The [474312a Windows run](https://github.com/e9aj/omni-x/actions/runs/50696851241) passed the separate native fixture and many packaged journeys, but failed the actual worker gates and the profile export filename verification. Python activation-context creation returned access denied. The specific denied resource remains unknown.
+
+The hosted trace decoder now counts fixed registry categories for successful and failed worker operations without retaining keys. A synthetic redaction control covers the added categories. The next hosted narrow-worker trace is diagnostic only. Restricted execution remains disabled. P0-06 remains open because OS-cold performance has not been established.

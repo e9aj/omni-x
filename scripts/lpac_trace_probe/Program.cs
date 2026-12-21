@@ -15,6 +15,7 @@ internal static class Program
         private readonly Dictionary<ulong, (string Label, bool IsDllCandidate, string Origin, string Operation, int Pid)> pending = new();
         private readonly Dictionary<string, int> failures = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> registryStatuses = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> registryActivity = new(StringComparer.Ordinal);
         public int TotalCreates { get; private set; }
         public int TotalCompletions { get; private set; }
         public int UnknownPidCreates { get; private set; }
@@ -46,6 +47,8 @@ internal static class Program
         public int MatchedStatuses { get; private set; }
         public int WorkerOtherFileOperations { get; private set; }
         public int MatchedOtherFileOperations { get; private set; }
+        public int RegistryActivityCount => registryActivity.Count;
+        public int RegistryFailureCount => registryStatuses.Count;
 
         public void Create(int pid, ulong irp, string? path)
         {
@@ -154,7 +157,6 @@ internal static class Program
             if (pid < 0) UnknownPidRegistryEvents++;
             if (!workerPids.Contains(pid)) return;
             WorkerRegistryEvents++;
-            if (status == 0) return;
             // The registry key is never printed, stored or hashed. Categories
             // are fixed OS/runtime labels; everything else stays 'other'.
             var category = keyName switch
@@ -162,12 +164,15 @@ internal static class Program
                 null => "unavailable",
                 string key when key.Contains(@"\KnownDlls", StringComparison.OrdinalIgnoreCase) => "KnownDlls",
                 string key when key.Contains(@"\SideBySide", StringComparison.OrdinalIgnoreCase) => "SideBySide",
+                string key when key.Contains(@"\Components", StringComparison.OrdinalIgnoreCase) => "Components",
                 string key when key.Contains(@"\PythonCore", StringComparison.OrdinalIgnoreCase) => "PythonCore",
                 string key when key.Contains(@"\Image File Execution Options", StringComparison.OrdinalIgnoreCase) => "ImageFileExecutionOptions",
                 string key when key.Contains(@"\AppCompatFlags", StringComparison.OrdinalIgnoreCase) => "AppCompatFlags",
                 _ => "other",
             };
             var label = $"operation={operation} category={category} status=0x{unchecked((uint)status):x8}";
+            registryActivity[label] = registryActivity.GetValueOrDefault(label) + 1;
+            if (status == 0) return;
             registryStatuses[label] = registryStatuses.GetValueOrDefault(label) + 1;
             LoaderContext(pid, $"registry:{category}:0x{unchecked((uint)status):x8}");
         }
@@ -216,6 +221,8 @@ internal static class Program
                 Console.WriteLine($"LPAC TraceEvent runtime image sequence: worker_index={Array.IndexOf(workerPids.Order().ToArray(), pid)} events={string.Join(',', events)} capped={cappedImageTransitions.Contains(pid).ToString().ToLowerInvariant()}");
             foreach (var status in registryStatuses.OrderByDescending(item => item.Value).Take(20))
                 Console.WriteLine($"LPAC TraceEvent registry status: {status.Key} count={status.Value}");
+            foreach (var activity in registryActivity.OrderByDescending(item => item.Value).Take(30))
+                Console.WriteLine($"LPAC TraceEvent registry activity: {activity.Key} count={activity.Value}");
             Console.WriteLine("Unmatched or missing events do not establish a sufficient LPAC capability or a loader cause.");
         }
     }
@@ -241,6 +248,8 @@ internal static class Program
             fixture.OtherFileOperation(4, 16, @"C:\private\should-not-appear.dll", "read");
             fixture.End(16, unchecked((int)0xC0000022U));
             fixture.Registry(4242, "Open", unchecked((int)0xC0000022U), @"\REGISTRY\USER\private-owner-key");
+            fixture.Registry(4242, "Query", 0, @"\REGISTRY\MACHINE\Software\Microsoft\SideBySide\private-owner-key");
+            fixture.Registry(4, "Query", 0, @"\REGISTRY\MACHINE\Software\Microsoft\Components\should-not-appear");
             fixture.Image(4242, @"C:\private\python313.dll");
             fixture.OtherFileOperation(4242, 17, @"C:\private\owner-secret.dll", "read");
             fixture.End(17, unchecked((int)0xC0000022U));
@@ -248,6 +257,7 @@ internal static class Program
             fixture.Image(4242, @"C:\private\python313.dll", unloading: true);
             if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3
                 || fixture.WorkerOtherFileOperations != 3 || fixture.MatchedOtherFileOperations != 3
+                || fixture.RegistryActivityCount != 2 || fixture.RegistryFailureCount != 1
                 || !fixture.PythonContext(4242).SequenceEqual(new[] {
                     "python_image_mapped", "file:read:other:other:0xc0000022", "python_image_unmapped" }))
                 return 2;

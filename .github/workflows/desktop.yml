@@ -1627,7 +1627,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($selfTest -join "`n") -notmatch 'python313\.dll status=0xc0000022 origin=other' -or ($selfTest -join "`n") -notmatch 'extension=\.manifest status=0xc0000022 origin=worker_profile' -or ($selfTest -join "`n") -notmatch 'extension=\.local status=0xc000003a origin=worker_profile' -or ($selfTest -join "`n") -notmatch 'operation=query_info extension_class=image status=0xc0000022 origin=other' -or ($selfTest -join "`n") -notmatch 'operation=dir_enum extension_class=other status=0xc000003a origin=other' -or ($selfTest -join "`n") -notmatch 'runtime image sequence: worker_index=0 events=load:python313\.dll,unload:python313\.dll capped=false' -or ($selfTest -join "`n") -match 'private|should-not-appear|owner-secret') {
               throw 'LPAC TraceEvent synthetic correlation or redaction check failed'
           }
-          if (($selfTest -join "`n") -notmatch 'registry activity: operation=Query category=SideBySide status=0x00000000 count=1') {
+          if (($selfTest -join "`n") -notmatch 'registry activity: phase=before_python operation=Query category=SideBySide status=0x00000000 count=1' -or
+              ($selfTest -join "`n") -notmatch 'registry activity: phase=python_mapped operation=Query category=Components status=0x00000000 count=1') {
             throw 'LPAC TraceEvent synthetic registry activity check failed'
           }
           Write-Host 'LPAC TraceEvent synthetic correlation and redaction passed'

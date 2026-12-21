@@ -892,3 +892,7 @@ P0-06 remains open. Fresh-profile hosted input samples were 797, 797 and 1157 ms
 P0-05 remains high and blocked. The [474312a Windows run](https://github.com/e9aj/omni-x/actions/runs/50696851241) passed the separate native fixture and many packaged journeys, but failed the actual worker gates and the profile export filename verification. Python activation-context creation returned access denied. The specific denied resource remains unknown.
 
 The hosted trace decoder now counts fixed registry categories for successful and failed worker operations without retaining keys. A synthetic redaction control covers the added categories. The next hosted narrow-worker trace is diagnostic only. Restricted execution remains disabled. P0-06 remains open because OS-cold performance has not been established.
+
+### 21 December 2026 - Registry phase interpretation
+
+Registry activity is grouped into before, during and after observed Python image mapping. No registry key or raw event content is emitted. Event ordering does not establish causation. The hosted Windows compiler and synthetic control remain required. P0-05 and P0-06 remain open, with restricted execution disabled.

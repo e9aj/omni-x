@@ -1472,3 +1472,9 @@ The focused interaction tests and TypeScript production build passed. The recove
 Workforce saved-agent evidence can be searched and reviewed in bounded pages. AI Migration worklists can be filtered by a fixed issue category or truncated conversations, with exact preview and fresh coverage verification before export. Both preserve existing approval requirements.
 
 The fd5f679 clean checkout passed 560 frontend checks and its production build. Focused tests and TypeScript passed for the new journeys. The [fd5f679 Security run](https://github.com/e9aj/omni-x/actions/runs/50698430868) passed. The current hosted Windows results remain pending.
+
+### 21 December 2026 - Meeting review and loader phase evidence
+
+Meeting minutes now support search and bounded pages while retaining original review indices and selections. Focused meeting, migration and Workforce tests passed, as did TypeScript. The 30dc53a clean checkout passed 561 frontend checks and its production build.
+
+The hosted LPAC decoder now labels fixed registry activity categories by observed Python image mapping phase. Event order is observational. The local .NET SDK is unavailable, so compilation and the synthetic decoder control require the hosted Windows job.

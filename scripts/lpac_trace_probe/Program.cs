@@ -171,7 +171,12 @@ internal static class Program
                 _ => "other",
             };
             var label = $"operation={operation} category={category} status=0x{unchecked((uint)status):x8}";
-            registryActivity[label] = registryActivity.GetValueOrDefault(label) + 1;
+            // Event order is observational. The mapping interval can distinguish
+            // early process activity from activity near the Python image load.
+            var phase = activePythonMappings.Contains(pid) ? "python_mapped"
+                : pythonLoadContext.ContainsKey(pid) ? "after_python" : "before_python";
+            var activity = $"phase={phase} {label}";
+            registryActivity[activity] = registryActivity.GetValueOrDefault(activity) + 1;
             if (status == 0) return;
             registryStatuses[label] = registryStatuses.GetValueOrDefault(label) + 1;
             LoaderContext(pid, $"registry:{category}:0x{unchecked((uint)status):x8}");
@@ -251,13 +256,14 @@ internal static class Program
             fixture.Registry(4242, "Query", 0, @"\REGISTRY\MACHINE\Software\Microsoft\SideBySide\private-owner-key");
             fixture.Registry(4, "Query", 0, @"\REGISTRY\MACHINE\Software\Microsoft\Components\should-not-appear");
             fixture.Image(4242, @"C:\private\python313.dll");
+            fixture.Registry(4242, "Query", 0, @"\REGISTRY\MACHINE\Software\Microsoft\Components\private-owner-key");
             fixture.OtherFileOperation(4242, 17, @"C:\private\owner-secret.dll", "read");
             fixture.End(17, unchecked((int)0xC0000022U));
             fixture.Image(4242, @"C:\private\owner-secret.dll");
             fixture.Image(4242, @"C:\private\python313.dll", unloading: true);
             if (fixture.WorkerCreates != 3 || fixture.CandidateCreates != 1 || fixture.MatchedCompletions != 3
                 || fixture.WorkerOtherFileOperations != 3 || fixture.MatchedOtherFileOperations != 3
-                || fixture.RegistryActivityCount != 2 || fixture.RegistryFailureCount != 1
+                || fixture.RegistryActivityCount != 3 || fixture.RegistryFailureCount != 1
                 || !fixture.PythonContext(4242).SequenceEqual(new[] {
                     "python_image_mapped", "file:read:other:other:0xc0000022", "python_image_unmapped" }))
                 return 2;

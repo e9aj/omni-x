@@ -3,6 +3,7 @@ import { extractMeetingMinutes, previewMeetingMinutesReconciliation, renderRevie
 import { MeetingFollowUpReview } from "./MeetingFollowUpReview";
 import { MeetingMinutesBrainRestore } from "./MeetingMinutesBrainRestore";
 import { MeetingMinutesFileReview } from "./MeetingMinutesFileReview";
+import { meetingMinutePage } from "./meeting-minute-page";
 
 export function MeetingMinutesReview({ transcript, onStage }: { transcript: string; onStage: (draft: string, title: string) => boolean }) {
   const [title, setTitle] = useState("Meeting minutes");
@@ -11,6 +12,9 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
   const [omitted, setOmitted] = useState(0);
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<string>();
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const visible = meetingMinutePage(items, query, page);
   const [reconciliation, setReconciliation] = useState<{
     previous: string; current: string; result: ReturnType<typeof previewMeetingMinutesReconciliation>;
   }>();
@@ -19,6 +23,7 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     try {
       const result = extractMeetingMinutes(transcript);
       setSource(transcript); setItems(result.items); setOmitted(result.omitted); setPreview(undefined); setReconciliation(undefined);
+      setQuery(""); setPage(0);
       setNotice(result.items.length ? "Review the explicit lines. Only checked items enter the draft." : "No supported labelled lines were found.");
     } catch { setNotice("The transcript exceeds the local review limit."); }
   }
@@ -47,6 +52,7 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     if (source && !window.confirm("Replace the current unsaved minutes review with the saved snapshot? Existing Brain notes remain unchanged.")) return false;
     setTitle(title); setSource(transcript); setItems(restored.map((item) => ({ ...item, reviewed: false })));
     setOmitted(0); setPreview(undefined); setReconciliation(undefined);
+    setQuery(""); setPage(0);
     setNotice("Saved minutes restored. Check each item against the current transcript before including it.");
     return true;
   }
@@ -82,12 +88,19 @@ export function MeetingMinutesReview({ transcript, onStage }: { transcript: stri
     {omitted > 0 && <p role="alert">{omitted} items exceeded the local limits.</p>}
     {items.length > 0 && <>
       <label>Minutes title<input value={title} maxLength={100} onChange={(event) => { setTitle(event.target.value); setPreview(undefined); }} /></label>
-      {items.map((item, index) => <article className="candidate" key={item.line}>
+      <label>Search minutes items<input value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
+      <p role="status">{visible.total} matching items. Reviewed items on every page remain in the minutes preview.</p>
+      {visible.rows.map(({ item, index }) => <article className="candidate" key={item.line}>
         <strong>{item.kind} · transcript line {item.line}</strong><p>Source: <q>{item.source}</q></p>
         <label>Reviewed text<input maxLength={500} value={item.text} disabled={!current} onChange={(event) => update(index, { text: event.target.value, reviewed: false })} /></label>
         <label className="checkbox-row"><input type="checkbox" checked={item.reviewed} disabled={!current || !item.text.trim()}
           onChange={(event) => update(index, { reviewed: event.target.checked })} /> Include this reviewed item</label>
       </article>)}
+      {visible.pages > 1 && <nav aria-label="Meeting minutes pages">
+        <button type="button" disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>Previous page</button>
+        <span> Page {visible.page + 1} of {visible.pages} </span>
+        <button type="button" disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>Next page</button>
+      </nav>}
       <button type="button" disabled={!current || !items.some((item) => item.reviewed)} onClick={prepare}>Preview reviewed minutes</button>
       {preview && current && <><label>Exact unsaved minutes draft<textarea className="document-preview" readOnly rows={12} value={preview} /></label>
         <button type="button" onClick={stage}>Stage minutes in Studio</button></>}

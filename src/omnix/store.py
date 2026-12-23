@@ -3938,7 +3938,16 @@ class Store:
             for row in rows:
                 try:
                     policy = json.loads(row['policy_json'] or '{}')
-                    if not isinstance(policy, dict) or (policy.get('request_budget_id') and (row['state'] == 'running' or row['parent_job_id'])):
+                    # A damaged Goal binding must never fall through to the
+                    # generic restart path, which can requeue running jobs.
+                    goal_binding = isinstance(policy, dict) and (
+                        'goal_id' in policy or 'goal_step_id' in policy)
+                    invalid_goal = goal_binding and (
+                        not isinstance(policy.get('goal_id'), str) or not policy['goal_id']
+                        or not isinstance(policy.get('goal_step_id'), str) or not policy['goal_step_id']
+                        or policy.get('request_budget_id') != policy['goal_id'])
+                    if (not isinstance(policy, dict) or invalid_goal or
+                            (policy.get('request_budget_id') and (row['state'] == 'running' or row['parent_job_id']))):
                         budgeted.append(row['id'])
                 except (TypeError, ValueError):
                     budgeted.append(row['id'])  # malformed policy fails closed

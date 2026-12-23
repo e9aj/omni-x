@@ -53,6 +53,8 @@ def _review_locked(manager, store, name):
         contents[skill] = snapshot["content"]
     if not records[name].enabled:
         raise ValueError("The recorded revision must currently be enabled.")
+    if records[source].enabled:
+        raise PermissionError("The retained parent is already enabled. Review the active skills before rollback.")
     review = {"revision_name": name, "revision_sha256": detail["revision_sha256"], "source_name": source,
               "source_sha256": detail["source_sha256"], "source_enabled": records[source].enabled,
               "lineage_event_id": rows[0]["id"]}

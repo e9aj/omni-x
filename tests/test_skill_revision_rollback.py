@@ -86,3 +86,17 @@ def test_rollback_requires_unique_recorded_lineage(versions):
     store.record_skill_event("notes-v2", "revision-staged", revision_detail("notes-v1", source, child))
     with pytest.raises(ValueError, match="unambiguous"):
         skill_rollback_review(manager, store, "notes-v2")
+
+
+def test_rollback_rejects_parent_enabled_during_approval(versions):
+    manager, store, source, child = versions
+    digest = skill_rollback_review(manager, store, "notes-v2")["review"]["review_sha256"]
+
+    def enable_parent(_):
+        manager.set_enabled("notes-v1", True, source)
+        return True
+
+    with pytest.raises(PermissionError, match="already enabled"):
+        rollback_skill_revision(manager, store, "notes-v2", digest, True, enable_parent)
+    assert {s.name for s in manager.active()} == {"notes-v1", "notes-v2"}
+    assert not any(e["event"] == "revision-rolled-back" for e in store.skill_events("notes-v2"))

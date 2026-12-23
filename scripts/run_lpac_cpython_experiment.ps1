@@ -11,16 +11,17 @@ function Invoke-CheckedCommand {
 }
 function Invoke-ExperimentalBuild {
     param([string]$Stage, [string[]]$Arguments)
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -ne '1' -and $env:OMNIX_LPAC_NO_DLL_MANIFEST -ne '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -ne '1' -and $env:OMNIX_LPAC_NO_DLL_MANIFEST -ne '1' -and
+        $env:OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT -ne '1') {
         Invoke-CheckedCommand $msbuild $Arguments
         return
     }
     & $msbuild @Arguments *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "Experimental manifest ID 3 build: stage=$Stage result=failed"
+        Write-Host "Experimental manifest build: stage=$Stage result=failed"
         throw 'Disposable source build failed.'
     }
-    Write-Host "Experimental manifest ID 3 build: stage=$Stage result=passed"
+    Write-Host "Experimental manifest build: stage=$Stage result=passed"
 }
 $version = & python -c 'import sys,struct; print(".".join(map(str,sys.version_info[:3])),struct.calcsize("P"))'
 if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne '3.13.17 8') {
@@ -60,7 +61,8 @@ try {
     }
     Get-PinnedSource $source 'https://github.com/python/cpython.git' '64e080d38154391ff2d2caa1161c298bb7cd8f30'
     Get-PinnedSource $zlib 'https://github.com/python/cpython-source-deps.git' '4dc98e1909830e2bdc2a9cc2236e3c5d5037335b'
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1' -or
+        $env:OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT -eq '1') {
         $libffi = Join-Path $source 'externals\libffi-3.4.4'
         Get-PinnedSource $libffi 'https://github.com/python/cpython-bin-deps.git' '94cb9a1c7feb608adf2b9f8fe2dbd6925ffbf90d'
     }
@@ -83,12 +85,13 @@ try {
     if (-not (Test-Path -LiteralPath $core -PathType Leaf) -or
         -not (Test-Path -LiteralPath $socket -PathType Leaf)) { throw 'Experimental runtime was not built.' }
     $bundle = (Resolve-Path -LiteralPath 'dist/omnix-backend').Path
-    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
+    if ($env:OMNIX_LPAC_MANIFEST_ID3 -eq '1' -or $env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1' -or
+        $env:OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT -eq '1') {
         $ctypesProject = Join-Path $source 'PCbuild\_ctypes.vcxproj'
         Invoke-ExperimentalBuild 'ctypes' (@($ctypesProject) + $common + @('/p:BuildProjectReferences=false'))
         $ctypes = Join-Path $out 'amd64\_ctypes.pyd'
         if (-not (Test-Path -LiteralPath $ctypes -PathType Leaf)) { throw 'Experimental ctypes extension was not built.' }
-        if ($env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1') {
+        if ($env:OMNIX_LPAC_NO_DLL_MANIFEST -eq '1' -or $env:OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT -eq '1') {
             # Build the probe entry point separately. It is never used in the
             # product package and runs only against fixed synthetic fixtures.
             $toolVersion = & $python -c 'import importlib.metadata; print(importlib.metadata.version("PyInstaller"))'
@@ -105,9 +108,13 @@ try {
                 $env:PYINSTALLER_CONFIG_DIR = $previousCache
             }
             $boundaryBundle = Join-Path $boundaryRoot 'dist\omnix-backend'
-            Invoke-CheckedCommand $python @('scripts/check_lpac_no_dll_manifest.py', '--bundle', $bundle, '--core', $core,
+            $comparison = @('scripts/check_lpac_no_dll_manifest.py', '--bundle', $bundle, '--core', $core,
                 '--socket', $socket, '--ctypes', $ctypes, '--boundary-bundle', $boundaryBundle,
                 '--destination', (Join-Path $work 'experimental-bundle'))
+            if ($env:OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT -eq '1') {
+                $comparison += @('--manifest', (Join-Path $source 'PC\python.manifest'))
+            }
+            Invoke-CheckedCommand $python $comparison
         } else {
             Invoke-CheckedCommand $python @('scripts/check_lpac_manifest_id3.py', '--bundle', $bundle, '--core', $core,
                 '--socket', $socket, '--ctypes', $ctypes, '--manifest', (Join-Path $source 'PC\python.manifest'),

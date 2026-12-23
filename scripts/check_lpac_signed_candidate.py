@@ -65,7 +65,8 @@ def check_signed_candidate(bundle: Path) -> bool:
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"
-            or os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") != "1"):
+            or (os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") == "1") == (
+                os.environ.get("OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT") == "1")):
         raise RuntimeError("hosted source experiment required")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if (bundle.resolve(strict=True) != bundle or not bundle.is_relative_to(root)

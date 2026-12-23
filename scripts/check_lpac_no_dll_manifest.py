@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 
 try:
     from .check_lpac_credential_manager import check_credential_manager_candidate
@@ -23,8 +22,7 @@ try:
     from .cleanup_lpac_cpython_experiment import _checked
     from .run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
     from .run_lpac_minimal_worker_probe import check_candidate
-    from .verify_packaged_isolated_worker import verify_archive
-    from .lpac_loader_images import _manifest_payload
+    from .verify_packaged_isolated_worker import verify_archive, _REQUIRED, _FORBIDDEN
 except ImportError:
     from check_lpac_credential_manager import check_credential_manager_candidate
     from check_lpac_experimental_core import digest, host_load_control
@@ -36,13 +34,30 @@ except ImportError:
     from cleanup_lpac_cpython_experiment import _checked
     from run_lpac_socket_dependencies import copy_bundle, check_host_and_protected_workers
     from run_lpac_minimal_worker_probe import check_candidate
-    from verify_packaged_isolated_worker import verify_archive
-    from lpac_loader_images import _manifest_payload
+    from verify_packaged_isolated_worker import verify_archive, _REQUIRED, _FORBIDDEN
 
 
 _STAGES = frozenset({"copy_backend", "copy_isolated", "copy_boundary", "replace_backend",
                      "replace_isolated", "replace_boundary", "verify_backend", "verify_isolated",
                      "verify_boundary", "verify_archive", "host_control"})
+
+
+def verify_instrumented_archive(executable: Path, reader_factory=None) -> None:
+    """Check the separate CI probe, which deliberately imports socket for OS denial tests.
+
+    Product archives still require the stricter verify_archive policy.
+    """
+    if reader_factory is None:
+        from PyInstaller.archive.readers import CArchiveReader
+        reader_factory = CArchiveReader
+    reader = reader_factory(str(executable))
+    archives = [name for name, entry in reader.toc.items() if len(entry) == 5 and entry[4] == "z"]
+    if "pyi_rth_multiprocessing" in reader.toc or len(archives) != 1:
+        raise ValueError("invalid instrumented archive")
+    modules = reader.open_embedded_archive(archives[0]).toc
+    if (not (_REQUIRED | {"lpac_worker_boundary_probe"}).issubset(modules)
+            or (_FORBIDDEN - {"socket", "_socket"}).intersection(modules)):
+        raise ValueError("unexpected instrumented module graph")
 
 
 def run_stage(stage, operation):
@@ -79,8 +94,8 @@ REQUIRED = {
 }
 
 
-def validate_image(path: Path, name: str, manifest: Path | None = None) -> None:
-    """Require the expected x64 DLL and exact selected manifest policy."""
+def validate_image(path: Path, name: str) -> None:
+    """Require a bounded x64 DLL with the expected entry points and no manifest."""
     if name not in REQUIRED:
         raise ValueError("unexpected image")
     _checked(path)
@@ -88,24 +103,14 @@ def validate_image(path: Path, name: str, manifest: Path | None = None) -> None:
         raise ValueError("invalid image size")
     image = inspect_python_pe(path, include_exports=True)
     if (image["machine"] != 0x8664 or not image["pe32_plus"] or not image["dll"]
-            or not REQUIRED[name].issubset(image["exports"]) or image["embedded_manifest_present"] != bool(manifest)
+            or not REQUIRED[name].issubset(image["exports"]) or image["embedded_manifest_present"]
             or image["external_manifest_present"]):
         raise ValueError("source-built image is unverified")
-    if manifest is not None:
-        _checked(manifest)
-        if not 1 <= manifest.stat().st_size <= 65536:
-            raise ValueError("invalid source manifest")
-        def canonical(data: bytes) -> str:
-            if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-                raise ValueError("invalid source manifest")
-            return ET.canonicalize(data.decode("utf-8-sig"), strip_text=True, rewrite_prefixes=True)
-        if canonical(_manifest_payload(path.read_bytes())[1]) != canonical(manifest.read_bytes()):
-            raise ValueError("source-built manifest differs from the reviewed source")
 
 
-def replace_copy(bundle: Path, original: Path, built: Path, name: str, manifest: Path | None = None) -> None:
+def replace_copy(bundle: Path, original: Path, built: Path, name: str) -> None:
     """Replace only a verified file in the disposable copy, preserving the original."""
-    validate_image(built, name, manifest)
+    validate_image(built, name)
     target = bundle / "_internal" / name
     for path in (bundle, target.parent, target, original, built):
         _checked(path)
@@ -127,23 +132,21 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("bundle", "core", "socket", "ctypes", "destination", "boundary-bundle"):
         parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--manifest", type=Path)
     args = parser.parse_args()
     if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("OMNIX_LPAC_CPYTHON_EXPERIMENT") != "1"
-            or (os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") == "1") == (os.environ.get("OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT") == "1")
-            or bool(args.manifest) != (os.environ.get("OMNIX_LPAC_COMMON_CONTROLS_EXPERIMENT") == "1")
+            or os.environ.get("OMNIX_LPAC_NO_DLL_MANIFEST") != "1"
             or os.environ.get("OMNIX_LPAC_MANIFEST_ID3") == "1"):
         raise SystemExit("hosted no-manifest experiment required")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    for path in (args.core, args.socket, args.ctypes, args.destination, args.boundary_bundle, *([args.manifest] if args.manifest else [])):
+    for path in (args.core, args.socket, args.ctypes, args.destination, args.boundary_bundle):
         if not path.resolve().is_relative_to(temp) or path.resolve() == temp:
             raise SystemExit("experiment files must be inside runner temporary storage")
     images = (("python313.dll", args.core), ("_socket.pyd", args.socket), ("_ctypes.pyd", args.ctypes))
     for name, path in images:
-        validate_image(path, name, args.manifest)
-    print("Experimental DLL images: resources and exports verified")
+        validate_image(path, name)
+    print("Experimental no-DLL-manifest images: resources and exports verified")
     isolated = Path("desktop/src-tauri/binaries/isolated-worker").absolute()
     copies = ((args.bundle, args.destination, "omnix-backend.exe"),
               (isolated, args.destination.with_name("isolated-worker"), "omnix-isolated-worker.exe"))
@@ -158,7 +161,7 @@ def main() -> None:
                 if (destination / "_internal" / name).exists():
                     raise ValueError("unexpected diagnostic extension")
                 continue
-            run_stage("replace_" + kind, lambda: replace_copy(destination, original / "_internal" / name, built, name, args.manifest))
+            run_stage("replace_" + kind, lambda: replace_copy(destination, original / "_internal" / name, built, name))
         if digest(destination / executable) != digest(original / executable):
             raise ValueError("executable manifest or image changed")
         selected = tuple((name, built) for name, built in images
@@ -167,13 +170,13 @@ def main() -> None:
     # The separately built probe is never part of the product image. Its only
     # purpose is to exercise the narrow worker imports and fixed synthetic
     # operations under the same LPAC policy.
-    run_stage("verify_archive", lambda: verify_archive(args.boundary_bundle / "omnix-backend.exe"))
+    run_stage("verify_archive", lambda: verify_instrumented_archive(args.boundary_bundle / "omnix-backend.exe"))
     boundary = args.destination.with_name("boundary-worker")
     run_stage("copy_boundary", lambda: copy_bundle(args.boundary_bundle.absolute(), boundary.absolute()))
     for name, built in images:
-        run_stage("replace_boundary", lambda: replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name, args.manifest))
+        run_stage("replace_boundary", lambda: replace_copy(boundary, args.boundary_bundle / "_internal" / name, built, name))
     run_stage("verify_boundary", lambda: verify_copy_identity(args.boundary_bundle, boundary, images))
-    run_stage("verify_archive", lambda: verify_archive(boundary / "omnix-backend.exe"))
+    run_stage("verify_archive", lambda: verify_instrumented_archive(boundary / "omnix-backend.exe"))
     print("Candidate runtime bundle identities: verified")
     isolated_copy = copies[1][1]
     run_stage("verify_archive", lambda: verify_archive(isolated_copy / "omnix-isolated-worker.exe"))

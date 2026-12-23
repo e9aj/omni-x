@@ -900,3 +900,9 @@ Registry activity is grouped into before, during and after observed Python image
 ### 21 December 2026 - Profile export verification
 
 The [474312a Windows run](https://github.com/e9aj/omni-x/actions/runs/50696851241) failed filename verification after the shell exposed a pane without a writable control in the queried view. Raw-view discovery is now bounded to the exact host and process. Existing foreground, ownership, unique-control and readback checks remain mandatory. No keyboard input is sent by this path. Hosted acceptance remains open. P0-05 and P0-06 remain blocked.
+
+### 23 December 2026 - LPAC and startup remain open
+
+P0-05 remains high and blocked. The hosted native fixture passed its separate boundaries, but the actual workers failed. The full diagnostic found access denied even after removing Common Controls alone, and a minimal external activation context also failed inside LPAC. No system ACL, runtime signature requirement, product pin or execution gate was relaxed. The source-built no-manifest experiment remains unverified for the actual workers and cannot authorise production deployment. A trusted signing identity and independently proven boundaries are still required.
+
+P0-06 remains open. Fresh WebView profile measurements do not establish OS-cold startup. The [Windows run](https://github.com/e9aj/omni-x/actions/runs/50699912494) also failed the native profile export filename check. The new review filters and comparisons operate on local saved metadata or temporary text and do not grant execution authority.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { filterRecoveryTasks, type RecoveryTaskState } from "./goal-recovery-task-filter";
 
 type Field = "prompt" | "result" | "error";
 type Task = { id: string; parent_id: string | null; state: string; fields: Record<Field, "available" | "empty" | "withheld"> };
@@ -16,17 +17,24 @@ export default function GoalRecoveryInspection({ goalId, proposalSha256, disable
   const [page, setPage] = useState<Page>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [taskState, setTaskState] = useState<"all" | RecoveryTaskState>("all");
+  const [query, setQuery] = useState("");
+  const [rootsOnly, setRootsOnly] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
+  const matching = filterRecoveryTasks(inspection?.tasks ?? [], taskState, query, rootsOnly);
+  const visible = matching.slice(pageIndex * 20, pageIndex * 20 + 20);
   const generation = useRef(0);
   useEffect(() => {
     ++generation.current;
     setInspection(undefined); setPage(undefined); setBusy(false); setNotice("");
+    setTaskState("all"); setQuery(""); setRootsOnly(false); setPageIndex(0);
     return () => { ++generation.current; };
   }, [goalId, proposalSha256, disabled]);
 
   async function list() {
     if (disabled || busy) return;
     const ticket = ++generation.current;
-    setBusy(true); setInspection(undefined); setPage(undefined); setNotice("");
+    setBusy(true); setInspection(undefined); setPage(undefined); setNotice(""); setPageIndex(0);
     try {
       const result = await invoke<Inspection>("backend_goal_recovery_inspection", { requestBody: {
         action: "list", goal_id: goalId, proposal_sha256: proposalSha256,
@@ -70,7 +78,18 @@ export default function GoalRecoveryInspection({ goalId, proposalSha256, disable
     <summary>Inspect saved recovery tasks locally</summary>
     <p>Review the exact saved task tree before deciding what remains. Task text is untrusted and may contain private information. Recognised credential patterns and oversized fields are withheld. Saved records cannot establish external effects.</p>
     <button type="button" disabled={disabled || busy} onClick={() => void list()}>{inspection ? "Reload saved task list" : "Load saved task list"}</button>
-    {inspection && <ul>{inspection.tasks.map((task) => <li key={task.id}>
+    {inspection && <fieldset disabled={disabled || busy}>
+      <legend>Filter saved task metadata</legend>
+      <label>Task or parent ID<input value={query} maxLength={36} onChange={event => { setQuery(event.target.value); setPageIndex(0); }} /></label>
+      <label>State<select value={taskState} onChange={event => { setTaskState(event.target.value as "all" | RecoveryTaskState); setPageIndex(0); }}>
+        {(["all", "completed", "failed", "cancelled"] as const).map(state => <option key={state} value={state}>{state}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={rootsOnly} onChange={event => { setRootsOnly(event.target.checked); setPageIndex(0); }} /> Root attempts only</label>
+      <p role="status">{matching.length} of {inspection.tasks.length} saved tasks · page {matching.length ? pageIndex + 1 : 0}</p>
+      <button type="button" disabled={pageIndex === 0} onClick={() => setPageIndex(index => index - 1)}>Previous task page</button>
+      <button type="button" disabled={(pageIndex + 1) * 20 >= matching.length} onClick={() => setPageIndex(index => index + 1)}>Next task page</button>
+    </fieldset>}
+    {inspection && <ul>{visible.map((task) => <li key={task.id}>
       <p><code>{task.id}</code> · {task.state}{task.parent_id ? ` · parent ${task.parent_id}` : " · root attempt"}</p>
       {fields.map((field) => <button key={field} type="button" disabled={disabled || busy || task.fields[field] !== "available"}
         onClick={() => void read(task.id, field)}>View {field}{task.fields[field] !== "available" ? ` · ${task.fields[field]}` : ""}</button>)}

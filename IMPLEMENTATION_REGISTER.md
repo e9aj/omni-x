@@ -1482,3 +1482,11 @@ The hosted LPAC decoder now labels fixed registry activity categories by observe
 ### 21 December 2026 - Owned dialog raw view inspection
 
 The packaged profile export helper can inspect the bounded raw UI Automation subtree of the exact filename host when the control view exposes no writable field. Selection requires one writable, non-password edit in the dialog process, with the existing foreground and ownership checks retained. Synthetic traversal, limit, cycle and native identity tests passed locally. The actual hosted dialog remains unverified.
+
+### 23 December 2026 - Recovery review and hosted isolation investigation
+
+Goal recovery now filters saved task metadata by state, root status and task or parent ID, with bounded pages. Guardian scope review filters saved activity and retains the full verified scope for planning. Screen text revision review compares the selected local revision with the current text before restoration.
+
+The [b0299da CI](https://github.com/e9aj/omni-x/actions/runs/50699912452) and [Security](https://github.com/e9aj/omni-x/actions/runs/50699912558) runs passed. [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/50699912494) failed packaged profile filename verification and the actual LPAC worker gates. Its fresh-profile input samples included 915 and 1018 ms, without control of OS caches or runner load.
+
+The diagnostic showed that removing Common Controls alone still denied the Python DLL load. Removing the full manifest permitted the diagnostic copy to load. A previous source-built no-manifest experiment stopped at archive verification. Its separate instrumented archive now has a probe-specific verifier that permits the socket module needed for the local denial test. The product archive verifier remains strict. The opt-in hosted experiment must still pass actual worker and boundary checks. The temporary Common Controls source experiment was reversed after review of the full evidence.

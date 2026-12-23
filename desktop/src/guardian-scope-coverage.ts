@@ -5,6 +5,18 @@ export type GuardianScopeCoverage = {
   rows: Array<{ target: string; method: string; recorded: number; partial: number; unverified_imports: number }>;
 };
 
+export type CoverageFilter = "all" | "missing" | "partial" | "imports";
+
+/** Filter the reviewed snapshot locally without changing the scope used for planning. */
+export function filterGuardianCoverage(rows: GuardianScopeCoverage["rows"], filter: CoverageFilter, query: string) {
+  const needle = query.trim().toLowerCase();
+  return rows.filter((row) => {
+    const matches = !needle || `${row.target} ${row.method.replaceAll("_", " ")}`.toLowerCase().includes(needle);
+    return matches && (filter === "all" || filter === "missing" && row.recorded === 0
+      || filter === "partial" && row.partial > 0 || filter === "imports" && row.unverified_imports > 0);
+  });
+}
+
 /** Accept only the exact saved scope and bounded activity counts. */
 export function parseGuardianScopeCoverage(value: unknown, assessment: Pick<SecurityAssessment, "id" | "updated" | "targets" | "methods">): GuardianScopeCoverage {
   if (!value || typeof value !== "object") throw new Error("Invalid scope coverage response.");

@@ -906,3 +906,9 @@ The [474312a Windows run](https://github.com/e9aj/omni-x/actions/runs/5069685124
 P0-05 remains high and blocked. The hosted native fixture passed its separate boundaries, but the actual workers failed. The full diagnostic found access denied even after removing Common Controls alone, and a minimal external activation context also failed inside LPAC. No system ACL, runtime signature requirement, product pin or execution gate was relaxed. The source-built no-manifest experiment remains unverified for the actual workers and cannot authorise production deployment. A trusted signing identity and independently proven boundaries are still required.
 
 P0-06 remains open. Fresh WebView profile measurements do not establish OS-cold startup. The [Windows run](https://github.com/e9aj/omni-x/actions/runs/50699912494) also failed the native profile export filename check. The new review filters and comparisons operate on local saved metadata or temporary text and do not grant execution authority.
+
+### 23 December 2026 - Restart and review controls
+
+Goal restart rejects incomplete or mismatched bindings before generic recovery can requeue them. Adaptive rollback rejects a parent enabled during approval. Migration comparison rechecks the source and destination fingerprints before showing local text. Browser and integration views retain their existing approval and permission controls.
+
+P0-05 remains high and blocked pending actual packaged LPAC and boundary evidence. The source-built experiment uses disposable hosted copies and cannot provision a release signing identity. Restricted execution stays disabled. P0-06 remains open because asset-size reduction does not establish OS-cold startup. No dependency, permission or migration changes are required. Rollback is a normal revert of the related code commits.

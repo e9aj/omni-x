@@ -9,6 +9,7 @@ import type { Specialist, Workforce, WorkforceVersion, WorkforceHistory, Simulat
 import Icon from "./NavigationIcon";
 import { scheduleDeferredWorkspaceWork, scheduleWorkspaceFrame } from "./startup-frame";
 import { loadScreenRecovery, loadStudioRecovery, recoveryFeature } from "./startup-recovery";
+import type { IntegrationItem } from "./IntegrationsCatalogue";
 import { Suspense, lazy, ChangeEvent, CSSProperties, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { FeatureLoadBoundary } from "./FeatureLoadBoundary";
 import type { AppearancePreferences, WorkspaceProfile } from "./workspace-settings-types";
@@ -160,8 +161,7 @@ const MigrationExcerpt = lazy(() => import("./MigrationExcerpt"));
 
 
 
-const LocalHtmlReview = lazy(() => import("./LocalHtmlReview"));
-const BrowserPageExcerpt = lazy(() => import("./BrowserPageExcerpt"));
+const BrowserWorkspace = lazy(() => import("./BrowserWorkspace"));
 const SkillRevisionComparison = lazy(() => import("./SkillRevisionComparison").then((module) => ({ default: module.SkillRevisionComparison })));
 const SkillRevisionHistory = lazy(() => import("./SkillRevisionHistory"));
 const SkillPackageDriftReview = lazy(() => import("./SkillPackageDriftReview"));
@@ -191,7 +191,7 @@ const ProactiveAssistance = lazy(() => import("./ProactiveAssistance"));
 const GoalFutureMilestones = lazy(() => import("./GoalFutureMilestones").then((module) => ({ default: module.GoalFutureMilestones })));
 const GoalResumeReview = lazy(() => import("./GoalResumeReview").then(module => ({ default: module.GoalResumeReview })));
 const WorkforceOutcomeReviewView = lazy(() => import("./WorkforceOutcomeReview").then((module) => ({ default: module.WorkforceOutcomeReviewView })));
-const IntegrationHistory = lazy(() => import("./IntegrationHistory").then((module) => ({ default: module.IntegrationHistory })));
+const IntegrationsCatalogue = lazy(() => import("./IntegrationsCatalogue"));
 const DiagnosticsExportReview = lazy(() => import("./DiagnosticsExportReview"));
 const DiagnosticsComparison = lazy(() => import("./DiagnosticsComparison"));
 
@@ -287,21 +287,6 @@ type SkillItem = {
   dependencies: string[];
   enabled: boolean;
   installed: boolean;
-};
-type IntegrationItem = {
-  name: string;
-  kind: string;
-  interface: string;
-  credentials: string[];
-  permissions: string[];
-  dependencies: string[];
-  endpoints: string[];
-  installed: boolean;
-  enabled: boolean;
-  revoked: boolean;
-  configured: boolean;
-  version: string;
-  health: { healthy: boolean; status?: string; error?: string };
 };
 type BrainGraph = {
   nodes: Array<{ path: string }>;
@@ -7568,7 +7553,6 @@ export function App() {
   }
 
   const matchingSkills = skills.filter((skill) => `${skill.name} ${skill.description || ""}`.toLowerCase().includes(skillQuery.trim().toLowerCase()));
-  const matchingIntegrations = integrations.filter((item) => `${item.name} ${item.kind} ${item.interface}`.toLowerCase().includes(integrationQuery.trim().toLowerCase()));
   const visibleTasks = section === "Agents" ? tasks.filter((task) => Boolean(task.parent_job_id) || task.prompt === "Specialist group") : tasks;
   const brainProjectOptions = Array.from(new Set(notes.map((note) => brainProjectForPath(note.path)))).sort((left, right) => left.localeCompare(right));
   const visibleBrainNotes = brainProjectFilter === "All projects" ? notes : notes.filter((note) => brainProjectForPath(note.path) === brainProjectFilter);
@@ -8533,27 +8517,12 @@ export function App() {
         ) : section === "Studio" ? (
           <FeatureLoadBoundary><Suspense fallback={<p role="status">Loading Studio…</p>}><StudioView {...{ studioSaving, newStudioDraft, studioSavedPath, status, navigateTo, openNote, studioUnconfirmed, inspectUnconfirmedStudioNote, studioTitle, setStudioTitle, studioPath, setStudioPath, studioContent, setStudioContent, studioDocument, studioOrigin, studioSourcePath, studioDestinationAvailable, MAX_STUDIO_CHARS, studioSavedSnapshot, saveStudioArtefact, studioStatus, matrixTitle, setMatrixTitle, matrixPath, setMatrixPath, matrixSaving, matrixOptions, setMatrixOptions, editMatrixOption, removeMatrixOption, matrixCriteria, setMatrixCriteria, editMatrixCriterion, matrixLoading, matrixSavedPath, matrixUnconfirmed, matrixRecoveryIssue, inspectUnconfirmedStudioMatrix, reloadMatrixRecovery, discardUnreadableMatrixRecovery, saveMatrixArtefact, matrixStatus }} stageStudioMatrix={stageStudioMatrix} stageLocalDraft={stageReviewedLocalDraft} /></Suspense></FeatureLoadBoundary>
         ) : section === "Tools & Skills" && navigationSelection === "Browser" ? (
-          <section className="panel panel-browser">
-            <p className="eyebrow">Read-only public page</p>
-            <h2>Browser</h2>
-            <p className="muted">Fetch one public HTTPS page for review. OMNI-X pins DNS, rejects private addresses and redirects, sends no cookies, and does not load scripts or page resources. The destination receives your request only after you approve it in Hands.</p>
-            <form className="council-form" onSubmit={fetchPublicPage}>
-              <label>Public HTTPS page URL<input type="url" inputMode="url" maxLength={2048} value={browserUrl} onChange={(event) => setBrowserUrl(event.target.value)} placeholder="https://example.org/page" /></label>
-              <button type="submit" disabled={!status.connected || browserBusy || browserClearBusy || !browserUrl.trim()}>{browserBusy ? "Waiting for approval or page response…" : "Request page fetch"}</button>
-              {browserRequestId && <button type="button" disabled={browserCancelBusy} onClick={() => void cancelPublicPage()}>{browserCancelBusy ? "Cancelling…" : "Cancel page request"}</button>}
-              <button type="button" disabled={!status.connected || browserBusy || browserClearBusy} onClick={() => void clearBrowserSources()}>{browserClearBusy ? "Clearing cached pages…" : "Clear cached page excerpts"}</button>
-            </form>
-            <p className="muted">Clear removes in-memory page excerpts from future Council selection. It cannot retract an already submitted Council request or erase a saved output.</p>
-            {browserMessage && <p className="muted" role="status" aria-live="polite">{browserMessage}</p>}
-            {browserResult && <section className="candidate"><strong>Untrusted page text</strong><pre>{browserResult}</pre><button type="button" disabled={!browserSourceId || councilSources.length >= 5} onClick={addBrowserSourceToCouncil}>Add fetched excerpt to Council</button>
-              {browserSourceId && browserSourceUrl && <FeatureLoadBoundary feature="Page excerpt"><Suspense fallback={<p role="status">Loading local excerpt review…</p>}><BrowserPageExcerpt key={browserSourceId}
-                source={{ id: browserSourceId, url: browserSourceUrl, text: browserResult }} disabled={browserBusy || browserClearBusy || studioSaving} onStage={stageReviewedLocalDraft}
-              /></Suspense></FeatureLoadBoundary>}
-            </section>}
-            <FeatureLoadBoundary feature="Local HTML review"><Suspense fallback={<p role="status">Loading local HTML review…</p>}>
-              <LocalHtmlReview connected={status.connected} onStage={stageReviewedLocalDraft} studioBusy={studioSaving} />
-            </Suspense></FeatureLoadBoundary>
-          </section>
+          <FeatureLoadBoundary feature="Browser"><Suspense fallback={<p role="status">Loading Browser…</p>}>
+            <BrowserWorkspace connected={status.connected} councilSourceCount={councilSources.length}
+              {...{ browserUrl, setBrowserUrl, browserBusy, browserClearBusy, browserCancelBusy, browserRequestId,
+                browserMessage, browserResult, browserSourceId, browserSourceUrl, studioSaving, fetchPublicPage,
+                cancelPublicPage, clearBrowserSources, addBrowserSourceToCouncil, stageReviewedLocalDraft }} />
+          </Suspense></FeatureLoadBoundary>
         ) : section === "Tools & Skills" ? (
           <section className="panel panel-skills">
             <p className="eyebrow">
@@ -8901,79 +8870,10 @@ export function App() {
               <button type="button" disabled={!status.connected || connectionBusy} onClick={() => void reviewConnectionReadiness(item.id)}>Review local gates</button>
               {connectionReadiness[item.id] && <p role="status">At the last local review: discovery permission {connectionReadiness[item.id].discovery_permission ? "present" : "missing"} · inference permission {connectionReadiness[item.id].inference_permission ? "present" : "missing"} · Managed policy {connectionReadiness[item.id].managed_policy ? "on" : "off"} · non-FREE mode {connectionReadiness[item.id].nonfree_mode ? "on" : "off"} · paid setting {connectionReadiness[item.id].paid_setting_enabled ? "on" : "off"} · scoped credential {connectionReadiness[item.id].credential_present ? "present" : "missing"}. Remote availability, pricing and identity remain unverified. These gates are checked again by the backend for every request.</p>}
             </section>)}
-            <p className="eyebrow">
-              Disabled by default
-            </p>
-            <h2>Integrations</h2>
-            <p className="muted">
-              Integrations are disabled by default. Review and enable each one
-              explicitly; this screen does not connect services or reveal credentials.
-            </p>
-            {integrations.length > 0 && <label className="catalogue-search">Search integrations<input value={integrationQuery} onChange={(event) => setIntegrationQuery(event.target.value)} placeholder="Name or category" /></label>}
-            {integrations.length === 0 ? (
-              <p className="muted">{!status.connected ? "Connect the local runtime to load integrations." : modelsError ? "Integrations may be incomplete." : "No catalogue entries available."}</p>
-            ) : matchingIntegrations.length === 0 ? (
-              <p className="muted">No integrations match this search.</p>
-            ) : (
-              <div className="integration-list">{matchingIntegrations.map((item) => (
-                <article className="candidate integration-card" key={item.name}>
-                  <strong>{item.name}</strong>
-                  <span>
-                    {item.kind} · {item.interface} ·{" "}
-                    {item.health.status ||
-                      (item.health.healthy ? "healthy" : "unhealthy")}
-                  </span>
-                  <small>
-                    {item.credentials.length
-                      ? `Credentials: ${item.credentials.join(", ")}`
-                      : "No credentials declared"}{" "}
-                    ·{" "}
-                    {item.permissions.length
-                      ? `Permissions: ${item.permissions.join(", ")}`
-                      : "No permissions declared"}
-                  </small>
-                  <div>
-                    {!item.installed && (
-                      <button
-                        disabled={!status.connected}
-                        onClick={() =>
-                          void setIntegration(item.name, "install")
-                        }
-                      >
-                        Record install
-                      </button>
-                    )}
-                    {item.installed && !item.enabled && !item.revoked && (
-                      <button
-                        disabled={!status.connected}
-                        onClick={() => void setIntegration(item.name, "enable")}
-                      >
-                        Enable
-                      </button>
-                    )}
-                    {item.enabled && (
-                      <button
-                        disabled={!status.connected}
-                        onClick={() =>
-                          void setIntegration(item.name, "disable")
-                        }
-                      >
-                        Disable
-                      </button>
-                    )}
-                    {!item.revoked && (
-                      <button
-                        disabled={!status.connected}
-                        onClick={() => void setIntegration(item.name, "revoke")}
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                  <FeatureLoadBoundary feature="Integration history"><Suspense fallback={<p role="status">Loading history controls…</p>}><IntegrationHistory name={item.name} connected={status.connected} /></Suspense></FeatureLoadBoundary>
-                </article>
-              ))}</div>
-            )}
+            <FeatureLoadBoundary feature="Integration catalogue"><Suspense fallback={<p role="status">Loading integrations…</p>}>
+              <IntegrationsCatalogue integrations={integrations} connected={status.connected} modelsError={modelsError}
+                integrationQuery={integrationQuery} setIntegrationQuery={setIntegrationQuery} setIntegration={setIntegration} />
+            </Suspense></FeatureLoadBoundary>
           </section>
         ) : section === "Settings" ? (
           <section className="panel panel-settings">

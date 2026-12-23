@@ -25,4 +25,12 @@ const recovery = "src/OfflineRecoveryDisclosure.tsx";
 if (!manifest[recovery]?.isDynamicEntry || !all.has(recovery) || initial.has(recovery)) {
   throw new Error("Offline recovery must be deferred from the initial production bundle");
 }
-console.log("Clipboard and offline recovery are deferred from the initial production bundle.");
+const integrations = "src/IntegrationsCatalogue.tsx";
+if (!manifest[integrations]?.isDynamicEntry || !all.has(integrations) || initial.has(integrations)) {
+  throw new Error("Integration catalogue must be deferred from the initial production bundle.");
+}
+const browser = "src/BrowserWorkspace.tsx";
+if (!manifest[browser]?.isDynamicEntry || !all.has(browser) || initial.has(browser)) {
+  throw new Error("Browser workspace must be deferred from the initial production bundle.");
+}
+console.log("Clipboard, offline recovery and the integration catalogue are deferred from the initial production bundle.");

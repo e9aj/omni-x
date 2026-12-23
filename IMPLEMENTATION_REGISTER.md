@@ -1490,3 +1490,11 @@ Goal recovery now filters saved task metadata by state, root status and task or 
 The [b0299da CI](https://github.com/e9aj/omni-x/actions/runs/50699912452) and [Security](https://github.com/e9aj/omni-x/actions/runs/50699912558) runs passed. [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/50699912494) failed packaged profile filename verification and the actual LPAC worker gates. Its fresh-profile input samples included 915 and 1018 ms, without control of OS caches or runner load.
 
 The diagnostic showed that removing Common Controls alone still denied the Python DLL load. Removing the full manifest permitted the diagnostic copy to load. A previous source-built no-manifest experiment stopped at archive verification. Its separate instrumented archive now has a probe-specific verifier that permits the socket module needed for the local denial test. The product archive verifier remains strict. The opt-in hosted experiment must still pass actual worker and boundary checks. The temporary Common Controls source experiment was reversed after review of the full evidence.
+
+### 23 December 2026 - Restart, revision and local review reliability
+
+Damaged Goal bindings now fail closed at restart. Adaptive rollback rechecks that the retained parent remains disabled after approval. AI Migration can recheck and compare differing receipt notes locally in bounded pages without writing either note.
+
+The integration catalogue and browser workspace are loaded only on navigation. Paired local production builds on the same working tree measured initial JS and CSS at 759,867 and 756,431 bytes, with gzip totals of 209,637 and 208,990 bytes. A build guard checks the deferred entry graph. These measurements do not establish cold-input latency.
+
+The exact 2cabf92 clean checkout passed the full Python suite, frontend production build, startup and Markdown checks, and 571 frontend checks. The startup check initially failed with an external dependency junction and passed after copying the same installed dependencies into the validation checkout. The focused new Python and frontend regression checks passed. [Security](https://github.com/e9aj/omni-x/actions/runs/51466110569) passed at 2cabf92. Its CI and Windows runs were in progress when reviewed.

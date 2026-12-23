@@ -4,6 +4,8 @@ import type { MigrationBatchReceipt, MigrationBatchAudit } from "./migration-bat
 import { auditRestoredMigrationBatch, decodeMigrationBatchReceipt, encodeMigrationBatchReceipt,
   MIGRATION_BATCH_RECEIPT_LIMIT, type MigrationBatchReceiptPlan } from "./migration-batch-receipt-plan";
 import { prepareMigrationBatchRepair } from "./migration-batch-repair";
+import { inspectReceiptDifference } from "./migration-receipt-difference";
+import MigrationReceiptDifference from "./MigrationReceiptDifference";
 import { saveReviewedJson } from "./save-reviewed-json";
 
 const LABELS: Record<MigrationBatchAudit["state"], string> = {
@@ -23,11 +25,12 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   const [consent, setConsent] = useState(false);
   const [plan, setPlan] = useState<MigrationBatchReceiptPlan>();
   const [results, setResults] = useState<MigrationBatchAudit[]>();
+  const [difference, setDifference] = useState<{ expected: string; existing: string; path: string }>();
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
-    generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setBusy(false); setNotice("");
+    generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setDifference(undefined); setBusy(false); setNotice("");
     return () => { generation.current++; };
   }, [context]);
   const current = (ticket: number) => ticket === generation.current && live.current.context === context && !live.current.disabled;
@@ -56,7 +59,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   async function open(file?: File) {
     if (disabled || busy || !file) return;
     const ticket = ++generation.current;
-    setBusy(true); setPlan(undefined); setResults(undefined); setNotice("");
+    setBusy(true); setPlan(undefined); setResults(undefined); setDifference(undefined); setNotice("");
     try {
       if (!file.size || file.size > MIGRATION_BATCH_RECEIPT_LIMIT) throw new Error();
       const decoded = await decodeMigrationBatchReceipt(new Uint8Array(await file.arrayBuffer()));
@@ -69,7 +72,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   async function verify() {
     if (disabled || busy || !plan || plan.source_sha256 !== sourceHash) return;
     const ticket = ++generation.current;
-    setBusy(true); setResults(undefined); setNotice("Checking the exact source and saved notes locally…");
+    setBusy(true); setResults(undefined); setDifference(undefined); setNotice("Checking the exact source and saved notes locally…");
     try {
       const result = await auditRestoredMigrationBatch(plan, sourcePath, sourceHash,
         offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
@@ -97,6 +100,22 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
       if (current(ticket)) { setResults(undefined); setNotice("The source or destination changed or could not be checked. Verify the receipt again. Nothing was changed."); }
     } finally { if (ticket === generation.current) setBusy(false); }
   }
+  async function compareDifferent(path: string) {
+    if (disabled || busy || !plan || !results?.some(item => item.path === path && item.state === "different")) return;
+    const entry = plan.entries.find(item => item.path === path);
+    if (!entry) return;
+    const ticket = ++generation.current;
+    setBusy(true); setDifference(undefined); setNotice("Rechecking both notes locally…");
+    try {
+      const result = await inspectReceiptDifference(plan, entry.position, sourcePath, sourceHash,
+        offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
+        (sourcePath, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path: sourcePath, conversationId, sourceSha256 }),
+        path => invoke("backend_brain_note", { path }), () => current(ticket));
+      if (current(ticket)) { setDifference({ ...result, path }); setNotice("Both notes rechecked for local comparison."); }
+    } catch {
+      if (current(ticket)) { setResults(undefined); setNotice("The source or saved note changed. Verify the receipt again."); }
+    } finally { if (ticket === generation.current) setBusy(false); }
+  }
   return <details className="candidate">
     <summary>Save or reopen batch verification receipts</summary>
     <p className="muted">Receipts contain source and note fingerprints, export positions and Brain destination paths. They exclude conversation text, titles, IDs and source paths. Paths and fingerprints may reveal private information. Checksums detect changes and do not authenticate the sender.</p>
@@ -117,11 +136,15 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
         <p>Exact source fingerprint <code>{plan.source_sha256}</code></p>
         <ul>{plan.entries.map(entry => <li key={entry.position}>Export row {entry.position + 1} → {entry.path} · {entry.message_count} messages{entry.import_truncated ? " · truncated" : ""} · <code>{entry.content_sha256}</code></li>)}</ul>
         <button type="button" onClick={() => void verify()}>Verify reviewed receipt against Brain</button>
-        <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); }}>Discard loaded receipt</button>
+        <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); setDifference(undefined); }}>Discard loaded receipt</button>
       </>}
       {results && <ul>{results.map(result => <li key={result.path}>{result.path} · {LABELS[result.state]}
         {result.state === "missing" && <button type="button" disabled={disabled || busy} onClick={() => void reopenMissing(result.path)}>Recheck and open source for new review</button>}
+        {result.state === "different" && <button type="button" disabled={disabled || busy} onClick={() => void compareDifferent(result.path)}>Recheck and compare locally</button>}
       </li>)}</ul>}
+      {difference && <><h4>Comparison · {difference.path}</h4>
+        <MigrationReceiptDifference key={difference.path} expected={difference.expected} existing={difference.existing} />
+        <button type="button" onClick={() => setDifference(undefined)}>Close comparison</button></>}
       {results?.some(result => result.state === "missing") && <p className="muted">A missing note can be reviewed again in the normal import form. Existing recovery locks remain in force. Nothing is retried automatically.</p>}
     </fieldset>
     {notice && <p role="status">{notice}</p>}

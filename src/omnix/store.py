@@ -4504,6 +4504,9 @@ class Store:
                 "role": item["role"], "sampled_tasks": item["sampled_tasks"],
                 "completed": item["completed"], "failed": item["failed"], "cancelled": item["cancelled"],
                 "running_or_queued": item["running_or_queued"],
+                # Cancelled and in-flight work are not quality outcomes.
+                "settled_success_rate": round(item["completed"] / (item["completed"] + item["failed"]), 4)
+                if item["completed"] + item["failed"] else None,
                 "average_attempts": round(item["attempts_total"] / item["sampled_tasks"], 2) if item["sampled_tasks"] else None,
                 "average_duration_seconds": round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None,
                 "provider_reported_tokens": item["reported_tokens"],
@@ -4521,6 +4524,8 @@ class Store:
             item["average_settled_attempts"] = round(item["settled_attempts_total"] / item["settled_tasks"], 2) if item["settled_tasks"] else None
             item["average_duration_seconds"] = round(item["duration_total"] / item["duration_samples"], 2) if item["duration_samples"] else None
             item["average_provider_reported_tokens"] = round(item["provider_reported_tokens"] / item["provider_reported_token_samples"]) if item["provider_reported_token_samples"] else None
+            item["settled_success_rate"] = round(item["completed"] / (item["completed"] + item["failed"]), 4) \
+                if item["completed"] + item["failed"] else None
             item.pop("unreviewed_failed_task_ids")
             item.pop("ratings_total")
             item.pop("attempts_total")

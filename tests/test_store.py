@@ -137,6 +137,7 @@ def test_task_learning_is_bounded_task_scoped_and_requires_review(tmp_path: Path
     researcher = next(item for item in workforce_history["metrics"] if item["role"] == "Researcher")
     assert workforce_history["roles_are_agent_identities"] is False
     assert researcher["sampled_tasks"] == 1 and researcher["completed"] == 1
+    assert researcher["settled_success_rate"] == 1.0
     assert researcher["average_user_rating"] == 4 and researcher["user_rating_count"] == 1
     # A legacy zero pair represents an unreported turn. The measured turn
     # cannot establish the total for the whole task.

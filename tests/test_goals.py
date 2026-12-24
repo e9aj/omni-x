@@ -1844,7 +1844,7 @@ def test_startup_reconciles_exhausted_goal_without_replaying_work(tmp_path, thir
     try:
         assert recovered.get_goal(goal["id"])["state"] == "active"
         assert recovered.job(final_id)["state"] == "failed"
-        assert recovered.job(child)["state"] == "queued"
+        assert recovered.job(child)["state"] == "cancelled"
         service.start()
         deadline = time.monotonic() + 3
         current = recovered.get_goal(goal["id"])
@@ -1890,7 +1890,7 @@ def test_nonexhausted_goal_restart_cancels_orphaned_children_without_retry(tmp_p
         assert recovered.job(root)["state"] == "failed"
         service.start()
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and any(recovered.job(job_id)["state"] != "cancelled" for job_id in (child, grandchild)):
+        while time.monotonic() < deadline and recovered.get_goal(goal["id"])["state"] != "paused":
             time.sleep(0.01)
         assert [recovered.job(job_id)["state"] for job_id in (child, grandchild)] == ["cancelled", "cancelled"]
         assert recovered.delegations(root)[0]["state"] == "cancelled"

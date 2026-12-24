@@ -158,6 +158,9 @@ test("batch receipt saves only the reviewed JSON and requires fresh consent afte
     "@tauri-apps/api/core": { invoke: async () => { throw new Error("Unexpected access"); } },
     "./migration-batch-receipt-plan": { encodeMigrationBatchReceipt: async () => '{"fixture":true}' },
     "./migration-batch-repair": {},
+    "./migration-receipt-difference": {},
+    "./MigrationReceiptDifference": {},
+    "./migration-provenance-recovery": {},
     "./save-reviewed-json": { saveReviewedJson: async (...args) => { calls.push(args); return false; } },
   });
   let props = { sourcePath: "fixture.zip", sourceHash: "a".repeat(64), receipts: [{}], disabled: false, onOpenSource: () => {} };

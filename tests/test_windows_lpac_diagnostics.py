@@ -220,3 +220,25 @@ def test_fatal_winsock_failure_is_fixed_and_redacted(message, code, status):
     assert result["fatal_wsa_error"] == code
     assert result["fatal_wsa_status"] == status
     assert "private" not in str(result)
+
+
+def test_fatal_winsock_reports_nearest_known_importer_only():
+    trace = (b'Traceback (most recent call last):\n'
+             b'  File "C:/private/omnix_isolated_entry.py", line 7, in main\n'
+             b'  File "C:/private/omnix/worker_parent_watch.py", line 4, in <module>\n'
+             b'  File "C:/private/socket.py", line 48, in <module>\n'
+             b'ImportError: WSAStartup failed: error code 10107\n')
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["fatal_importer"] == "parent_watch"
+    assert result["fatal_wsa_error"] == "10107"
+    assert "private" not in str(result)
+
+
+def test_fatal_importer_does_not_expose_unknown_paths():
+    trace = (b'Traceback (most recent call last):\n'
+             b'  File "C:/private/other/worker_parent_watch.py", line 4, in <module>\n'
+             b'  File "socket.py", line 48, in <module>\n'
+             b'ImportError: WSAStartup failed: error code 10107\n')
+    result = classify_lpac_boot(trace, b"", 1, "exit")
+    assert result["fatal_importer"] == "unavailable"
+    assert "private" not in str(result)

@@ -3934,8 +3934,49 @@ class Store:
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             rows = self.db.execute("SELECT id,parent_job_id,state,policy_json FROM jobs WHERE state IN ('queued','running')").fetchall()
+            # Bind against the durable Goal checkpoint as well as the job's
+            # policy. A damaged policy may have lost every Goal field.
+            goal_bindings = {}
+            for binding in self.db.execute("""
+                WITH RECURSIVE ancestry(id) AS (
+                    SELECT id FROM jobs WHERE state IN ('queued','running')
+                    UNION SELECT j.parent_job_id FROM jobs j JOIN ancestry a ON j.id=a.id
+                    WHERE j.parent_job_id IS NOT NULL
+                )
+                SELECT g.id AS goal_id, json_extract(CASE WHEN s.type='object' THEN s.value ELSE '{}' END,'$.id') AS step_id,
+                       json_extract(CASE WHEN s.type='object' THEN s.value ELSE '{}' END,'$.job_id') AS job_id
+                FROM goals g CROSS JOIN json_each(CASE WHEN json_valid(g.steps_json) THEN g.steps_json ELSE '[]' END) s
+                JOIN jobs j ON j.id=json_extract(CASE WHEN s.type='object' THEN s.value ELSE '{}' END,'$.job_id')
+                    AND j.id IN (SELECT id FROM ancestry)
+                WHERE s.type='object'
+            """):
+                goal_bindings.setdefault(binding['job_id'], []).append((binding['goal_id'], binding['step_id']))
+            # Previous attempts and delegated descendants must not become
+            # generic recoverable work if their own policy was lost.
+            prior_jobs = {row['job_id'] for row in self.db.execute("""
+                SELECT j.id AS job_id
+                FROM goals g CROSS JOIN json_each(CASE WHEN json_valid(g.steps_json) THEN g.steps_json ELSE '[]' END) s
+                CROSS JOIN json_each(CASE WHEN s.type='object' AND
+                    json_type(CASE WHEN s.type='object' THEN s.value ELSE '{}' END,'$.prior_job_ids')='array'
+                    THEN json_extract(s.value,'$.prior_job_ids') ELSE '[]' END) p
+                JOIN jobs j ON j.id=p.value
+                WHERE p.type='text'
+            """)}
+            roots = set(goal_bindings) | prior_jobs
+            descendants = {row['id'] for row in self.db.execute("""
+                WITH RECURSIVE tree(id) AS (
+                    SELECT value FROM json_each(?)
+                    UNION SELECT j.id FROM jobs j JOIN tree t ON j.parent_job_id=t.id
+                )
+                SELECT id FROM tree
+            """, (json.dumps(sorted(roots)),))} - roots
+            for ident in descendants:
+                self.db.execute("UPDATE jobs SET state='cancelled',result=NULL,error='goal restart review required',finished=?,updated=? WHERE id=? AND state IN ('queued','running')", (now, now, ident))
+                self.db.execute("UPDATE delegations SET state='cancelled',result=NULL,error='goal restart review required',updated=? WHERE child_job_id=? AND state IN ('queued','running')", (now, ident))
             budgeted = []
             for row in rows:
+                if row['id'] in descendants:
+                    continue
                 try:
                     policy = json.loads(row['policy_json'] or '{}')
                     # A damaged Goal binding must never fall through to the
@@ -3946,7 +3987,12 @@ class Store:
                         not isinstance(policy.get('goal_id'), str) or not policy['goal_id']
                         or not isinstance(policy.get('goal_step_id'), str) or not policy['goal_step_id']
                         or policy.get('request_budget_id') != policy['goal_id'])
-                    if (not isinstance(policy, dict) or invalid_goal or
+                    bound = goal_bindings.get(row['id'], [])
+                    if bound and (not isinstance(policy, dict) or len(bound) != 1
+                                  or (policy.get('goal_id'), policy.get('goal_step_id')) != bound[0]
+                                  or policy.get('request_budget_id') != bound[0][0]):
+                        invalid_goal = True
+                    if (not isinstance(policy, dict) or invalid_goal or row['id'] in prior_jobs or
                             (policy.get('request_budget_id') and (row['state'] == 'running' or row['parent_job_id']))):
                         budgeted.append(row['id'])
                 except (TypeError, ValueError):

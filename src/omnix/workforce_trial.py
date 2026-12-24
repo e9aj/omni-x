@@ -156,10 +156,17 @@ def validate_trial_job(service, row, effective):
 def _summarise_receipt(store, receipt):
     result = {key: receipt[key] for key in ("trial_id", "proposal_id", "source_revision", "provider", "model", "review_sha256")}
     result["sides"] = {}
+    # A runtime usage record must belong to exactly one trial side. Reusing
+    # a link would otherwise make both measurements appear independently metered.
+    runtime_links = {}
+    for side, job_id in receipt["jobs"].items():
+        links = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_trial_runtime_task' LIMIT 2", (job_id,)).fetchall()
+        runtime_links[side] = links[0]["detail"] if len(links) == 1 and isinstance(links[0]["detail"], str) else None
     for side, job_id in receipt["jobs"].items():
         job = store.db.execute("SELECT state,started,finished,result FROM jobs WHERE id=?", (job_id,)).fetchone()
-        links = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_trial_runtime_task' LIMIT 2", (job_id,)).fetchall()
-        task_id = links[0]["detail"] if len(links) == 1 else None
+        task_id = runtime_links[side]
+        if not task_id or list(runtime_links.values()).count(task_id) != 1:
+            task_id = None
         usage = store.db.execute("SELECT provider,model,input_tokens,output_tokens FROM usage WHERE task_id=?", (task_id,)).fetchall() if task_id else []
         missing = unreported_usage_tasks(store.db, [task_id]) if task_id else {None}
         valid = bool(usage and not missing and all((r["provider"], r["model"]) == (receipt["provider"], receipt["model"])

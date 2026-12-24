@@ -28,7 +28,9 @@ def test_terminal_root_pauses_exact_goal_without_replay_or_budget_reset(tmp_path
         if restart:
             service._recover_goal_execution()
         else:
-            assert store.pause_terminal_goal_after_job(root) == [child]
+            # Service initialisation already cancelled the orphaned child.
+            assert store.job(child)["state"] == "cancelled"
+            assert store.pause_terminal_goal_after_job(root) == []
         after = store.get_goal(goal["id"])
         assert after["state"] == "paused"
         assert after["steps"][0]["job_id"] == root and after["steps"][0]["attempts"] == 1

@@ -6,6 +6,7 @@ import { auditRestoredMigrationBatch, decodeMigrationBatchReceipt, encodeMigrati
 import { prepareMigrationBatchRepair } from "./migration-batch-repair";
 import { inspectReceiptDifference } from "./migration-receipt-difference";
 import MigrationReceiptDifference from "./MigrationReceiptDifference";
+import { rebindMigrationProvenance } from "./migration-provenance-recovery";
 import { saveReviewedJson } from "./save-reviewed-json";
 
 const LABELS: Record<MigrationBatchAudit["state"], string> = {
@@ -26,14 +27,21 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   const [plan, setPlan] = useState<MigrationBatchReceiptPlan>();
   const [results, setResults] = useState<MigrationBatchAudit[]>();
   const [difference, setDifference] = useState<{ expected: string; existing: string; path: string }>();
+  const [originalPath, setOriginalPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
-    generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setDifference(undefined); setBusy(false); setNotice("");
+    generation.current++; setExportText(""); setConsent(false); setPlan(undefined); setResults(undefined); setDifference(undefined); setOriginalPath(""); setBusy(false); setNotice("");
     return () => { generation.current++; };
   }, [context]);
   const current = (ticket: number) => ticket === generation.current && live.current.context === context && !live.current.disabled;
+  async function inspectReceiptSource(path: string, conversationId: string, sourceSha256: string) {
+    const result = await invoke<Record<string, unknown>>("backend_brain_inspect_conversation", { path, conversationId, sourceSha256 });
+    if (!originalPath) return result;
+    if (typeof result.content !== "string") throw new Error("Invalid source note.");
+    return { ...result, content: rebindMigrationProvenance(result.content, path, originalPath, sourceSha256) };
+  }
 
   async function prepare() {
     if (disabled || busy || !receipts?.length) return;
@@ -59,7 +67,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
   async function open(file?: File) {
     if (disabled || busy || !file) return;
     const ticket = ++generation.current;
-    setBusy(true); setPlan(undefined); setResults(undefined); setDifference(undefined); setNotice("");
+    setBusy(true); setPlan(undefined); setResults(undefined); setDifference(undefined); setOriginalPath(""); setNotice("");
     try {
       if (!file.size || file.size > MIGRATION_BATCH_RECEIPT_LIMIT) throw new Error();
       const decoded = await decodeMigrationBatchReceipt(new Uint8Array(await file.arrayBuffer()));
@@ -76,7 +84,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
     try {
       const result = await auditRestoredMigrationBatch(plan, sourcePath, sourceHash,
         offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
-        (path, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path, conversationId, sourceSha256 }),
+        inspectReceiptSource,
         path => invoke("backend_brain_note", { path }), () => current(ticket));
       if (current(ticket)) { setResults(result); setNotice("Read-only receipt check finished. No notes or recovery locks changed."); }
     } catch { if (current(ticket)) setNotice("The receipt could not be verified. Reinspect the original export and retry."); }
@@ -91,7 +99,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
     try {
       const target = await prepareMigrationBatchRepair(plan, entry.position, sourcePath, sourceHash,
         offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
-        (path, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path, conversationId, sourceSha256 }),
+        inspectReceiptSource,
         path => invoke("backend_brain_note", { path }), () => current(ticket));
       if (!current(ticket)) return;
       setNotice(`Source row opened for fresh full-note review. Enter ${target.path} as the destination if still appropriate. No note was created and no recovery lock was released.`);
@@ -109,7 +117,7 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
     try {
       const result = await inspectReceiptDifference(plan, entry.position, sourcePath, sourceHash,
         offset => invoke("backend_brain_import_conversations", { path: sourcePath, offset }),
-        (sourcePath, conversationId, sourceSha256) => invoke("backend_brain_inspect_conversation", { path: sourcePath, conversationId, sourceSha256 }),
+        inspectReceiptSource,
         path => invoke("backend_brain_note", { path }), () => current(ticket));
       if (current(ticket)) { setDifference({ ...result, path }); setNotice("Both notes rechecked for local comparison."); }
     } catch {
@@ -134,9 +142,15 @@ export default function MigrationBatchReceiptReview({ sourcePath, sourceHash, re
       }} /></label>
       {plan && <>
         <p>Exact source fingerprint <code>{plan.source_sha256}</code></p>
+        <label>Original export path used when importing (optional, if the export moved)
+          <input value={originalPath} maxLength={400} onChange={event => {
+            setOriginalPath(event.target.value); setResults(undefined); setDifference(undefined);
+          }} />
+        </label>
+        <p className="muted">The selected export must still match the receipt. The original path is used only to reconstruct the recorded provenance for fingerprint comparison.</p>
         <ul>{plan.entries.map(entry => <li key={entry.position}>Export row {entry.position + 1} → {entry.path} · {entry.message_count} messages{entry.import_truncated ? " · truncated" : ""} · <code>{entry.content_sha256}</code></li>)}</ul>
         <button type="button" onClick={() => void verify()}>Verify reviewed receipt against Brain</button>
-        <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); setDifference(undefined); }}>Discard loaded receipt</button>
+        <button type="button" onClick={() => { setPlan(undefined); setResults(undefined); setDifference(undefined); setOriginalPath(""); }}>Discard loaded receipt</button>
       </>}
       {results && <ul>{results.map(result => <li key={result.path}>{result.path} · {LABELS[result.state]}
         {result.state === "missing" && <button type="button" disabled={disabled || busy} onClick={() => void reopenMissing(result.path)}>Recheck and open source for new review</button>}

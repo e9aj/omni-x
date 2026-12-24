@@ -912,3 +912,9 @@ P0-06 remains open. Fresh WebView profile measurements do not establish OS-cold 
 Goal restart rejects incomplete or mismatched bindings before generic recovery can requeue them. Adaptive rollback rejects a parent enabled during approval. Migration comparison rechecks the source and destination fingerprints before showing local text. Browser and integration views retain their existing approval and permission controls.
 
 P0-05 remains high and blocked pending actual packaged LPAC and boundary evidence. The source-built experiment uses disposable hosted copies and cannot provision a release signing identity. Restricted execution stays disabled. P0-06 remains open because asset-size reduction does not establish OS-cold startup. No dependency, permission or migration changes are required. Rollback is a normal revert of the related code commits.
+
+### 24 December 2026 - Actual LPAC workers remain blocked
+
+P0-05 remains high and blocked. The [2cabf92 Windows run](https://github.com/e9aj/omni-x/actions/runs/51466110651) showed Winsock initialisation error 10107 in both diagnostic workers after the manifest-free runtime loaded. This does not prove network denial. The actual worker protocol and boundary gates remain required. Redacted importer attribution is a diagnostic hint only. Restricted execution remains disabled and no signing identity or policy was changed.
+
+P0-06 remains open. Fresh-profile timings and asset-size measurements cannot establish OS-cold startup. Goal restart now cancels orphaned descendants before dispatch and adaptive trial evidence rejects shared usage links. Moved-export recovery is read-only and requires the original exact note fingerprint. No new permissions, dependencies or storage migration are required. Rollback is a normal revert of the code commits.

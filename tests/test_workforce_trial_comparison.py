@@ -63,6 +63,20 @@ def test_comparison_requires_ratings_and_unchanged_proposal(trial_fixture, monke
         workforce_trial(service, ident, {"action": "comparison", "confirmed": True})
 
 
+def test_comparison_rejects_reused_runtime_usage_link(trial_fixture, monkeypatch):
+    service, store, _, ident, _ = trial_fixture
+    status = make_rated(service, store, ident, monkeypatch)
+    baseline = status["sides"]["baseline"]["job_id"]
+    candidate = status["sides"]["candidate"]["job_id"]
+    with store.db:
+        link = store.db.execute("SELECT detail FROM events WHERE task_id=? AND kind='workforce_trial_runtime_task'", (baseline,)).fetchone()[0]
+        store.db.execute("UPDATE events SET detail=? WHERE task_id=? AND kind='workforce_trial_runtime_task'", (link, candidate))
+    with pytest.raises(ValueError):
+        workforce_trial(service, ident, {"action": "comparison"})
+    with pytest.raises(ValueError):
+        workforce_trial(service, ident, {"action": "approval_preview"})
+
+
 def test_applied_comparison_requires_exact_approved_trial_and_current_revision(trial_fixture, monkeypatch):
     service, store, _, ident, team_id = trial_fixture
     make_rated(service, store, ident, monkeypatch)

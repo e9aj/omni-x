@@ -184,7 +184,7 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
               "fatal_operation": "unavailable", "fatal_target": "unavailable", "fatal_import_reason": "unavailable",
               "fatal_extension_cause": "unavailable", "fatal_winerror": "unavailable", "fatal_wsa_error": "unavailable",
               "fatal_wsa_status": "unavailable",
-              "fatal_probe_correlation": "unavailable"}
+              "fatal_probe_correlation": "unavailable", "fatal_importer": "unavailable"}
     if at_limit:
         result["fatal_traceback"] = "at_limit"
         return result
@@ -232,6 +232,29 @@ def _fatal_bootstrap_trace(sample: str, at_limit: bool, probe_target: str) -> di
             reason = "unclassified"
         result["fatal_import_reason"] = reason
     frames = re.findall(r'(?m)^\s*file "([^"\r\n]+)", line \d+(?:, in ([^\r\n]{1,80}))?', trace[:trace.find(line)])
+    # Report only fixed application/bootstrap categories from the nearest
+    # matching frame. Paths and arbitrary module names never leave the host.
+    importer_sites = {
+        "omnix/provider_worker.py": "provider_worker",
+        "omnix/providers.py": "provider_client",
+        "omnix/pinned_http.py": "pinned_http",
+        "omnix/lpac_provider_worker.py": "provider_worker",
+        "omnix/guardian_isolated_worker.py": "guardian_worker",
+        "omnix/worker_parent_watch.py": "parent_watch",
+        "omnix/process_identity.py": "process_identity",
+        "omnix_isolated_entry.py": "isolated_entry",
+        "pyiboot01_bootstrap.py": "boot_script",
+        "pyi_rth_multiprocessing.py": "multiprocessing_hook",
+        "pyi_rth_inspect.py": "inspect_hook",
+        "pyi_rth_pkgutil.py": "pkgutil_hook",
+    }
+    for frame, _ in reversed(frames):
+        path = frame.replace("\\", "/")
+        match = next((label for suffix, label in importer_sites.items()
+                      if path == suffix or path.endswith("/" + suffix)), None)
+        if match:
+            result["fatal_importer"] = match
+            break
     if frames:
         path, operation = frames[-1]
         path = path.replace("\\", "/")

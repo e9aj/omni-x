@@ -66,7 +66,7 @@ def run(bundle: Path) -> None:
                 response = response_category(output, expected)
                 details = classify_lpac_boot(error, output, actual, "exit")
                 keys = ("stage", "stderr_category", "loadlibrary_cause", "fatal_site",
-                        "fatal_import_reason", "fatal_wsa_status")
+                        "fatal_import_reason", "fatal_wsa_status", "fatal_wsa_error", "fatal_importer")
                 result = "passed" if actual == expected_code and response == "expected" and len(error) <= 4096 else "failed"
                 print(f"Isolated worker loader: kind={name} result={result} response={response} "
                       + " ".join(f"{key}={details[key]}" for key in keys))

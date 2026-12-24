@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { checkedCompleteMigrationPart, type CompleteMigrationPart } from "./migration-complete-parts";
+import { checkedCompleteMigrationPart, migrationPartIndex, type CompleteMigrationPart } from "./migration-complete-parts";
 import { migrationFullReviewPage, migrationFullReviewPagesShown } from "./migration-full-review";
 
 const MigrationReviewedMarkdownExport = lazy(() => import("./MigrationReviewedMarkdownExport"));
@@ -14,6 +14,7 @@ export default function MigrationCompleteParts({ path, conversationId, source, d
   live.current = { context, disabled, onImport };
   const generation = useRef(0);
   const [part, setPart] = useState<CompleteMigrationPart>();
+  const [partNumber, setPartNumber] = useState("");
   const [page, setPage] = useState(0);
   const [highest, setHighest] = useState(0);
   const [reviewed, setReviewed] = useState(false);
@@ -23,7 +24,7 @@ export default function MigrationCompleteParts({ path, conversationId, source, d
   const [notice, setNotice] = useState("");
   useEffect(() => {
     generation.current++; setPart(undefined); setPage(0); setHighest(0); setReviewed(false);
-    setDestination(""); setConfirm(false); setBusy(false); setNotice("");
+    setDestination(""); setConfirm(false); setBusy(false); setNotice(""); setPartNumber("");
     return () => { generation.current++; };
   }, [context]);
   function current(ticket: number) {
@@ -37,7 +38,7 @@ export default function MigrationCompleteParts({ path, conversationId, source, d
     try {
       const raw = await invoke<unknown>("backend_brain_inspect_complete_part", { path, conversationId, sourceSha256: source, part: index });
       const checked = await checkedCompleteMigrationPart(raw, conversationId, source, index);
-      if (current(ticket)) { setPart(checked); setNotice("Review every page of this part. No note was created."); }
+      if (current(ticket)) { setPart(checked); setPartNumber(String(checked.part + 1)); setNotice("Review every page of this part. No note was created."); }
     } catch { if (current(ticket)) setNotice("The complete conversation could not be read within the local limits. Reinspect the export."); }
     finally { if (ticket === generation.current) setBusy(false); }
   }
@@ -63,6 +64,12 @@ export default function MigrationCompleteParts({ path, conversationId, source, d
     <button type="button" disabled={disabled || busy} onClick={() => void read(0)}>Inspect first complete part</button>
     {part && shown && <>
       <p>Part {part.part + 1} of {part.total_parts} · {part.note_bytes} bytes</p>
+      <label>Conversation part number<input type="number" min={1} max={part.total_parts} step={1}
+        value={partNumber} disabled={disabled || busy} onChange={event => setPartNumber(event.target.value)} /></label>
+      <button type="button" disabled={disabled || busy || migrationPartIndex(partNumber, part.total_parts) === null}
+        onClick={() => { const index = migrationPartIndex(partNumber, part.total_parts); if (index !== null) void read(index); }}>
+        Inspect selected part
+      </button>
       <label>Exact part note · page {shown.page + 1} of {shown.pages}<textarea className="document-preview" readOnly value={shown.text} /></label>
       <button type="button" disabled={disabled || busy || page === 0} onClick={() => setPage(page - 1)}>Previous note page</button>
       <button type="button" disabled={disabled || busy || page + 1 >= shown.pages} onClick={() => {

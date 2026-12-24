@@ -124,3 +124,21 @@ def test_late_running_checkpoint_keeps_impact_when_reconciled(impacted):
     with store.db:
         store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), goal_id))
     assert store.goal_evidence_bindings(goal_id)[2]["status"] == "upstream_review_required"
+
+
+def test_oversized_downstream_tree_cannot_be_reviewed_or_saved(impacted):
+    from omnix.goal_recovery_tree import MAX_TASKS
+
+    store, service, goal_id, _ = impacted
+    body = inspect_body(store, goal_id, 1)
+    for _ in range(MAX_TASKS):
+        child = store.create_job("Synthetic settled specialist", parent_job_id=body["job_id"])
+        assert store.finish_job(child, "completed", result="Synthetic result")
+    before = store.get_goal(goal_id)
+    preview = body | {"action": "preview", "snapshot_sha256": "a" * 64,
+                      "note": "Owner reviewed the synthetic downstream result."}
+    save = preview | {"action": "save", "review_sha256": "b" * 64, "confirmed": True}
+    for request in (body, preview, save):
+        with pytest.raises(ValueError, match="exceeds the review limit"):
+            goal_dependency_impact(service, request)
+    assert store.get_goal(goal_id) == before

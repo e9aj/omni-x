@@ -43,3 +43,13 @@ export function goalDependencyHandoff(steps: ImpactStep[], selectedId: string): 
     ? [{ stepId: step.id, relation: direct.has(step.id) ? "direct" as const :
       ancestors.has(step.id) ? "transitive" as const : "recent" as const }] : []);
 }
+
+/** Direct graph neighbours for navigating a verified saved plan. */
+export function goalDependencyNeighbours(steps: ImpactStep[], selectedId: string): { before: string[]; after: string[] } {
+  goalDependencyImpact(steps, selectedId);
+  const selected = steps.find(step => step.id === selectedId)!;
+  return {
+    before: [...(selected.depends_on ?? [])],
+    after: steps.filter(step => step.depends_on?.includes(selectedId)).map(step => step.id),
+  };
+}

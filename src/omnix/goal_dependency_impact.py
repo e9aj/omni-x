@@ -5,6 +5,7 @@ import re
 import time
 
 from .goal_allowance_review import _quiescent_worker
+from .goal_recovery_tree import MAX_TASKS
 from .store import _LEARNING_SECRET_MARKERS, _valid_goal_checkpoint_shape
 
 
@@ -48,6 +49,14 @@ def goal_dependency_impact(service, body):
                     or not 1 <= len(impacts) <= 9 or index > row["current_step"]
                     or index == row["current_step"] and step["state"] == "accepted" and row["state"] != "completed"):
                 raise ValueError("This milestone has no reviewable downstream impact.")
+            tree = db.execute("""WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION
+                SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id LIMIT ?)
+                SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id""",
+                (body["job_id"], MAX_TASKS + 1)).fetchall()
+            if len(tree) > MAX_TASKS:
+                raise ValueError("The downstream task tree exceeds the review limit.")
+            if any(item["state"] in {"queued", "running"} or item["id"] in service._inflight for item in tree):
+                raise ValueError("Wait for the downstream task tree to settle.")
             bindings = store.goal_evidence_bindings(body["goal_id"])
             if bindings[index]["status"] != "upstream_review_required" or any(b["status"] != "current" for b in bindings[:index]):
                 raise ValueError("Review earlier evidence in order before this milestone.")
@@ -76,11 +85,6 @@ def goal_dependency_impact(service, body):
             evidence = step.get("evidence")
             if evidence is not None and (not isinstance(evidence, str) or len(evidence) > 2000 or _LEARNING_SECRET_MARKERS.search(evidence)):
                 raise ValueError("The saved downstream evidence cannot be safely reviewed here.")
-            tree = db.execute("""WITH RECURSIVE tree(id) AS (SELECT id FROM jobs WHERE id=? UNION
-                SELECT jobs.id FROM jobs JOIN tree ON jobs.parent_job_id=tree.id)
-                SELECT jobs.id,jobs.state FROM jobs JOIN tree ON jobs.id=tree.id""", (body["job_id"],)).fetchall()
-            if any(item["state"] in {"queued", "running"} or item["id"] in service._inflight for item in tree):
-                raise ValueError("Wait for the downstream task tree to settle.")
             snapshot = {"goal_id": body["goal_id"], "step_index": index, "step_id": body["step_id"], "job_id": body["job_id"],
                         "result_sha256": _hash(job["result"]), "sources": sorted(sources, key=lambda item: item["step_index"]),
                         "existing_evidence": step.get("evidence")}

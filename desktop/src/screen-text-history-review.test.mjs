@@ -13,7 +13,8 @@ function load(name, dependencies = {}) {
   return module.exports;
 }
 const history = load("screen-text-history");
-const { previewScreenTextHistory: preview, restoreReviewedScreenTextHistory: restore } =
+const { previewScreenTextHistory: preview, restoreReviewedScreenTextHistory: restore,
+  currentScreenTextHistoryReview: currentReview } =
   load("screen-text-history-review", { "./screen-text-history": history });
 let state = history.recordScreenTextChange(null, 4, "original", "redacted");
 state = history.recordScreenTextChange(state, 4, "redacted", "excerpt");
@@ -31,4 +32,9 @@ assert.throws(() => restore({ ...review, target: "tampered" }, state, 4, "excerp
 assert.throws(() => preview(state, 4, "excerpt", "undo", 3), /changed/);
 assert.throws(() => preview(state, 4, "excerpt", "undo", 0), /available/);
 assert.throws(() => preview(state, 4, "excerpt", "undo", 11), /available/);
+assert.equal(currentReview(review, state, 4, "excerpt"), review);
+assert.equal(currentReview(review, null, 4, "excerpt"), null);
+assert.equal(currentReview(review, state, 5, "excerpt"), null);
+assert.equal(currentReview(review, state, 4, "edited"), null);
+assert.equal(currentReview({ ...review, target: "private stale text" }, state, 4, "excerpt"), null);
 console.log("Screenshot text revision review checks passed");

@@ -25,6 +25,7 @@ assert.throws(() => impact(steps, "missing"));
 console.log("goal dependency impact checks passed");
 
 const { goalDependencyHandoff: handoff } = module.exports;
+const { goalDependencyNeighbours: neighbours } = module.exports;
 const chain = [{ id: "a" }, { id: "b", depends_on: ["a"] }, { id: "c" }, { id: "d" },
   { id: "e" }, { id: "f", depends_on: ["b", "d"] }];
 assert.deepEqual(handoff(chain, "f"), [
@@ -33,3 +34,7 @@ assert.deepEqual(handoff(chain, "f"), [
 ]);
 assert.deepEqual(handoff(chain, "a"), []);
 assert.throws(() => handoff([{ id: "a", depends_on: ["b"] }, { id: "b" }], "b"));
+assert.deepEqual(neighbours(steps, "a"), { before: [], after: ["b", "d"] });
+assert.deepEqual(neighbours(steps, "d"), { before: ["b", "a"], after: ["e"] });
+assert.deepEqual(neighbours(steps, "e"), { before: ["d", "c"], after: [] });
+assert.throws(() => neighbours([{ id: "a", depends_on: ["b"] }, { id: "b" }], "b"));

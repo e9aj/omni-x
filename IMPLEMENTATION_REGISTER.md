@@ -1504,3 +1504,11 @@ The exact 2cabf92 clean checkout passed the full Python suite, frontend producti
 Goal recovery now checks durable checkpoint bindings and cancels orphaned descendants before generic recovery can dispatch them. Adaptive trial review rejects shared runtime usage records. Batch receipt verification can reconstruct the original provenance of an unchanged moved export and still requires the exact saved note fingerprint. The local frontend regression suite passed 565 tests and the production build passed. Focused Goal, trial and diagnostic tests passed.
 
 The [2cabf92 Windows run](https://github.com/e9aj/omni-x/actions/runs/51466110651) failed actual worker isolation. The disposable manifest-free runtime reached a Winsock initialisation error 10107 in both workers. Redacted diagnostics now identify the nearest allowlisted importing component when available. The [9d1b099 Security run](https://github.com/e9aj/omni-x/actions/runs/51468459881) failed on a stale frontend test mock, corrected in this batch. Hosted validation for the next commit remains necessary.
+
+### 24 December 2026 - Bounded review and local privacy
+
+Goal dependency review rejects oversized task trees and supports direct, transitive and evidence-handoff navigation. Migration can open any verified conversation part. Guardian finding and report histories discard stale responses when their context changes. Clearing Screen text history also discards its preview and comparison. These views retain their existing approval and write boundaries.
+
+The full local Python run passed 2,717 tests with 60 skipped. The frontend run passed 569 tests, with the new startup report test also passing separately. The startup module report uses the production static graph and counted 1,580,618 rendered characters before minification, including 806,969 from App and 644,593 from React DOM. It excludes WebView2 and does not measure latency.
+
+[9d1b099 CI](https://github.com/e9aj/omni-x/actions/runs/51468459947) passed. Its [Windows run](https://github.com/e9aj/omni-x/actions/runs/51468459971) failed profile export verification and actual LPAC worker checks. The initial accessible input took 8,418 ms and the repeated-launch median was 1,161.5 ms. [64e99cf Security](https://github.com/e9aj/omni-x/actions/runs/51470500626) passed. Its CI and Windows runs were still active at review.

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ScreenTextHistory } from "./screen-text-history";
-import { previewScreenTextHistory, type ScreenTextHistoryReview as Review } from "./screen-text-history-review";
+import { currentScreenTextHistoryReview, previewScreenTextHistory, type ScreenTextHistoryReview as Review } from "./screen-text-history-review";
 import { compareScreenText, type ScreenTextComparison } from "./screen-text-comparison";
 
 export default function ScreenTextHistoryReview({ history, revision, text, disabled, onRestore }: {
@@ -9,16 +9,15 @@ export default function ScreenTextHistoryReview({ history, revision, text, disab
   const [choice, setChoice] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [notice, setNotice] = useState("");
+  // Drop the preview's copy of earlier private text when history is cleared or
+  // the reviewed draft changes. Returning null alone retains component state.
+  useEffect(() => {
+    setChoice(""); setReview(null); setComparison(null); setPage(0); setNotice("");
+  }, [history, revision, text]);
   const [comparison, setComparison] = useState<ScreenTextComparison | null>(null);
   const [page, setPage] = useState(0);
   const available = history?.revision === revision && history.current === text ? history : null;
-  let current: Review | null = null;
-  if (review && available) {
-    try {
-      const fresh = previewScreenTextHistory(available, revision, text, review.direction, review.steps);
-      if (fresh.revision === review.revision && fresh.current === review.current && fresh.target === review.target) current = review;
-    } catch { /* A stale preview cannot be restored. */ }
-  }
+  const current = currentScreenTextHistoryReview(review, available, revision, text);
   if (!available || (!available.past.length && !available.future.length)) return null;
   function preview() {
     if (disabled || !choice) return;

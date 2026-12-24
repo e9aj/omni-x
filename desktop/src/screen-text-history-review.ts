@@ -31,3 +31,13 @@ export function restoreReviewedScreenTextHistory(review: ScreenTextHistoryReview
   for (let i = 0; i < checked.steps; i++) next = moveScreenTextHistory(next, revision, next.current, checked.direction)!;
   return next;
 }
+
+/** A cleared or changed history must never expose a previous preview. */
+export function currentScreenTextHistoryReview(review: ScreenTextHistoryReview | null, history: ScreenTextHistory | null,
+  revision: number, current: string): ScreenTextHistoryReview | null {
+  if (!review || !history) return null;
+  try {
+    const fresh = previewScreenTextHistory(history, revision, current, review.direction, review.steps);
+    return fresh.revision === review.revision && fresh.current === review.current && fresh.target === review.target ? review : null;
+  } catch { return null; }
+}

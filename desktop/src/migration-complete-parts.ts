@@ -4,6 +4,14 @@ export type CompleteMigrationPart = {
 };
 const digest = /^[a-f0-9]{64}$/;
 
+/** Resolve the owner's one-based part number against the inspected part count. */
+export function migrationPartIndex(value: string, total: number): number | null {
+  if (typeof value !== "string" || !/^[1-9][0-9]?$/.test(value) ||
+      !Number.isSafeInteger(total) || total < 1 || total > 40) return null;
+  const index = Number(value) - 1;
+  return index < total ? index : null;
+}
+
 /** Validate the exact bounded note returned by the local source reader. */
 export async function checkedCompleteMigrationPart(raw: unknown, id: string, source: string, part: number): Promise<CompleteMigrationPart> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !digest.test(source) ||

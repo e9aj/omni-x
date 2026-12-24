@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import GuardianRetestInspection from "./GuardianRetestInspection";
 import GuardianRiskInspection from "./GuardianRiskInspection";
@@ -17,24 +17,38 @@ export default function GuardianFindingHistory({ assessment, findingId, updated,
   const [events, setEvents] = useState<FindingHistoryPage["events"]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const generation = useRef(0);
+  const identity = useRef({ assessmentId, findingId, updated, disabled });
+  identity.current = { assessmentId, findingId, updated, disabled };
+  useEffect(() => {
+    ++generation.current;
+    setPage(null); setEvents([]); setBusy(false); setError("");
+    return () => { ++generation.current; };
+  }, [assessmentId, findingId, updated]);
   async function load(before: number | null) {
     if (disabled || busy) return;
+    const ticket = ++generation.current;
+    const current = () => ticket === generation.current && !identity.current.disabled &&
+      identity.current.assessmentId === assessmentId && identity.current.findingId === findingId &&
+      identity.current.updated === updated;
     setBusy(true); setError("");
     try {
       const raw: unknown = await invoke("backend_security_workspace", { action: "finding_history",
         assessmentId, findingId, payload: { before, expected_updated: updated } });
       const next = parseFindingHistory(raw, assessmentId, findingId, updated, before);
+      if (!current()) return;
       setEvents((prior) => before === null ? next.events : [...prior, ...next.events]);
       setPage(next);
-    } catch { setError("History could not be loaded. Refresh the assessment if the finding changed."); }
-    finally { setBusy(false); }
+    } catch { if (current()) setError("History could not be loaded. Refresh the assessment if the finding changed."); }
+    finally { if (ticket === generation.current) setBusy(false); }
   }
   return <details className="candidate">
     <summary>Finding decision history</summary>
     <p className="muted">Saved decisions only. Owner notes and evidence text are omitted. These events do not independently verify a fix.</p>
     {carried && <GuardianFindingLineage assessmentId={assessmentId} findingId={findingId} updated={updated} disabled={disabled} />}
     {!page && <button type="button" disabled={disabled || busy} onClick={() => void load(null)}>Load finding history</button>}
-    {page && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
+    {page && page.assessment_id === assessmentId && page.finding_id === findingId && page.updated === updated && <><p>Finding recorded {new Date(page.finding_created * 1000).toLocaleString()}.</p>
+      <p className="muted">{events.length} saved decision(s) loaded. Load older decisions to include their retests in comparison.</p>
       <GuardianRetestComparison assessment={assessment} findingId={findingId} updated={updated}
         events={events} disabled={disabled || busy} onStage={onStage} />
       {events.length ? <ol>{events.map((event) => <li key={event.id}>

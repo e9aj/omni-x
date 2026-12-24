@@ -15,27 +15,34 @@ export default function GuardianReportHistory({ assessment, disabled }: {
   const [chosen, setChosen] = useState<ReportReceipt[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const alive = useRef(true);
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
+  const generation = useRef(0);
+  const identity = useRef({ id: assessment.id, updated: assessment.updated, disabled });
+  identity.current = { id: assessment.id, updated: assessment.updated, disabled };
   useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
+    ++generation.current;
+    setTarget(""); setHistory(null); setBaseline(null); setCurrent(null);
+    setCursor(null); setTrail([]); setChosen([]); setBusy(false); setNotice("");
+    return () => { ++generation.current; };
+  }, [assessment.id, assessment.updated]);
 
   function reset() {
     setHistory(null); setBaseline(null); setCurrent(null); setNotice("");
     setCursor(null); setTrail([]); setChosen([]);
   }
   async function review(compare: boolean, before = cursor, nextTrail = trail) {
-    if (disabled || busy || !target || (compare && (!history || !baseline || !current || baseline === current))) return;
+    if (disabled || busy || !assessment.targets.includes(target) || (compare && (!history ||
+        history.assessment_id !== assessment.id || history.updated !== assessment.updated ||
+        !baseline || !current || baseline === current))) return;
+    const ticket = ++generation.current;
+    const active = () => ticket === generation.current && !identity.current.disabled &&
+      identity.current.id === assessment.id && identity.current.updated === assessment.updated;
     setBusy(true); setNotice("");
     try {
       const raw: unknown = await invoke("backend_security_workspace", {
         action: "report_history", assessmentId: assessment.id, findingId: null,
         payload: { expected_updated: assessment.updated, target, baseline_id: compare ? baseline : null, current_id: compare ? current : null, before_id: before },
       });
-      if (!alive.current || disabledRef.current) return;
+      if (!active()) return;
       const result = requireReportHistory(raw, assessment.id, assessment.updated, target, compare ? baseline : null, compare ? current : null, before);
       if (compare && (JSON.stringify(result.receipts) !== JSON.stringify(history?.receipts) ||
           !result.comparison?.receipts.every(receipt => chosen.some(saved => JSON.stringify(saved) === JSON.stringify(receipt))))) {
@@ -45,8 +52,8 @@ export default function GuardianReportHistory({ assessment, disabled }: {
       setHistory(result);
       setNotice(compare ? "Saved receipt comparison ready." : "Saved report receipts loaded.");
     } catch {
-      if (alive.current) { reset(); setNotice("Saved report history could not be validated. Refresh the assessment and try again."); }
-    } finally { if (alive.current) setBusy(false); }
+      if (active()) { reset(); setNotice("Saved report history could not be validated. Refresh the assessment and try again."); }
+    } finally { if (ticket === generation.current) setBusy(false); }
   }
   const options = [...new Map([...(history?.receipts ?? []), ...chosen].map(item => [item.event_id, item])).values()]
     .sort((a, b) => b.event_id - a.event_id);
@@ -64,7 +71,7 @@ export default function GuardianReportHistory({ assessment, disabled }: {
         {assessment.targets.map((item) => <option key={item} value={item}>{item}</option>)}
       </select></label>
       <button type="button" disabled={!target} onClick={() => void review(false)}>Load saved report receipts</button>
-      {history && <>
+      {history && history.assessment_id === assessment.id && history.updated === assessment.updated && <>
         <div><button type="button" disabled={!trail.length} onClick={() => void review(false, trail[trail.length - 1] ?? null, trail.slice(0, -1))}>Previous receipts</button>
           <span> Page {trail.length + 1} </span>
           <button type="button" disabled={history.next_before_id === null} onClick={() => void review(false, history.next_before_id, [...trail, cursor])}>Older receipts</button></div>

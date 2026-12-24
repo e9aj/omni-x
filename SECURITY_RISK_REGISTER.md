@@ -924,3 +924,9 @@ P0-06 remains open. Fresh-profile timings and asset-size measurements cannot est
 Guardian history responses are bound to the active assessment or finding revision. Screen history reset clears the retained comparison as well as the preview. Goal dependency impact review rejects trees beyond the shared limit before approval. No permissions or execution routes were added.
 
 P0-05 remains high and blocked. The 9d1b099 packaged worker gates failed, and the native activation-context diagnostic still reported access denied. The isolated fixture does not establish actual worker boundaries. P0-06 remains open. The same run recorded 8,418 ms initial input and 1,161.5 ms repeated median. The 2cabf92 initial sample was 16,386 ms. Hosted load and OS caches were uncontrolled, so these samples do not establish a code-induced cold-start improvement. No new dependencies or migrations are required. Rollback is a normal revert of the related code commits.
+
+### 24 December 2026 - Hosted gate and local evidence
+
+[64e99cf Windows](https://github.com/e9aj/omni-x/actions/runs/51470500597) failed profile export filename verification and the actual LPAC worker gates. The initial accessible input took 21,360 ms, including 20,499 ms in hidden WebView construction. Ten repeated launches had a 1,159.5 ms median. Runner load and OS caches were uncontrolled. P0-05 remains high and blocked; P0-06 remains open.
+
+Canvas link indexing and deferred rendering change no execution permissions. The routing advisory is read-only, uses scoped evidence and cannot grant provider access. Screen selection still requires exact preview and confirmation. Invalid historical token records are excluded. No dependency, credential, isolation or database migration changes are required. Rollback is a normal revert.

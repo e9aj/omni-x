@@ -252,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
             if not config_path().exists() and settings.provider == "openai":
                 settings = Settings(provider="omniroute", model="auto/best-free", base_url="http://127.0.0.1:20128/v1", mode="FREE", allow_paid=False, max_cost_usd=0.0, tool_policy="ask")
             health = self._store().gateway_model_health(gateway_probe_scope(settings)) if settings.provider == "omniroute" else {}
-            self._json(200, {"preview": preview_model_routes(settings, health)})
+            self._json(200, {"preview": preview_model_routes(settings, health, self._store().provider_health(settings.provider))})
         elif self.path == "/v1/models":
             settings = load_settings()
             if not config_path().exists() and settings.provider == "openai":

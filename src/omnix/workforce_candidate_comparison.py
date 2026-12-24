@@ -51,19 +51,36 @@ def _observations(db, proposal: dict, revision: str) -> dict | None:
     durations = []
     for row in rows:
         if row["started"] is not None and row["finished"] is not None:
-            elapsed = float(row["finished"]) - float(row["started"])
+            try:
+                elapsed = float(row["finished"]) - float(row["started"])
+            except (TypeError, ValueError, OverflowError):
+                continue
             if math.isfinite(elapsed) and elapsed >= 0:
                 durations.append(elapsed)
     usage = {}
+    invalid = set(incomplete)
     routes = set()
     for row in db.execute("""SELECT task_id,provider,model,input_tokens,output_tokens FROM usage
                              WHERE task_id IN (SELECT value FROM json_each(?))""", (encoded_ids,)):
-        if row["task_id"] in incomplete:
+        task_id = row["task_id"]
+        if task_id in invalid:
             continue
-        total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
-        usage[row["task_id"]] = usage.get(row["task_id"], 0) + total
-        routes.add((row["provider"], row["model"]))
-    reported = [total for total in usage.values() if total > 0]
+        pair = (row["input_tokens"], row["output_tokens"])
+        route = (row["provider"], row["model"])
+        if (any(type(n) is not int or not 0 <= n <= 2_147_483_647 for n in pair)
+                or not any(pair) or not all(isinstance(v, str) and 0 < len(v) <= 200 for v in route)):
+            invalid.add(task_id)
+            continue
+        total, seen_routes = usage.setdefault(task_id, [0, set()])
+        usage[task_id][0] = total + sum(pair)
+        seen_routes.add(route)
+        if len(seen_routes) != 1:
+            invalid.add(task_id)
+    for task_id in invalid:
+        usage.pop(task_id, None)
+    for _, seen_routes in usage.values():
+        routes.update(seen_routes)
+    reported = [total for total, _ in usage.values()]
     route = (hashlib.sha256(json.dumps(sorted(routes), separators=(",", ":")).encode()).hexdigest()
              if len(routes) == 1 else None)
     return {"settled_tasks": len(rows), "failed_tasks": sum(row["state"] == "failed" for row in rows),

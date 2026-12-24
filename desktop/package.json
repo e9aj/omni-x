@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "measure:startup-assets": "node scripts/measure-startup-assets.mjs",
     "measure:startup-modules": "node scripts/measure-startup-modules.mjs",
+    "benchmark:brain-canvas": "node scripts/benchmark-brain-canvas.mjs",
     "test:startup-bundle": "node scripts/check-startup-bundle.mjs",
     "test:markdown": "node scripts/test-safe-markdown.mjs",
     "tauri": "tauri"

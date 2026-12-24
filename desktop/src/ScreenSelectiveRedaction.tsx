@@ -30,6 +30,14 @@ export default function ScreenSelectiveRedaction({ source, disabled, onApply }: 
       }} /></label>
       {issue && <p role="status">{issue}</p>}
       {phrase && !issue && <p role="status">{matches.length} exact match(es).</p>}
+      {matches.length > 0 && <div>
+        <button type="button" onClick={() => {
+          setSelected(matches.map((_, index) => index)); setPreview(null); setMessage("");
+        }}>Select all exact occurrences</button>
+        <button type="button" disabled={!selected.length} onClick={() => {
+          setSelected([]); setPreview(null); setMessage("");
+        }}>Clear occurrence selection</button>
+      </div>}
       {matches.map((match, index) => <div key={index}><label><input type="checkbox" checked={selected.includes(index)} onChange={(event) => {
         setSelected((items) => event.target.checked ? [...items, index] : items.filter((item) => item !== index));
         setPreview(null); setMessage("");

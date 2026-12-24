@@ -1512,3 +1512,11 @@ Goal dependency review rejects oversized task trees and supports direct, transit
 The full local Python run passed 2,717 tests with 60 skipped. The frontend run passed 569 tests, with the new startup report test also passing separately. The startup module report uses the production static graph and counted 1,580,618 rendered characters before minification, including 806,969 from App and 644,593 from React DOM. It excludes WebView2 and does not measure latency.
 
 [9d1b099 CI](https://github.com/e9aj/omni-x/actions/runs/51468459947) passed. Its [Windows run](https://github.com/e9aj/omni-x/actions/runs/51468459971) failed profile export verification and actual LPAC worker checks. The initial accessible input took 8,418 ms and the repeated-launch median was 1,161.5 ms. [64e99cf Security](https://github.com/e9aj/omni-x/actions/runs/51470500626) passed. Its CI and Windows runs were still active at review.
+
+### 24 December 2026 - Canvas performance and evidence review
+
+Brain canvas now loads on navigation and indexes links once per canvas revision. The [synthetic benchmark](desktop/scripts/benchmark-brain-canvas.mjs) compared identical results at 1,000 nodes and 3,000 edges over 20 samples. Median lookup time was 14.38 ms before and 0.51 ms after. This excludes rendering and WebView2 startup.
+
+Screen redaction can select or clear all bounded exact matches before preview. Routing preview shows a read-only, scoped probe advisory and separately labelled provider-wide last-success latency. Dispatch policy is unchanged. Historical Workforce comparison excludes malformed or mixed-route usage and invalid timings.
+
+The production frontend build and startup guard passed. Focused new Python and frontend tests passed. Full local suites are running for this batch. [d56a4e6 Security](https://github.com/e9aj/omni-x/actions/runs/51472108544) passed; its CI and Windows results were pending at review.

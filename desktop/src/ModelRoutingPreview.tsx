@@ -31,6 +31,12 @@ export default function ModelRoutingPreview({ connected }: { connected: boolean 
     <button type="button" disabled={!connected || busy} onClick={() => void inspect()}>{busy ? "Checking…" : "Preview saved routes"}</button>
     {error && <p role="status">{error}</p>}
     {preview && <div role="status"><p>Saved mode · {preview.mode}</p>
+      {preview.latency_recommendation && <p>Local advisory · {preview.latency_recommendation.provider}/{preview.latency_recommendation.model}
+        {" "}· probe p95 {Math.round(preview.latency_recommendation.probe_p95_ms)} ms · {preview.latency_recommendation.successful_probes} successful probes.
+        {" "}Ranked by saved probe reliability, then latency. Dispatch order remains unchanged.</p>}
+      {preview.provider_last_success && <p>Last successful provider request · {preview.provider_last_success.provider}
+        {" "}· {Math.round(preview.provider_last_success.last_success_ms)} ms · {new Date(preview.provider_last_success.updated * 1000).toLocaleString()}.
+        {" "}Provider-wide measurement; model identity is unavailable.</p>}
       {preview.routes.length ? <ol>{preview.routes.map((route) => <li key={`${route.provider}/${route.model}`}>
         {route.provider}/{route.model} · {labels[route.policy]}
         {route.probe && <small> · saved probe {route.probe.available ? "available" : "unavailable"} · p95 {route.probe.p95_latency_ms ?? "unknown"}{route.probe.p95_latency_ms === null ? "" : " ms"}</small>}

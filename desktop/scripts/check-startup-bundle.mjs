@@ -33,4 +33,8 @@ const browser = "src/BrowserWorkspace.tsx";
 if (!manifest[browser]?.isDynamicEntry || !all.has(browser) || initial.has(browser)) {
   throw new Error("Browser workspace must be deferred from the initial production bundle.");
 }
-console.log("Clipboard, offline recovery and the integration catalogue are deferred from the initial production bundle.");
+const canvas = "src/BrainCanvasView.tsx";
+if (!manifest[canvas]?.isDynamicEntry || !all.has(canvas) || initial.has(canvas)) {
+  throw new Error("Brain canvas must be deferred from the initial production bundle.");
+}
+console.log("Clipboard, offline recovery, integrations, browser and Brain canvas are deferred from the initial production bundle.");

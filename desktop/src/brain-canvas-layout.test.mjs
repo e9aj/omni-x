@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+const source = readFileSync(new URL("./brain-canvas-layout.ts", import.meta.url), "utf8");
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const module = { exports: {} };
+new Function("module", "exports", js)(module, module.exports);
+const first = { id: "1", path: "a", x: 0, y: 1 };
+const second = { id: "2", path: "b", x: 2, y: 3 };
+const edges = [{ source: "a", target: "b" }, { source: "missing", target: "a" }];
+const canvas = { nodes: [first, second, { ...first, id: "3" }], edges, viewport: { x: 0, y: 0, zoom: 1 } };
+assert.deepEqual(module.exports.resolveBrainCanvasLinks(canvas), [{ edge: edges[0], source: first, target: second }]);
+console.log("Brain canvas link checks passed");

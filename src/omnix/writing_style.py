@@ -10,7 +10,8 @@ _WRITING_STYLE_VALUES = {
 
 def writing_style_instruction(profile: object) -> str | None:
     """Turn a bounded, allowlisted local preference into ephemeral style guidance."""
-    if not isinstance(profile, dict) or set(profile) != {"version", *_WRITING_STYLE_VALUES} or profile.get("version") != 1:
+    if (not isinstance(profile, dict) or set(profile) != {"version", *_WRITING_STYLE_VALUES}
+            or type(profile.get("version")) is not int or profile["version"] != 1):
         return None
     if any(not isinstance(profile.get(key), str) or profile[key] not in allowed
            for key, allowed in _WRITING_STYLE_VALUES.items()):

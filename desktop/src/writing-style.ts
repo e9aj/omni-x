@@ -41,10 +41,10 @@ export function normaliseWritingStyleProfile(value: unknown): WritingStyleProfil
   const profile = value as Record<string, unknown>;
   const keys = ["version", "sentenceLength", "formatting", "voice", "contractions"];
   if (Object.keys(profile).some((key) => !keys.includes(key)) || keys.some((key) => !(key in profile))) return undefined;
-  if (profile.version !== 1 || !["short", "mixed", "long"].includes(String(profile.sentenceLength)) ||
-      !["prose", "mixed", "bullets"].includes(String(profile.formatting)) ||
-      !["neutral", "first-person"].includes(String(profile.voice)) ||
-      !["rare", "some"].includes(String(profile.contractions))) return undefined;
+  if (profile.version !== 1 || typeof profile.sentenceLength !== "string" || !["short", "mixed", "long"].includes(profile.sentenceLength) ||
+      typeof profile.formatting !== "string" || !["prose", "mixed", "bullets"].includes(profile.formatting) ||
+      typeof profile.voice !== "string" || !["neutral", "first-person"].includes(profile.voice) ||
+      typeof profile.contractions !== "string" || !["rare", "some"].includes(profile.contractions)) return undefined;
   return profile as WritingStyleProfile;
 }
 

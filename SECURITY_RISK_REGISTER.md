@@ -936,3 +936,9 @@ Canvas link indexing and deferred rendering change no execution permissions. The
 P0-05 remains high and blocked until actual packaged worker boundaries pass. The hosted activation-context access denial does not establish a safe production fix. Restricted execution remains disabled. P0-06 remains open because hosted first-launch timing is not an OS-cold benchmark.
 
 Moved-export comparison requires an exact saved note fingerprint and cannot create a note using rebound provenance. Incomplete or inconsistent provider usage is excluded from measurements. No new credentials, permissions, dependencies or database migrations are introduced. Rollback is a normal revert of the related code commit.
+
+### 24 December 2026 - Local review boundaries
+
+Handoff comparisons retain fingerprints locally for the selected milestone. Migration worklist reopening verifies the exact current export and imports nothing. Guardian retest observations remain labelled owner-attested and unverified. Malformed writing-style profiles are rejected. No execution authority, external access, credentials, dependencies or migrations are added.
+
+P0-05 and P0-06 remain unresolved. Packaged worker isolation and OS-cold startup require exact-head evidence. Rollback is a normal revert of the related code commit.

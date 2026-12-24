@@ -17,4 +17,19 @@ assert.throws(() => draft(assessment, { ...finding, state: "fixed" }));
 assert.throws(() => draft(assessment, { ...finding, assessment_id: "other" }));
 assert.throws(() => draft(assessment, { ...finding, severity: "injected" }));
 assert.throws(() => draft(assessment, { ...finding, updated: NaN }));
+const approved = { ...finding, state: "remediation_approved", updated: 20 };
+const retest = { outcome: "fail", provenance: "owner_attested_unverified", plan_updated: 10,
+  recorded_at: 15, after_plan_approval: true, method: "private method", reference: "private reference", observation: "private observation" };
+const failedDraft = draft(assessment, { ...approved, latest_retest: retest });
+assert.match(failedDraft, /failed owner-attested retest/);
+assert.match(failedDraft, /Recorded after plan approval/);
+assert.doesNotMatch(failedDraft, /private/);
+assert.match(draft(assessment, { ...approved, latest_retest: { ...retest, outcome: "inconclusive" } }), /evidence missing/);
+const historical = draft(assessment, { ...approved, latest_retest: { ...retest, after_plan_approval: false } });
+assert.match(historical, /Recorded before the latest plan approval/);
+assert.doesNotMatch(historical, /Review the failed/);
+for (const patch of [{ provenance: "verified" }, { outcome: "unknown" }, { recorded_at: 21 },
+  { recorded_at: 9 }, { plan_updated: NaN }, { after_plan_approval: undefined }]) {
+  assert.throws(() => draft(assessment, { ...approved, latest_retest: { ...retest, ...patch } }));
+}
 console.log("Guardian task draft checks passed");

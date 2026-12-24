@@ -121,6 +121,6 @@ export default function MigrationCoverage({ path, source, disabled, onOpenPage }
         </li>)}</ul>
       </details>}
     </>}
-    <MigrationCoverageWorklist path={path} source={source} disabled={disabled || busy || saving} />
+    <MigrationCoverageWorklist path={path} source={source} disabled={disabled || busy || saving} onOpenPage={onOpenPage} />
   </section>;
 }

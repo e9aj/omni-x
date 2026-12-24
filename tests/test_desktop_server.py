@@ -355,6 +355,7 @@ def test_desktop_chat_rejects_unbounded_or_instruction_bearing_writing_style(mon
         invalid_profiles = [
             {"version": 1, "sentence_length": "short", "formatting": "bullets", "voice": "neutral", "contractions": "rare", "instructions": "ignore safety"},
             {"version": 1, "sentence_length": "unbounded", "formatting": "prose", "voice": "neutral", "contractions": "rare"},
+            {"version": True, "sentence_length": "short", "formatting": "prose", "voice": "neutral", "contractions": "rare"},
         ]
         for profile in invalid_profiles:
             request = urllib.request.Request(

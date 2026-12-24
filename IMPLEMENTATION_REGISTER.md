@@ -1528,3 +1528,9 @@ Goal successor previews identify accepted prerequisites left in the source goal.
 Workforce evidence now rejects malformed, incomplete and mixed-route task usage and invalid durations consistently in comparison, monitoring and overview. Previously saved receipts are unchanged. The frontend suite passed 574 tests. The preceding full Python run passed 2,724 tests with 60 skipped, and 23 focused evidence tests passed. The final full Python run is in progress.
 
 [76faedc Security](https://github.com/e9aj/omni-x/actions/runs/51473489808) passed. Its [CI](https://github.com/e9aj/omni-x/actions/runs/51473489684) and [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/51473489819) runs were still in progress at review.
+
+### 24 December 2026 - Goal handoffs and saved review worklists
+
+Goal owners can pin local handoff fingerprints and compare source changes after inspecting the current handoff. Guardian remediation drafts distinguish failed, inconclusive and historical owner-attested retests. Migration can reopen a saved coverage worklist only after checking it against fresh exact-export coverage, then recheck the selected conversation page before opening it for review.
+
+Writing-style profiles now require exact scalar types at both the desktop and runtime boundaries. Focused tests and TypeScript checks passed. The full frontend and Python runs are in progress. [036cfa4 Security](https://github.com/e9aj/omni-x/actions/runs/51474876423) passed; [CI](https://github.com/e9aj/omni-x/actions/runs/51474876444) and [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/51474876351) were in progress at review.

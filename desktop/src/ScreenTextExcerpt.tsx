@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { previewScreenTextExcerpt, screenExcerptLines, screenTextExcerptMatches, type ScreenTextExcerpt } from "./screen-text-excerpt";
 import ScreenTextPassages from "./ScreenTextPassages";
 import ScreenMultiRedaction from "./ScreenMultiRedaction";
@@ -9,6 +9,10 @@ export default function ScreenTextExcerpt({ source, disabled, onApply }: {
   const [selection, setSelection] = useState<{ source: string; indices: number[] }>({ source: "", indices: [] });
   const [preview, setPreview] = useState<ScreenTextExcerpt | null>(null);
   const [message, setMessage] = useState("");
+  // Drop references to previous private text even when the new source is empty.
+  useEffect(() => {
+    setSelection({ source: "", indices: [] }); setPreview(null); setMessage("");
+  }, [source]);
   let lines: string[] | null;
   try { lines = screenExcerptLines(source); }
   catch { lines = null; }

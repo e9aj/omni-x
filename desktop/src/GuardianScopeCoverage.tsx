@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SecurityAssessment } from "./security-types";
-import { filterGuardianCoverage, parseGuardianScopeCoverage, type CoverageFilter, type GuardianScopeCoverage } from "./guardian-scope-coverage";
+import { COVERAGE_REASON_LABELS, filterGuardianCoverage, parseGuardianScopeCoverage, type CoverageFilter, type GuardianScopeCoverage } from "./guardian-scope-coverage";
 import GuardianScopeGapPlanning from "./GuardianScopeGapPlanning";
 
 export function GuardianScopeCoverageReview({ assessment, disabled, onStage }: {
@@ -51,6 +51,8 @@ export function GuardianScopeCoverageReview({ assessment, disabled, onStage }: {
       <ul>{rows.slice(page * 25, (page + 1) * 25).map((row) => <li key={`${row.target}:${row.method}`}>
         {row.target} · {row.method.replaceAll("_", " ")} · {row.recorded === 0 ? "No saved activity" : `${row.recorded} saved activity record(s)`}
         {row.partial > 0 && ` · ${row.partial} partial`}{row.unverified_imports > 0 && ` · ${row.unverified_imports} unverified import(s)`}
+        {current.partial_reasons?.filter(reason => reason.target === row.target && reason.method === row.method).map(reason =>
+          <small key={reason.reason}> · {COVERAGE_REASON_LABELS[reason.reason]} ({reason.records} record(s))</small>)}
       </li>)}</ul>
       {rows.length > 25 && <nav aria-label="Scope coverage pages">
         <button type="button" disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous page</button>

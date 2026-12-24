@@ -16,6 +16,13 @@ assert.deepEqual(filter(rows, "partial", " SECRET review "), [rows[1]]);
 assert.deepEqual(filter(rows, "imports", "workspace://current"), [rows[1]]);
 assert.deepEqual(filter(rows, "all", "absent"), []);
 assert.equal(rows.length, 2);
+const reason = { target: rows[1].target, method: rows[1].method, reason: "skipped_files", records: 1 };
+const withReason = { ...data, rows, partial_reasons: [reason] };
+assert.deepEqual(parse(withReason, assessment), withReason);
+for (const partial_reasons of [[reason, reason], [{ ...reason, reason: "private" }],
+  [{ ...reason, records: 2 }], [{ ...reason, target: "outside" }]]) {
+  assert.throws(() => parse({ ...withReason, partial_reasons }, assessment));
+}
 for (const changed of [
   { updated: 43 }, { assessment_id: "other" }, { provenance: "verified" },
   { rows: [data.rows[0], data.rows[0]] },

@@ -930,3 +930,9 @@ P0-05 remains high and blocked. The 9d1b099 packaged worker gates failed, and th
 [64e99cf Windows](https://github.com/e9aj/omni-x/actions/runs/51470500597) failed profile export filename verification and the actual LPAC worker gates. The initial accessible input took 21,360 ms, including 20,499 ms in hidden WebView construction. Ten repeated launches had a 1,159.5 ms median. Runner load and OS caches were uncontrolled. P0-05 remains high and blocked; P0-06 remains open.
 
 Canvas link indexing and deferred rendering change no execution permissions. The routing advisory is read-only, uses scoped evidence and cannot grant provider access. Screen selection still requires exact preview and confirmation. Invalid historical token records are excluded. No dependency, credential, isolation or database migration changes are required. Rollback is a normal revert.
+
+### 24 December 2026 - Evidence and recovery controls
+
+P0-05 remains high and blocked until actual packaged worker boundaries pass. The hosted activation-context access denial does not establish a safe production fix. Restricted execution remains disabled. P0-06 remains open because hosted first-launch timing is not an OS-cold benchmark.
+
+Moved-export comparison requires an exact saved note fingerprint and cannot create a note using rebound provenance. Incomplete or inconsistent provider usage is excluded from measurements. No new credentials, permissions, dependencies or database migrations are introduced. Rollback is a normal revert of the related code commit.

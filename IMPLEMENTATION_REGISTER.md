@@ -1520,3 +1520,11 @@ Brain canvas now loads on navigation and indexes links once per canvas revision.
 Screen redaction can select or clear all bounded exact matches before preview. Routing preview shows a read-only, scoped probe advisory and separately labelled provider-wide last-success latency. Dispatch policy is unchanged. Historical Workforce comparison excludes malformed or mixed-route usage and invalid timings.
 
 The production frontend build and startup guard passed. Focused new Python and frontend tests passed. Full local suites are running for this batch. [d56a4e6 Security](https://github.com/e9aj/omni-x/actions/runs/51472108544) passed; its CI and Windows results were pending at review.
+
+### 24 December 2026 - Evidence and recovery review
+
+Goal successor previews identify accepted prerequisites left in the source goal. Guardian coverage explains bounded partial results. Screen history clearing also clears its comparison. Ordinary migration recovery can compare an unchanged moved export using its original provenance and exact saved note digest. Creating a new note from rebound provenance remains unavailable.
+
+Workforce evidence now rejects malformed, incomplete and mixed-route task usage and invalid durations consistently in comparison, monitoring and overview. Previously saved receipts are unchanged. The frontend suite passed 574 tests. The preceding full Python run passed 2,724 tests with 60 skipped, and 23 focused evidence tests passed. The final full Python run is in progress.
+
+[76faedc Security](https://github.com/e9aj/omni-x/actions/runs/51473489808) passed. Its [CI](https://github.com/e9aj/omni-x/actions/runs/51473489684) and [Windows Desktop](https://github.com/e9aj/omni-x/actions/runs/51473489819) runs were still in progress at review.

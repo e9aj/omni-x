@@ -115,3 +115,19 @@ def test_source_must_be_stopped_and_note_non_sensitive(stopped_goal):
         store.db.execute("UPDATE request_budgets SET used=0 WHERE id=?", (ident,))
     with pytest.raises(ValueError, match="retry allowance"):
         preview(service, ident)
+
+
+def test_successor_discloses_source_only_prerequisite(stopped_goal):
+    service, store, ident = stopped_goal
+    steps = store.get_goal(ident)["steps"]
+    steps[2]["depends_on"].append(steps[0]["id"])
+    with store.db:
+        store.db.execute("UPDATE goals SET steps_json=? WHERE id=?", (json.dumps(steps), ident))
+    review = preview(service, ident)
+    assert review["remaining"][0]["source_prerequisites"] == []
+    assert review["remaining"][1]["source_prerequisites"] == [{
+        "step_id": steps[0]["id"], "milestone": 1, "criterion": "Verify first result",
+        "result_sha256": steps[0]["result_binding"]["result_sha256"],
+    }]
+    draft = create(service, ident, review)["goal"]
+    assert draft["steps"][1]["depends_on"] == [draft["steps"][0]["id"]]

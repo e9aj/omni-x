@@ -40,6 +40,7 @@ def _review_locked(store, goal_id, requests, tokens, note):
         raise ValueError("A successor draft was already created for this goal.")
     tree = recovery_tree_snapshot(store.db, goal_id, step)
     remaining = []
+    prior_by_id = {item["id"]: (index, item) for index, item in enumerate(steps[:cursor])}
     for index, item in enumerate(steps[cursor:], cursor):
         if index > cursor and (item.get("state") != "pending" or item.get("job_id") or item.get("attempts")):
             raise ValueError("Later milestones are not untouched.")
@@ -48,7 +49,22 @@ def _review_locked(store, goal_id, requests, tokens, note):
         criterion = next((c for c in criteria if c["id"] == item["criterion_ids"][0]), None)
         if not criterion or _LEARNING_SECRET_MARKERS.search(criterion["text"]):
             raise ValueError("A remaining criterion cannot be safely copied.")
-        remaining.append({"step_id": item["id"], "criterion": criterion["text"], "depends_on": item.get("depends_on", [])})
+        source_prerequisites = []
+        for dependency in item.get("depends_on", []):
+            if dependency not in prior_by_id:
+                continue
+            source_index, source = prior_by_id[dependency]
+            source_criterion = next((c for c in criteria if c["id"] == source["criterion_ids"][0]), None)
+            binding = source.get("result_binding")
+            if (source.get("state") != "accepted" or not isinstance(binding, dict)
+                    or not isinstance(binding.get("result_sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", binding["result_sha256"])
+                    or not source_criterion or _LEARNING_SECRET_MARKERS.search(source_criterion["text"])):
+                raise ValueError("A source prerequisite cannot be safely reviewed.")
+            source_prerequisites.append({"step_id": dependency, "milestone": source_index + 1,
+                                         "criterion": source_criterion["text"], "result_sha256": binding["result_sha256"]})
+        remaining.append({"step_id": item["id"], "criterion": criterion["text"], "depends_on": item.get("depends_on", []),
+                          "source_prerequisites": source_prerequisites})
     if not remaining or _LEARNING_SECRET_MARKERS.search(row["objective"]):
         raise ValueError("The remaining goal cannot be safely copied.")
     review = {"goal_id": goal_id, "objective": row["objective"], "remaining": remaining,

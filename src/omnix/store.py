@@ -15,7 +15,7 @@ from functools import wraps
 from pathlib import Path
 
 from .config import data_dir
-from .usage_evidence import USAGE_EVIDENCE_INDEXES, unreported_usage_tasks
+from .usage_evidence import USAGE_EVIDENCE_INDEXES, unreported_usage_tasks, validated_usage_by_task, measured_duration
 from .workforce_reconsideration_inbox import WORKFORCE_REVIEW_INDEXES
 
 _DB_LOCKS: dict[str, threading.RLock] = {}
@@ -4258,18 +4258,9 @@ class Store:
             # sample. SQLite filters before rows cross into Python, even when
             # unrelated task/usage history is large.
             selected_json = json.dumps(sorted(selected_ids))
-            incomplete_usage = unreported_usage_tasks(self.db, selected_ids)
-            for row in self.db.execute(
-                "SELECT task_id,provider,model,input_tokens,output_tokens FROM usage "
-                "WHERE task_id IN (SELECT value FROM json_each(?))", (selected_json,)
-            ):
-                if row["task_id"] in incomplete_usage:
-                    continue
-                total = max(0, int(row["input_tokens"])) + max(0, int(row["output_tokens"]))
-                item = usage.setdefault(row["task_id"], [0, 0])
-                item[0] += total
-                item[1] = max(item[1], int(total > 0))
-                usage_routes.setdefault(row["task_id"], set()).add((row["provider"], row["model"]))
+            validated = validated_usage_by_task(self.db, selected_ids)
+            usage = {task: [value["tokens"], 1] for task, value in validated.items()}
+            usage_routes = {task: {value["route"]} for task, value in validated.items()}
             for row in self.db.execute(
                 "SELECT task_id,rating FROM task_learning "
                 "WHERE rating IS NOT NULL AND task_id IN (SELECT value FROM json_each(?))", (selected_json,)
@@ -4283,8 +4274,8 @@ class Store:
             completed = sum(row["state"] == "completed" for row in sample)
             failed = sum(row["state"] == "failed" for row in sample)
             cancelled = sum(row["state"] == "cancelled" for row in sample)
-            timed = [max(0.0, float(row["finished"]) - float(row["started"])) for row in sample
-                     if row["state"] in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None]
+            timed = [duration for row in sample if row["state"] in {"completed", "failed"}
+                     and (duration := measured_duration(row["started"], row["finished"])) is not None]
             rated = [ratings[row["id"]] for row in sample if row["id"] in ratings]
             usage_rows = [usage[row["id"]] for row in sample
                           if row["state"] in {"completed", "failed"}
@@ -4373,27 +4364,18 @@ class Store:
         ratings = [int(row["rating"]) for row in self.db.execute(
             "SELECT rating FROM task_learning WHERE task_id IN (SELECT value FROM json_each(?))",
             (json.dumps(ids),)).fetchall()]
-        usage = self.db.execute(
-            """SELECT task_id,SUM(input_tokens+output_tokens) AS tokens,
-                       MAX(CASE WHEN input_tokens>0 OR output_tokens>0 THEN 1 ELSE 0 END) AS reported
-                  FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) GROUP BY task_id""",
-            (json.dumps(ids),)).fetchall()
-        incomplete_usage = unreported_usage_tasks(self.db, ids)
-        reported = [max(0, int(row["tokens"] or 0)) for row in usage
-                    if row["reported"] and row["task_id"] not in incomplete_usage]
-        routes = self.db.execute(
-            "SELECT DISTINCT provider,model FROM usage WHERE task_id IN (SELECT value FROM json_each(?)) LIMIT 2",
-            (json.dumps(ids),)).fetchall()
-        route_fingerprint = (hashlib.sha256(json.dumps(sorted((row["provider"], row["model"]) for row in routes),
-                                                separators=(",", ":")).encode()).hexdigest()
+        usage = validated_usage_by_task(self.db, ids)
+        reported = [item["tokens"] for item in usage.values()]
+        routes = {item["route"] for item in usage.values()}
+        route_fingerprint = (hashlib.sha256(json.dumps(sorted(routes), separators=(",", ":")).encode()).hexdigest()
                              if len(routes) == 1 else None)
         # Bound the settled cohort itself. Queued/running children must not
         # evict historical outcomes before an owner reviews a saved proposal.
         settled = rows
         failed = sum(row["state"] == "failed" for row in settled)
         attempts = sum(max(0, int(row["attempts"] or 0)) for row in settled)
-        durations = [max(0.0, float(row["finished"]) - float(row["started"])) for row in settled
-                     if row["started"] is not None and row["finished"] is not None]
+        durations = [duration for row in settled
+                     if (duration := measured_duration(row["started"], row["finished"])) is not None]
         count = len(settled)
         signal = proposal["signal"]
         token_regression = None
@@ -4444,20 +4426,13 @@ class Store:
         rows = self.db.execute(
             """SELECT j.id, j.state, j.attempts, j.started, j.finished, j.policy_json,
                       COALESCE(d.role, 'specialist') AS role,
-                      l.rating, l.state AS review_state, l.instruction_proposal,
-                      COALESCE(u.total_tokens, 0) AS reported_tokens,
-                      COALESCE(u.usage_samples, 0) AS usage_samples
+                      l.rating, l.state AS review_state, l.instruction_proposal
                FROM jobs j LEFT JOIN delegations d ON d.child_job_id=j.id
                LEFT JOIN task_learning l ON l.task_id=j.id
-               LEFT JOIN (SELECT task_id, SUM(input_tokens + output_tokens) AS total_tokens,
-                                 MAX(CASE WHEN input_tokens > 0 OR output_tokens > 0 THEN 1 ELSE 0 END) AS usage_samples
-                          FROM usage WHERE task_id IN
-                              (SELECT id FROM jobs WHERE parent_job_id IS NOT NULL ORDER BY updated DESC,id DESC LIMIT ?)
-                          GROUP BY task_id) u ON u.task_id=j.id
                WHERE j.parent_job_id IS NOT NULL
-               ORDER BY j.updated DESC,j.id DESC LIMIT ?""", (safe_limit, safe_limit)
+               ORDER BY j.updated DESC,j.id DESC LIMIT ?""", (safe_limit,)
         ).fetchall()
-        incomplete_usage = unreported_usage_tasks(self.db, (row["id"] for row in rows))
+        usage = validated_usage_by_task(self.db, (row["id"] for row in rows))
         groups: dict[str, dict] = {}
         agent_groups: dict[tuple[str, str, str], dict] = {}
         for row in rows:
@@ -4475,15 +4450,16 @@ class Store:
             else:
                 item["running_or_queued"] += 1
             item["attempts_total"] += max(0, int(row["attempts"] or 0))
-            if state in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None:
-                item["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
+            duration = measured_duration(row["started"], row["finished"])
+            if state in {"completed", "failed"} and duration is not None:
+                item["duration_total"] += duration
                 item["duration_samples"] += 1
             if row["rating"] is not None:
                 item["rating_total"] += int(row["rating"])
                 item["rating_samples"] += 1
-            if row["id"] not in incomplete_usage:
-                item["reported_tokens"] += max(0, int(row["reported_tokens"] or 0))
-                item["usage_samples"] += max(0, int(row["usage_samples"] or 0))
+            if row["id"] in usage:
+                item["reported_tokens"] += usage[row["id"]]["tokens"]
+                item["usage_samples"] += 1
             if row["review_state"] == "approved" and row["instruction_proposal"]:
                 item["manual_use_approved"] += 1
             elif row["review_state"] == "rejected" and row["instruction_proposal"]:
@@ -4506,8 +4482,8 @@ class Store:
                     "provider_reported_token_samples": 0})
                 agent["observed_tasks"] += 1
                 agent["attempts_total"] += max(0, int(row["attempts"] or 0))
-                if state in {"completed", "failed"} and row["started"] is not None and row["finished"] is not None:
-                    agent["duration_total"] += max(0.0, float(row["finished"]) - float(row["started"]))
+                if state in {"completed", "failed"} and duration is not None:
+                    agent["duration_total"] += duration
                     agent["duration_samples"] += 1
                 if state in {"completed", "failed", "cancelled"}:
                     agent[state] += 1
@@ -4519,8 +4495,9 @@ class Store:
                 if row["rating"] is not None:
                     agent["ratings_total"] += int(row["rating"])
                     agent["rating_count"] += 1
-                agent["provider_reported_tokens"] += 0 if row["id"] in incomplete_usage else max(0, int(row["reported_tokens"] or 0))
-                agent["provider_reported_token_samples"] += 0 if row["id"] in incomplete_usage else max(0, int(row["usage_samples"] or 0))
+                if row["id"] in usage:
+                    agent["provider_reported_tokens"] += usage[row["id"]]["tokens"]
+                    agent["provider_reported_token_samples"] += 1
         result = []
         for item in groups.values():
             result.append({

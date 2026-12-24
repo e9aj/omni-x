@@ -26,6 +26,7 @@ def assessment_scope_coverage(assessment: dict) -> dict:
     rows = {(target, method): {"target": target, "method": method, "recorded": 0,
                               "partial": 0, "unverified_imports": 0}
             for target in targets for method in methods}
+    reasons = {}
     event_methods = {"source_review_completed": "source_review",
                      "secret_review_completed": "secret_review",
                      "dependency_review_completed": "dependency_review",
@@ -75,6 +76,20 @@ def assessment_scope_coverage(assessment: dict) -> dict:
                 raise ValueError("saved assessment activity is invalid")
         row = rows[target, method]
         row["recorded"] += 1
+        causes = []
+        if detail.get("truncated"):
+            causes.append("result_limit")
+        if detail.get("traversal_truncated"):
+            causes.append("traversal_limit")
+        if detail.get("skipped_files", 0):
+            causes.append("skipped_files")
+        if kind in {"source_review_completed", "secret_review_completed"} and detail.get("finding_count") == 50:
+            causes.append("finding_limit")
+        if kind in {"sarif_imported", "bandit_imported"} and detail.get("results_seen", 0) > detail.get("findings_imported", 0):
+            causes.append("import_omissions")
+        for cause in causes:
+            key = (target, method, cause)
+            reasons[key] = reasons.get(key, 0) + 1
         if (detail.get("truncated") or detail.get("traversal_truncated") or detail.get("skipped_files", 0)
                 or kind in {"source_review_completed", "secret_review_completed"} and detail.get("finding_count") == 50):
             row["partial"] += 1
@@ -84,4 +99,6 @@ def assessment_scope_coverage(assessment: dict) -> dict:
                 row["partial"] += 1
     return {"assessment_id": assessment["id"], "updated": assessment["updated"],
             "provenance": "saved_activity_not_complete_or_independently_verified",
-            "rows": list(rows.values())}
+            "rows": list(rows.values()), "partial_reasons": [
+                {"target": target, "method": method, "reason": reason, "records": count}
+                for (target, method, reason), count in sorted(reasons.items())]}

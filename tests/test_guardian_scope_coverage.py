@@ -63,8 +63,11 @@ def test_imports_are_unverified_and_legacy_omissions_are_partial(tmp_path):
         "target": "https://example.org", "sha256": "a" * 64, "results_seen": 3,
         "findings_imported": 2, "provenance": "unverified",
     })}
-    rows = assessment_scope_coverage(saved | {"report_events": [event]})["rows"]
+    coverage = assessment_scope_coverage(saved | {"report_events": [event]})
+    rows = coverage["rows"]
     assert rows[0] == {"target": "https://example.org", "method": "report_import", "recorded": 1,
                        "partial": 1, "unverified_imports": 1}
     assert rows[1]["recorded"] == 0
+    assert coverage["partial_reasons"] == [{"target": "https://example.org", "method": "report_import",
+                                           "reason": "import_omissions", "records": 1}]
     store.db.close()

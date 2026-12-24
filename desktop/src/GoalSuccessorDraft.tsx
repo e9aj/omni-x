@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type Review = { goal_id: string; objective: string; remaining: Array<{ step_id: string; criterion: string; depends_on: string[] }>;
+type Review = { goal_id: string; objective: string; remaining: Array<{ step_id: string; criterion: string; depends_on: string[];
+  source_prerequisites: Array<{ step_id: string; milestone: number; criterion: string; result_sha256: string }> }>;
   request_limit: number; token_limit: number; owner_note: string; source_tree_sha256: string; review_sha256: string; paid_authorized: false };
 type Draft = { id: string; state: string; paid_authorized: boolean; workforce_id?: string | null;
   workforce_revision?: string | null; acceptance_criteria: Array<{ text: string }>;
@@ -31,7 +32,10 @@ export function GoalSuccessorDraft({ goalId, connected, onCreated }: {
       if (r.goal_id !== goalId || r.request_limit !== requests || r.token_limit !== tokens || r.owner_note !== note.trim() ||
           r.paid_authorized !== false || !hash(r.review_sha256) || !hash(r.source_tree_sha256) ||
           typeof r.objective !== "string" || !Array.isArray(r.remaining) || !r.remaining.length || r.remaining.length > 10 ||
-          !r.remaining.every(s => typeof s.step_id === "string" && typeof s.criterion === "string" && Array.isArray(s.depends_on))) throw new Error();
+          !r.remaining.every(s => typeof s.step_id === "string" && typeof s.criterion === "string" && Array.isArray(s.depends_on) &&
+            Array.isArray(s.source_prerequisites) && s.source_prerequisites.every(p => typeof p.step_id === "string" &&
+              s.depends_on.includes(p.step_id) && Number.isInteger(p.milestone) && p.milestone > 0 &&
+              typeof p.criterion === "string" && hash(p.result_sha256)))) throw new Error();
       setReview(r);
     } catch { setNotice("A successor is available only for a settled, stopped goal with no direct retry allowance. Refresh and review the source."); }
     finally { setBusy(false); }
@@ -68,7 +72,11 @@ export function GoalSuccessorDraft({ goalId, connected, onCreated }: {
       <button type="button" disabled={!valid} onClick={() => void preview()}>Preview successor draft</button>
       {review && <section aria-label="Reviewed successor draft">
         <h5>Objective</h5><p>{review.objective}</p><h5>Remaining criteria</h5>
-        <ol>{review.remaining.map(s => <li key={s.step_id}>{s.criterion}<small> · {s.depends_on.length} saved prerequisite(s)</small></li>)}</ol>
+        <ol>{review.remaining.map(s => <li key={s.step_id}>{s.criterion}<small> · {s.depends_on.length - s.source_prerequisites.length} prerequisites retained in draft</small>
+          {s.source_prerequisites.length > 0 && <ul>{s.source_prerequisites.map(p => <li key={p.step_id}>
+            Source milestone {p.milestone} · {p.criterion} · result <code>{p.result_sha256.slice(0, 12)}</code>
+            {" "}· dependency stays in source; review its evidence before starting the draft.
+          </li>)}</ul>}</li>)}</ol>
         <p>New limits {review.request_limit} requests and {review.token_limit} tokens. Previous usage stays with the source.</p>
         <p>Review note: {review.owner_note}</p>
         <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />

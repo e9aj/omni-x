@@ -1,3 +1,6 @@
+import { scanScreenSensitiveText } from "./screen-sensitive-scan";
+import type { ScreenSensitiveCategory } from "./screen-redaction";
+
 export type ScreenDescriptionFields = { summary: string; detail: string; order: string };
 export type ScreenDescriptionReview = { revision: number; fields: ScreenDescriptionFields; markdown: string };
 
@@ -36,4 +39,10 @@ export function reviewedScreenDescription(review: ScreenDescriptionReview, revis
 export function reviewedScreenShortAlternative(review: ScreenDescriptionReview, revision: number, fields: ScreenDescriptionFields): string {
   reviewedScreenDescription(review, revision, fields);
   return fields.summary.trim();
+}
+/** Count possible private patterns in the exact owner-authored draft after revalidating it. */
+export function reviewedScreenDescriptionSensitiveCounts(review: ScreenDescriptionReview, revision: number,
+  fields: ScreenDescriptionFields): Record<ScreenSensitiveCategory, number> {
+  reviewedScreenDescription(review, revision, fields);
+  return scanScreenSensitiveText([fields.summary, fields.detail, fields.order].join("\n"));
 }

@@ -942,3 +942,15 @@ Moved-export comparison requires an exact saved note fingerprint and cannot crea
 Handoff comparisons retain fingerprints locally for the selected milestone. Migration worklist reopening verifies the exact current export and imports nothing. Guardian retest observations remain labelled owner-attested and unverified. Malformed writing-style profiles are rejected. No execution authority, external access, credentials, dependencies or migrations are added.
 
 P0-05 and P0-06 remain unresolved. Packaged worker isolation and OS-cold startup require exact-head evidence. Rollback is a normal revert of the related code commit.
+
+### 24 December 2026 - Safe restart review and Screen Awareness
+
+Goal recovery notices disclose only fixed event categories and never replay tasks. Screen pattern counts are local, heuristic and do not redact automatically. Migration recovery remains exact-source and read-only. No execution authority, credentials, dependencies, migration or configuration changed.
+
+P0-05 actual packaged LPAC boundaries and P0-06 comparable OS-cold startup remain unresolved. Rollback is a normal revert of the relevant code commit.
+
+### 24 December 2026 - LPAC and startup evidence
+
+P0-05 remains high and blocked. The actual provider and Guardian workers still fail in LPAC. Activation-context creation is denied even for a minimal manifest. The evidence does not justify removing the Python manifest, widening filesystem access or enabling restricted execution. The loader-snap diagnostic itself returned unavailable; the ETW and explicit runtime controls provide the evidence above, without an actual Python failure call stack. Keep restricted execution disabled.
+
+P0-06 remains open. Cold accessible input was 6,919 ms in this hosted run, with 6,341 ms in hidden WebView construction. Repeat samples use uncontrolled host caches and runner load. The strict foreground acceptance also failed when another hosted process held focus. No security policy or acceptance criteria were changed. No dependencies or migrations were added. Roll back the functional changes with normal revert; do not relax LPAC or foreground controls.

@@ -627,6 +627,17 @@ class TaskService:
                     break
         if prior_evidence_issue and goal["state"] != "cancelled":
             next_action = "review_checkpoint"
+        recovery_notice = None
+        if goal["state"] == "paused":
+            for event in reversed(goal.get("history") or []):
+                if not isinstance(event, dict):
+                    continue
+                if event.get("kind") == "goal_state_changed":
+                    break
+                if event.get("kind") in {"goal_start_interrupted", "goal_retry_interrupted",
+                                          "goal_continuation_blocked"}:
+                    recovery_notice = event["kind"]
+                    break
         settings = self.settings_provider()
         if not isinstance(settings, Settings):
             raise RuntimeError("Current task policy is unavailable")
@@ -640,6 +651,7 @@ class TaskService:
                 "token_allowance": {"limit": token.get("limit_count"), "reserved": token.get("reserved"),
                                     "reported": token.get("reported"), "unreported": token.get("unreported")},
                 "workforce": workforce,
+                "recovery_notice": recovery_notice,
                 "prior_evidence_issue": prior_evidence_issue, "handoff": goal_handoff_preview(self, goal),
                 "runtime_mode": settings.mode,
                 "paid_use_enabled_now": bool(goal.get("paid_authorized") and settings.allow_paid is True

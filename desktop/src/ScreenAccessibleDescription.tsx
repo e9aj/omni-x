@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { prepareScreenDescription, reviewedScreenDescription, reviewedScreenShortAlternative, type ScreenDescriptionFields, type ScreenDescriptionReview } from "./screen-accessible-description";
+import { prepareScreenDescription, reviewedScreenDescription, reviewedScreenDescriptionSensitiveCounts, reviewedScreenShortAlternative, type ScreenDescriptionFields, type ScreenDescriptionReview } from "./screen-accessible-description";
 
 const EMPTY: ScreenDescriptionFields = { summary: "", detail: "", order: "" };
 
@@ -53,6 +53,9 @@ export default function ScreenAccessibleDescription({ revision, disabled, onStag
       {review && !current && <p role="alert">The screenshot changed. Prepare a new description.</p>}
       {review && current && <>
         <label>Exact unsaved Studio draft<textarea className="document-preview" readOnly rows={10} value={review.markdown} /></label>
+        <p className="muted">Local heuristic scan of the exact draft. It may miss private information.</p>
+        <ul>{Object.entries(reviewedScreenDescriptionSensitiveCounts(review, revision, fields)).map(([category, count]) =>
+          <li key={category}>{category} · {count} possible match(es)</li>)}</ul>
         <label className="checkbox-row"><input type="checkbox" checked={accuracy} onChange={event => setAccuracy(event.target.checked)} /> I checked the description against the current screenshot.</label>
         <label className="checkbox-row"><input type="checkbox" checked={privacy} onChange={event => setPrivacy(event.target.checked)} /> I reviewed this description for private details.</label>
         <label>Plain-text short alternative<input readOnly value={reviewedScreenShortAlternative(review, revision, fields)} /></label>

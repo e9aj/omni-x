@@ -566,6 +566,28 @@ def test_interrupted_goal_start_requires_fresh_owner_resume_after_restart(tmp_pa
         reopened.db.close()
 
 
+def test_goal_preview_explains_restart_pause_and_clears_notice_after_resume(tmp_path):
+    store = Store(tmp_path / "goal-recovery-notice.sqlite")
+    service = TaskService(Settings(mode="FREE"), store=store, executor=lambda *_args: pytest.fail("preview must not execute"))
+    try:
+        goal = store.create_goal("Review a saved fixture", ["Check the fixture"])
+        store.set_goal_state(goal["id"], "active", record_start_intent=True)
+        assert store.pause_interrupted_goal_start_after_restart(goal["id"], 0)
+        preview = service.goal_execution_preview(goal["id"])
+        assert preview["next_action"] == "review_and_resume"
+        assert preview["recovery_notice"] == "goal_start_interrupted"
+        assert store.jobs(10) == []
+
+        store.set_goal_state(goal["id"], "active")
+        resumed = service.goal_execution_preview(goal["id"])
+        assert resumed["recovery_notice"] is None
+        assert resumed["next_action"] == "await_queue"
+        assert store.jobs(10) == []
+    finally:
+        service.close()
+        store.db.close()
+
+
 def test_queued_goal_start_clears_interrupted_intent_without_losing_job(tmp_path):
     store = Store(tmp_path / "goal-start-queued.sqlite")
     try:

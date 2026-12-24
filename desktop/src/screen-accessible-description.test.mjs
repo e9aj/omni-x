@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
 
-const source = readFileSync(new URL("./screen-accessible-description.ts", import.meta.url), "utf8");
-const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-const module = { exports: {} };
-new Function("module", "exports", script)(module, module.exports);
-const { prepareScreenDescription: prepare, reviewedScreenDescription: reviewed } = module.exports;
-const { reviewedScreenShortAlternative: shortAlternative } = module.exports;
+const require = createRequire(import.meta.url), cache = new Map();
+function load(name) {
+  if (cache.has(name)) return cache.get(name);
+  const source = readFileSync(new URL(`./${name}.ts`, import.meta.url), "utf8");
+  const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const loaded = { exports: {} };
+  new Function("module", "exports", "require", script)(loaded, loaded.exports,
+    path => path.startsWith("./") ? load(path.slice(2).replace(/\.ts$/u, "")) : require(path));
+  cache.set(name, loaded.exports); return loaded.exports;
+}
+const { prepareScreenDescription: prepare, reviewedScreenDescription: reviewed,
+  reviewedScreenShortAlternative: shortAlternative, reviewedScreenDescriptionSensitiveCounts: sensitiveCounts } = load("screen-accessible-description");
 const fields = { summary: "A line chart", detail: "The series rises from 2 to 5. <script> is a label.", order: "Read title\r\nRead axes\r\nRead values" };
 
 test("creates a text-only, escaped alternative with ordered steps", () => {
@@ -35,6 +42,14 @@ test("plain-text alternative requires the exact reviewed revision and fields", (
   assert.throws(() => shortAlternative(result, 8, input), /changed/);
   assert.throws(() => shortAlternative(result, 7, { ...input, summary: "Different" }), /changed/);
   assert.throws(() => shortAlternative({ ...result, markdown: "Forged" }, 7, input), /changed/);
+});
+
+test("reports only heuristic counts for the exact current description and rejects stale review", () => {
+  const input = { ...fields, detail: "Contact alice@example.test, password=secret-value" };
+  const result = prepare(7, input);
+  assert.deepEqual(sensitiveCounts(result, 7, input), { email: 1, credential: 1, token: 0 });
+  assert.throws(() => sensitiveCounts(result, 8, input), /changed/);
+  assert.throws(() => sensitiveCounts(result, 7, { ...input, detail: "Changed" }), /changed/);
 });
 
 test("rejects malformed, hidden and oversized descriptions without including source pixels", () => {

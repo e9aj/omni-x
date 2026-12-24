@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-
-type StageResult = { stage_verified: boolean; live_cutover_supported: boolean; writes_confined_to_new_stage: boolean };
+import { requireBackupStageReceipt } from "./backup-stage-receipt";
 
 export function BackupStage({ connected }: { connected: boolean }) {
   const [archive, setArchive] = useState("");
@@ -18,10 +17,9 @@ export function BackupStage({ connected }: { connected: boolean }) {
     setBusy(true);
     setNotice("");
     try {
-      const result = await invoke<StageResult>("backend_backup_stage", { archive, destination, passphrase, confirmed: true });
-      setNotice(result.stage_verified && result.writes_confined_to_new_stage
-        ? "Private recovery directory created and verified. Live data was not replaced."
-        : "Recovery directory could not be verified. Inspect the new directory before retrying.");
+      const result: unknown = await invoke("backend_backup_stage", { archive, destination, passphrase, confirmed: true });
+      requireBackupStageReceipt(result);
+      setNotice("Private recovery directory created and verified. Live data was not replaced.");
     } catch {
       setNotice("Recovery could not be completed or verified. Inspect the selected new directory if it exists before retrying. Live data was not replaced.");
     } finally {

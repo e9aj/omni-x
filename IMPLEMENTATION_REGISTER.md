@@ -1556,3 +1556,9 @@ Cold accessible input was 6,919 ms, including a 6,341 ms hidden WebView builder 
 The Workforce trial comparison now binds each asynchronous evidence response to the current proposal, trial and applied revision. A delayed response or failure from an earlier context cannot populate the current comparison. No evidence policy or receipt format changed.
 
 The full frontend suite passed 580 tests and TypeScript typechecking passed. The production build and startup-bundle guard then passed. Exact-head 30b1eb5 CI and Security both passed; Windows Desktop failed the strict packaged foreground and actual LPAC worker gates described above.
+
+### 24 December 2026 - Portable stage receipt verification
+
+The restore staging screen now reports success only for an exact receipt with verified staging, writes confined to a newly created directory and live cutover explicitly unsupported. Extra, missing or contradictory fields fail closed. No user data was accessed.
+
+Focused regression and desktop TypeScript checks passed. No Python, schema, dependency or runtime behavior changed. Exact-head 1b6a575 Security passed while its CI and Windows Desktop remained active. The newer f4c2c8c Security passed and its CI and Windows Desktop runs were active at review.

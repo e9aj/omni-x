@@ -958,3 +958,7 @@ P0-06 remains open. Cold accessible input was 6,919 ms in this hosted run, with 
 ### 24 December 2026 - Adaptive comparison context
 
 The UI ignores Workforce comparison results and errors after their proposal, trial, applied revision or request generation changes. Existing backend evidence provenance remains authoritative. No new permissions, dependencies, migrations or execution paths were added. LPAC isolation and cold-start risks remain open.
+
+### 24 December 2026 - Restore stage receipt
+
+The UI no longer treats partial or contradictory stage receipts as verified recovery. It still performs no live cutover. The local unit test rejects malformed and extra fields. Packaged user interaction remains unverified. No dependency, database migration, permission or data change. Portable recovery staging remains partial.

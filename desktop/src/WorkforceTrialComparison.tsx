@@ -1,15 +1,26 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { trialComparisonRows, trialTokenBreakdown, type TrialComparison } from "./workforce-trial-comparison";
+import { trialComparisonRequestKey, trialComparisonRequestIsCurrent } from "./workforce-trial-comparison-request";
 import { trialMonitorAlignment } from "./workforce-trial-monitor-alignment";
 import type { AppliedMonitor } from "./workforce-applied-monitor";
 
 export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision, monitor }: {
   proposalId: string; trialId?: string; appliedRevision?: string; monitor?: AppliedMonitor;
 }) {
-  const [comparison, setComparison] = useState<TrialComparison>();
+  const [loaded, setLoaded] = useState<{ key: string; value: TrialComparison }>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const generation = useRef(0);
+  const requestKey = trialComparisonRequestKey(proposalId, trialId, appliedRevision);
+  const comparison = loaded?.key === requestKey ? loaded.value : undefined;
+  const liveKey = useRef(requestKey);
+  liveKey.current = requestKey;
+  useEffect(() => {
+    ++generation.current;
+    setLoaded(undefined); setBusy(false); setNotice("");
+    return () => { ++generation.current; };
+  }, [proposalId, trialId, appliedRevision]);
   let alignment: ReturnType<typeof trialMonitorAlignment> = null;
   let alignmentError = false;
   if (comparison && monitor && appliedRevision) {
@@ -18,13 +29,21 @@ export function WorkforceTrialComparison({ proposalId, trialId, appliedRevision,
   }
   async function load() {
     if (busy) return;
-    setBusy(true); setComparison(undefined); setNotice("");
+    const ticket = ++generation.current;
+    const key = requestKey;
+    setBusy(true); setLoaded(undefined); setNotice("");
     try {
       const result = await invoke<TrialComparison>("backend_workforce_trial", { id: proposalId, body: { action: "comparison" } });
+      if (!trialComparisonRequestIsCurrent(ticket, generation.current, key, liveKey.current)) return;
       trialComparisonRows(result, proposalId, trialId ?? result.trial_id, appliedRevision);
-      setComparison(result);
-    } catch { setNotice("The current rated evidence could not be verified. Refresh the trial before comparing."); }
-    finally { setBusy(false); }
+      setLoaded({ key, value: result });
+    } catch {
+      if (trialComparisonRequestIsCurrent(ticket, generation.current, key, liveKey.current)) {
+        setNotice("The current rated evidence could not be verified. Refresh the trial before comparing.");
+      }
+    } finally {
+      if (trialComparisonRequestIsCurrent(ticket, generation.current, key, liveKey.current)) setBusy(false);
+    }
   }
   return <section aria-label="Controlled trial evidence comparison">
     <button type="button" disabled={busy} onClick={() => void load()}>{appliedRevision

@@ -953,4 +953,8 @@ P0-05 actual packaged LPAC boundaries and P0-06 comparable OS-cold startup remai
 
 P0-05 remains high and blocked. The actual provider and Guardian workers still fail in LPAC. Activation-context creation is denied even for a minimal manifest. The evidence does not justify removing the Python manifest, widening filesystem access or enabling restricted execution. The loader-snap diagnostic itself returned unavailable; the ETW and explicit runtime controls provide the evidence above, without an actual Python failure call stack. Keep restricted execution disabled.
 
-P0-06 remains open. Cold accessible input was 6,919 ms in this hosted run, with 6,341 ms in hidden WebView construction. Repeat samples use uncontrolled host caches and runner load. The strict foreground acceptance also failed when another hosted process held focus. No security policy or acceptance criteria were changed. No dependencies or migrations were added. Roll back the functional changes with normal revert; do not relax LPAC or foreground controls.
+P0-06 remains open. Cold accessible input was 6,919 ms in this hosted run, with 6,341 ms in hidden WebView construction. Repeat samples use uncontrolled host caches and runner load. The strict foreground acceptance failed after the native foreground API returned PID 0 (Idle), which predated the app. No security policy or acceptance criteria were changed. No dependencies or migrations were added. Roll back the functional changes with normal revert; do not relax LPAC or foreground controls.
+
+### 24 December 2026 - Adaptive comparison context
+
+The UI ignores Workforce comparison results and errors after their proposal, trial, applied revision or request generation changes. Existing backend evidence provenance remains authoritative. No new permissions, dependencies, migrations or execution paths were added. LPAC isolation and cold-start risks remain open.

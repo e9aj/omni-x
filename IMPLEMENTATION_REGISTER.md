@@ -1543,10 +1543,16 @@ Focused Goal, Screen, Guardian, migration and profile tests passed. Full Python 
 
 ### 24 December 2026 - Packaged Windows diagnostics
 
-The [30b1eb5 Windows run](https://github.com/e9aj/omni-x/actions/runs/51475712347) failed strict packaged UI foreground acceptance and actual provider, Guardian and worker-protocol LPAC checks. The exact enabled input remained blocked when hosted SearchHost owned focus. Ten consecutive packaged launches passed their backend/input check, but this did not complete the other user journeys.
+The [30b1eb5 Windows run](https://github.com/e9aj/omni-x/actions/runs/51475712347) failed strict packaged UI foreground acceptance and actual provider, Guardian and worker-protocol LPAC checks. Native checks recorded alternating app focus and then a foreground PID 0 (Idle) that predated the app; no input was sent to an unintended foreground. Ten consecutive packaged launches passed their backend/input check, but this did not complete the other user journeys.
 
 The bounded Microsoft TraceEvent decoder ran successfully. Across two workers it matched 42 file creates and 82 completion statuses, with only two 0xc000003a non-DLL file observations. Both workers mapped ucrtbase.dll and python313.dll, then unloaded them. The runtime diagnostic found Python DLL read and execute allowed and all 388 imported symbols resolved. It found no denied Python DLL file access. Normal and explicitly scoped dependency loads returned access denied, while a neighbouring native DLL loaded.
 
 A manifest-removed Python DLL copy loaded in LPAC. Explicit activation-context probes succeeded on the host and returned access denied in LPAC, including for a minimal external manifest whose file itself was readable. The full product DLL’s activation resource probe was also denied. This strongly implicates activation-context creation in the Python runtime failure, but no captured actual-worker call stack ties that API result directly to the python313.dll unload. Loader-snap capture returned no status and reported its evidence unavailable. No specific missing DLL or narrowly safe LPAC grant has been established.
 
 Cold accessible input was 6,919 ms, including a 6,341 ms hidden WebView builder interval and 571 ms after builder completion. Three same-install fixed pairs measured first-process input at 789–1,302 ms and second-process input at 876–1,280 ms. Fresh app data directories do not clear OS caches. The observed 29.4-second earlier delay and current samples remain runner-dependent, so these do not establish a code-caused cold-start improvement or meet the three-second cold target. [30b1eb5 Security](https://github.com/e9aj/omni-x/actions/runs/51475712357) passed; [CI](https://github.com/e9aj/omni-x/actions/runs/51475712359) remained in progress at review.
+
+### 24 December 2026 - Adaptive evidence response fencing
+
+The Workforce trial comparison now binds each asynchronous evidence response to the current proposal, trial and applied revision. A delayed response or failure from an earlier context cannot populate the current comparison. No evidence policy or receipt format changed.
+
+The full frontend suite passed 580 tests and TypeScript typechecking passed. The production build and startup-bundle guard then passed. Exact-head 30b1eb5 CI and Security both passed; Windows Desktop failed the strict packaged foreground and actual LPAC worker gates described above.

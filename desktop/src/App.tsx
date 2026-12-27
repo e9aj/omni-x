@@ -479,6 +479,7 @@ function SettingsCategoryPanel({ category, connected, navigateTo, version, onRep
 export function App() {
   const [section, setSection] = useState("Chat");
   const [navigationSelection, setNavigationSelection] = useState("Chat");
+  const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>({});
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences" | "Diagnostics">("Profile");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("Profile");
@@ -879,6 +880,7 @@ export function App() {
   const [gatewayAdmission, setGatewayAdmission] = useState<unknown>();
   const [notes, setNotes] = useState<BrainNote[]>([]);
   const [brainProjectFilter, setBrainProjectFilter] = useState("All projects");
+  const [brainExplorerOpen, setBrainExplorerOpen] = useState(true);
   const [selectedNote, setSelectedNote] = useState("");
   const [noteContent, setNoteContent] = useState("");
   const noteInputValueRef = useRef(noteContent);
@@ -7700,8 +7702,8 @@ export function App() {
           <nav aria-label="Workspace sections">
             {navigation.map((group) => (
               <div className="nav-group" key={group.label}>
-                <p className="nav-label">{group.label}</p>
-                {group.items.map((item) => (
+                {!sidebarCollapsed ? <button type="button" className="nav-label nav-group-toggle" aria-expanded={!collapsedNavGroups[group.label]} onClick={() => setCollapsedNavGroups((current) => ({ ...current, [group.label]: !current[group.label] }))}>{group.label}<span aria-hidden="true">{collapsedNavGroups[group.label] ? "＋" : "−"}</span></button> : <p className="nav-label">{group.label}</p>}
+                {!collapsedNavGroups[group.label] && group.items.map((item) => (
                   <button
                     className={navigationSelection === item.label ? "nav-item active" : "nav-item"}
                     onClick={() => { navigateTo(item.section, item.label); if (item.label === "Settings") { setSettingsCategory("Profile"); setSettingsTab("Profile"); } }}
@@ -8071,6 +8073,8 @@ export function App() {
               })}
               {relatedBrainEdges.length > 100 && <p className="muted">Showing 100 of {relatedBrainEdges.length} related links.</p>}
             </section>}
+            <details className="brain-vault-explorer" open={brainExplorerOpen} onToggle={(event) => setBrainExplorerOpen(event.currentTarget.open)}>
+            <summary>Vault explorer · {visibleBrainNotes.length} visible note{visibleBrainNotes.length === 1 ? "" : "s"}</summary>
             <h3>Memory suggestions</h3>
             {memorySuggestions.length === 0 ? (
               <p className="muted">{!status.connected ? "Connect the local runtime to load memory suggestions." : modelsError ? "Memory suggestions may be incomplete." : "No pending suggestions. Suggestions always require approval."}</p>
@@ -8106,6 +8110,7 @@ export function App() {
                 ))
               )}
             </div>
+            </details>
             </div>
             <FeatureLoadBoundary feature="Brain canvas"><Suspense fallback={<p role="status">Loading Brain canvas…</p>}>
               <BrainCanvasView canvas={brainCanvas} setCanvas={setBrainCanvas} selected={canvasSelected}

@@ -47,7 +47,7 @@ export default function WorkforceEditor({
   const [knowledge, setKnowledge] = useState<WorkforceKnowledge>();
   const externalKnowledge = swarmExternalAllowed || swarmTasks.some((task) => !!task.connection_id);
   const knowledgeModelOverride = swarmTasks.some((task) => !!task.model?.trim());
-  return (<form className="council-form" onSubmit={(event) => {
+  return (<form className="council-form workforce-editor" onSubmit={(event) => {
     if (knowledge && (externalKnowledge || knowledgeModelOverride)) { event.preventDefault(); return; }
     startSwarm(event, knowledge); setKnowledge(undefined);
   }}>
@@ -55,10 +55,13 @@ export default function WorkforceEditor({
   {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
   <p className="muted">Runs are attributed to a stable agent identity and exact team revision only when the editor matches a saved team. Unsaved runs remain in general role history.</p>
   <p className="muted">Each specialist receives its own assignment. The shared limit counts provider attempts, including retries; it is not a token or spending limit. Existing provider and approval settings apply.</p>
-  <label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
+  <section className="workforce-overview" aria-label="Workforce overview"><div><span className="eyebrow">Team workspace</span><strong>{workforceName.trim() || "Untitled team"}</strong><small>{swarmTasks.length} specialist{swarmTasks.length === 1 ? "" : "s"} · {swarmExternalAllowed ? "external review enabled" : "local-only by default"}</small></div><button type="button" className="secondary" onClick={() => setWorkforceEditing(undefined)}>New team</button></section>
+  <details className="workforce-section" open><summary>Shared context and knowledge</summary><label>Shared context<textarea maxLength={4000} rows={3} value={swarmContext} onChange={(event) => setSwarmContext(event.target.value)} /></label>
   <WorkforceKnowledgeReview value={knowledge} onChange={setKnowledge} disabled={!status.connected || swarmSubmitting} external={externalKnowledge || knowledgeModelOverride} />
   <label><input type="checkbox" checked={swarmExternalAllowed} onChange={(event) => setSwarmExternalAllowed(event.target.checked)} /> Allow approved external specialists for this run</label>
   <p className="muted">External specialists receive their assignment and shared context after individual approval. Their internal tools, costs and cancellation are not controlled by OMNI-X. The shared allowance limits local admission estimates, not remote spending.</p>
+  </details>
+  <section className="workforce-section" aria-label="Specialist roster"><h4>Specialist roster</h4>
   {swarmTasks.map((item, index) => <div key={index}>
     <label>Role {index + 1}<input maxLength={100} value={item.role} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, role: value } : entry)); }} /></label>
     <label>Assignment {index + 1}<textarea maxLength={10000} rows={2} value={item.prompt} onChange={(event) => { const value = event.target.value; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, prompt: value } : entry)); }} /></label>
@@ -67,10 +70,10 @@ export default function WorkforceEditor({
     {!item.connection_id && <fieldset><legend>Allowed local tools</legend>{["read_file", "list_directory", "search_text", "write_file"].map((tool) => <label key={tool}><input type="checkbox" checked={(item.allowed_tools ?? []).includes(tool)} onChange={(event) => { const checked = event.target.checked; setSwarmTasks((items) => items.map((entry, i) => i === index ? { ...entry, allowed_tools: checked ? [...(entry.allowed_tools ?? []), tool] : (entry.allowed_tools ?? []).filter((name) => name !== tool) } : entry)); }} /> {tool}</label>)}</fieldset>}
     {swarmTasks.length > 1 && <button type="button" onClick={() => setSwarmTasks((items) => items.filter((_, i) => i !== index))}>Remove specialist</button>}
   </div>)}
-  <button type="button" disabled={swarmTasks.length >= 3} onClick={() => setSwarmTasks((items) => [...items, { role: "Specialist", prompt: "" }])}>Add specialist</button>
-  <label>Maximum provider attempts<input type="number" min={1} max={100} value={swarmLimit} onChange={(event) => setSwarmLimit(Number(event.target.value))} /></label>
+  <button type="button" className="secondary" disabled={swarmTasks.length >= 3} onClick={() => setSwarmTasks((items) => [...items, { role: "Specialist", prompt: "" }])}>Add specialist</button></section>
+  <details className="workforce-section"><summary>Execution limits</summary><label>Maximum provider attempts<input type="number" min={1} max={100} value={swarmLimit} onChange={(event) => setSwarmLimit(Number(event.target.value))} /></label>
   <label>Estimated token allowance<input type="number" min={1} max={10000000} value={swarmTokenLimit} onChange={(event) => setSwarmTokenLimit(Number(event.target.value))} /></label>
-  <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p>
+  <p className="muted">Token admission is estimated and may differ from provider-reported usage; it is not a billing cap.</p></details>
   <button type="button" disabled={!status.connected || !workforceName.trim() || swarmTasks.some((item) => !item.role.trim() || !item.prompt.trim())} onClick={() => void previewWorkforce()}>Simulate team plan</button>
   {workforceSimulation && <section className="candidate" aria-label="Workforce simulation">
     <strong>Simulation only · no agents started</strong><p className="muted">{workforceSimulation.policy.provider} · {workforceSimulation.policy.model} · {workforceSimulation.policy.mode} · tool policy: {workforceSimulation.policy.tool_policy}. Paid inference {workforceSimulation.policy.paid_inference_allowed ? "is configured as allowed; this simulation did not spend" : "is not authorised"}.</p>

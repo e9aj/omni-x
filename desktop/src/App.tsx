@@ -74,7 +74,7 @@ import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 import { encodeOptionalPreferenceJson, encodePreferenceJson, encodePreferenceString, usePreferencePersistence } from "./preference-persistence";
 import { readPinnedConversations, savePinnedConversations } from "./pinned-conversations";
-import { readOnboardingState, writeOnboardingState, type OnboardingState } from "./onboarding-state";
+import { defaultOnboardingState, readOnboardingState, writeOnboardingState, type OnboardingState } from "./onboarding-state";
 
 const OfflineRecoveryDisclosure = lazy(() => import("./OfflineRecoveryDisclosure"));
 const OnboardingJourney = lazy(() => import("./OnboardingJourney"));
@@ -449,8 +449,8 @@ function sameTasks(a: TaskItem[], b: TaskItem[]): boolean {
 
 type SettingsCategory = "Profile" | "Personalisation" | "Appearance" | "AI Models" | "Permissions" | "Connections" | "Notifications" | "Data & Privacy" | "Advanced" | "About";
 
-function SettingsCategoryPanel({ category, connected, navigateTo, version }: {
-  category: SettingsCategory; connected: boolean; navigateTo: (section: string, label: string) => void; version?: string;
+function SettingsCategoryPanel({ category, connected, navigateTo, version, onReplayOnboarding }: {
+  category: SettingsCategory; connected: boolean; navigateTo: (section: string, label: string) => void; version?: string; onReplayOnboarding: () => void;
 }) {
   const content: Record<SettingsCategory, { title: string; description: string }> = {
     "AI Models": { title: "AI models", description: "Choose a provider and model, review availability and configure reasoning preferences. OMNI-X keeps model, billing and Strict Free checks in the native runtime." },
@@ -470,7 +470,7 @@ function SettingsCategoryPanel({ category, connected, navigateTo, version }: {
     {category === "AI Models" && <button type="button" onClick={() => navigateTo("Models", "Models")}>Open AI Models</button>}
     {category === "Permissions" && <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review permissions and approvals</button>}
     {category === "Connections" && <button type="button" onClick={() => navigateTo("Integrations", "Connections")}>Open Connections</button>}
-    {category === "Advanced" && <button type="button" onClick={() => navigateTo("Settings", "Settings")}>Open diagnostics and recovery</button>}
+    {category === "Advanced" && <><button type="button" onClick={() => navigateTo("Settings", "Settings")}>Open diagnostics and recovery</button><button type="button" onClick={onReplayOnboarding}>Replay setup and feature tour</button><p className="muted">Replaying clears only the local onboarding/tutorial markers. It does not change provider credentials, conversations or permissions.</p></>}
     {category === "Data & Privacy" && <button type="button" onClick={() => navigateTo("Memory", "Brain")}>Open Brain and memory controls</button>}
     {category === "About" && <p role="status">Security controls remain enabled. {connected ? "The native runtime is connected." : "The native runtime is currently unavailable."}</p>}
   </section>;
@@ -534,6 +534,36 @@ export function App() {
     // can replay it from Settings once the tutorial control is available.
     return !saved.completed && !saved.skipped && localStorage.getItem("omnix-profile-preferences") ? { ...saved, skipped: true } : saved;
   });
+  const [tutorialsSeen, setTutorialsSeen] = useState<string[]>(() => {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem("omnix-tutorials-seen") ?? "[]");
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.length <= 80).slice(0, 32) : [];
+    } catch { return []; }
+  });
+  const tutorial = ({
+    Brain: { key: "brain", title: "Brain is your private knowledge space", body: "Open Brain to add or search a note. Nothing is sent to a provider until you choose it in Chat." },
+    Workforce: { key: "workforce", title: "Build a reusable Workforce", body: "Create a small team of specialists, review its permissions, then run it with the existing approval gates." },
+    Workflows: { key: "workflows", title: "Turn a repeated task into a Workflow", body: "Start with a plain-language description and review the generated steps before saving or running it." },
+    Studio: { key: "studio", title: "Studio keeps drafts reviewable", body: "Create an artefact, inspect the preview, and confirm the destination before anything is saved." },
+    Guardian: { key: "guardian", title: "Guardian keeps security work governed", body: "Define an authorised local scope, review findings and track remediation. External targets stay disabled." },
+    Security: { key: "guardian", title: "Guardian keeps security work governed", body: "Define an authorised local scope, review findings and track remediation. External targets stay disabled." },
+    Connections: { key: "connections", title: "Connections are explicit", body: "Register a provider or integration, discover what it offers, and review permissions before use." },
+    "Goal Mode": { key: "goal-mode", title: "Goal Mode verifies progress", body: "Describe an objective, review its milestones and budget, then continue only when evidence supports the next step." },
+    "Mission Control": { key: "goal-mode", title: "Goal Mode verifies progress", body: "Describe an objective, review its milestones and budget, then continue only when evidence supports the next step." },
+  } as Record<string, { key: string; title: string; body: string }>)[navigationSelection];
+  function dismissTutorial(key: string) {
+    setTutorialsSeen((current) => {
+      const next = current.includes(key) ? current : [...current, key].slice(-32);
+      try { localStorage.setItem("omnix-tutorials-seen", JSON.stringify(next)); } catch { /* best effort */ }
+      return next;
+    });
+  }
+  function replayOnboarding() {
+    try { localStorage.removeItem("omnix-tutorials-seen"); } catch { /* best effort */ }
+    setTutorialsSeen([]);
+    setOnboarding({ ...defaultOnboardingState });
+    navigateTo("Chat", "Chat");
+  }
   const [writingSample, setWritingSample] = useState("");
   const writingSampleRef = useRef(writingSample);
   writingSampleRef.current = writingSample;
@@ -7704,6 +7734,7 @@ export function App() {
         </div>
       </aside>
       <main ref={workspaceRef} className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
+        {tutorial && !tutorialsSeen.includes(tutorial.key) && (onboarding.completed || onboarding.skipped) && <aside className="tutorial-hint" aria-label={`${tutorial.title} tutorial`}><div><strong>{tutorial.title}</strong><p>{tutorial.body}</p></div><div className="tutorial-actions"><button type="button" onClick={() => { dismissTutorial(tutorial.key); if (navigationSelection === "Goal Mode") navigateTo("Agents", "Mission Control"); }}>{navigationSelection === "Goal Mode" ? "Open Goal Mode" : "Try it"}</button><button type="button" className="secondary" onClick={() => dismissTutorial(tutorial.key)}>Not now</button></div></aside>}
         <header className="workspace-header">
           <div className="workspace-heading">
             <p className="breadcrumbs"><span>{pageTitle === "Chat" ? "Chat" : activeNavigationGroup}</span><span aria-hidden="true">›</span><span>{pageTitle === "Chat" ? currentConversationTitle : pageTitle}</span></p>
@@ -8964,7 +8995,7 @@ export function App() {
               </section>
               <section className="chat-context settings-runtime" aria-label="Runtime configuration"><h3 className="context-title">Runtime configuration</h3><dl><div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div><div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div><div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div><div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div></dl></section>
             </div>}
-            </> : <SettingsCategoryPanel category={settingsCategory} connected={status.connected} navigateTo={navigateTo} version={diagnostics?.version} />}
+            </> : <SettingsCategoryPanel category={settingsCategory} connected={status.connected} navigateTo={navigateTo} version={diagnostics?.version} onReplayOnboarding={replayOnboarding} />}
           </section>
         ) : (
           <section className="panel">

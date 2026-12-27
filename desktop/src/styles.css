@@ -506,7 +506,7 @@ button:disabled { cursor: not-allowed; }
 .brain-vault-pane, .brain-inspector { min-width: 0; overflow: auto; padding: 14px; background: #151515; }
 .brain-vault-pane { border-right: 1px solid var(--border); }
 .brain-inspector { border-left: 1px solid var(--border); }
-.brain-canvas-pane { min-width: 0; min-height: 520px; background: radial-gradient(circle at 50% 45%, #222 0, #121212 52%, #0d0d0d 100%); }
+.brain-canvas-pane { position: relative; min-width: 0; min-height: 520px; background: radial-gradient(circle at 50% 45%, #222 0, #121212 52%, #0d0d0d 100%); }
 .brain-canvas-pane > * { height: 100%; }
 .brain-pane-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: var(--text-primary); }
 .brain-pane-heading span { color: var(--text-secondary); font-size: 11px; }

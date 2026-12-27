@@ -74,8 +74,10 @@ import type { LocalDiagnostics } from "./diagnostics-comparison";
 import { readSavedPromptLibrary, writeSavedPromptLibrary, type SavedPrompt } from "./saved-prompt-library";
 import { encodeOptionalPreferenceJson, encodePreferenceJson, encodePreferenceString, usePreferencePersistence } from "./preference-persistence";
 import { readPinnedConversations, savePinnedConversations } from "./pinned-conversations";
+import { readOnboardingState, writeOnboardingState, type OnboardingState } from "./onboarding-state";
 
 const OfflineRecoveryDisclosure = lazy(() => import("./OfflineRecoveryDisclosure"));
+const OnboardingJourney = lazy(() => import("./OnboardingJourney"));
 
 type BackendStatus = {
   connected: boolean;
@@ -445,11 +447,41 @@ function sameTasks(a: TaskItem[], b: TaskItem[]): boolean {
   });
 }
 
+type SettingsCategory = "Profile" | "Personalisation" | "Appearance" | "AI Models" | "Permissions" | "Connections" | "Notifications" | "Data & Privacy" | "Advanced" | "About";
+
+function SettingsCategoryPanel({ category, connected, navigateTo, version }: {
+  category: SettingsCategory; connected: boolean; navigateTo: (section: string, label: string) => void; version?: string;
+}) {
+  const content: Record<SettingsCategory, { title: string; description: string }> = {
+    "AI Models": { title: "AI models", description: "Choose a provider and model, review availability and configure reasoning preferences. OMNI-X keeps model, billing and Strict Free checks in the native runtime." },
+    Permissions: { title: "Permissions", description: "Review tool approvals and Guardian decisions. Nothing is approved from this summary; every action still requires the existing backend gate." },
+    Connections: { title: "Connections", description: "Manage verified connection records and credentials. Remote availability, identity and billing remain unverified until each connection is reviewed." },
+    Notifications: { title: "Notifications", description: "OMNI-X currently uses in-app status messages and approval indicators. No notification service or external delivery channel is enabled." },
+    "Data & Privacy": { title: "Data and privacy", description: "Your conversations, Brain notes, profiles and diagnostics stay in the local runtime unless you explicitly submit relevant context to a provider. Temporary chats remain in memory and are not saved to history." },
+    About: { title: "About OMNI-X", description: `Native desktop runtime${version ? ` · version ${version}` : ""}. Review security controls and update verification before changing advanced behaviour.` },
+    Profile: { title: "Profile", description: "Personal details and communication preferences." },
+    Personalisation: { title: "Personalisation", description: "Response style and editable assistant preferences." },
+    Appearance: { title: "Appearance", description: "Theme, density and workspace presets." },
+    Advanced: { title: "Advanced", description: "Diagnostics, recovery and update verification." },
+  };
+  const item = content[category];
+  return <section className="settings-category-panel" aria-label={`${item.title} settings`}>
+    <h3>{item.title}</h3><p className="muted">{item.description}</p>
+    {category === "AI Models" && <button type="button" onClick={() => navigateTo("Models", "Models")}>Open AI Models</button>}
+    {category === "Permissions" && <button type="button" onClick={() => navigateTo("Tools & Skills", "Hands")}>Review permissions and approvals</button>}
+    {category === "Connections" && <button type="button" onClick={() => navigateTo("Integrations", "Connections")}>Open Connections</button>}
+    {category === "Advanced" && <button type="button" onClick={() => navigateTo("Settings", "Settings")}>Open diagnostics and recovery</button>}
+    {category === "Data & Privacy" && <button type="button" onClick={() => navigateTo("Memory", "Brain")}>Open Brain and memory controls</button>}
+    {category === "About" && <p role="status">Security controls remain enabled. {connected ? "The native runtime is connected." : "The native runtime is currently unavailable."}</p>}
+  </section>;
+}
+
 export function App() {
   const [section, setSection] = useState("Chat");
   const [navigationSelection, setNavigationSelection] = useState("Chat");
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences" | "Diagnostics">("Profile");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("Profile");
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot>();
   const [previousDiagnostics, setPreviousDiagnostics] = useState<DiagnosticsSnapshot>();
   const [diagnosticsError, setDiagnosticsError] = useState("");
@@ -496,6 +528,12 @@ export function App() {
   const workspaceProfileImportRevisionRef = useRef(0);
   const [workspaceProfileImportOpen, setWorkspaceProfileImportOpen] = useState(false);
   const [profile, setProfile] = useState<ProfilePreferences>(() => localPreferences("omnix-profile-preferences", defaultProfile));
+  const [onboarding, setOnboarding] = useState<OnboardingState>(() => {
+    const saved = readOnboardingState(localStorage.getItem("omnix-onboarding-state"));
+    // Existing installations predate onboarding. Do not interrupt them; they
+    // can replay it from Settings once the tutorial control is available.
+    return !saved.completed && !saved.skipped && localStorage.getItem("omnix-profile-preferences") ? { ...saved, skipped: true } : saved;
+  });
   const [writingSample, setWritingSample] = useState("");
   const writingSampleRef = useRef(writingSample);
   writingSampleRef.current = writingSample;
@@ -506,6 +544,7 @@ export function App() {
   const [writingStyleEnabled, setWritingStyleEnabled] = useState(() => { try { return localStorage.getItem("omnix-learned-writing-style-enabled") === "true" && !!normaliseWritingStyleProfile(localPreferences("omnix-learned-writing-style", null)); } catch { return false; } });
   const [writingStyleError, setWritingStyleError] = useState("");
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
+  useEffect(() => { writeOnboardingState(onboarding); }, [onboarding]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
   const workspacePreferencesRef = useRef<WorkspacePreferences>({ appearance, sidebarCollapsed, communication: "balanced", reasoning: "standard" });
   workspacePreferencesRef.current = { appearance, sidebarCollapsed,
@@ -3712,7 +3751,7 @@ export function App() {
       setWorkspacePreferenceUndo(null);
     }
   }
-  function openProfileSettings() { setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
+  function openProfileSettings() { setSettingsCategory("Profile"); setSettingsTab("Profile"); navigateTo("Settings", "Settings"); }
   async function refreshDiagnostics() {
     setDiagnosticsBusy(true);
     setDiagnosticsError("");
@@ -7635,7 +7674,7 @@ export function App() {
                 {group.items.map((item) => (
                   <button
                     className={navigationSelection === item.label ? "nav-item active" : "nav-item"}
-                    onClick={() => { navigateTo(item.section, item.label); if (item.label === "Settings") setSettingsTab("Profile"); }}
+                    onClick={() => { navigateTo(item.section, item.label); if (item.label === "Settings") { setSettingsCategory("Profile"); setSettingsTab("Profile"); } }}
                     aria-current={navigationSelection === item.label ? "page" : undefined}
                     title={item.label}
                     key={item.label}
@@ -7715,15 +7754,17 @@ export function App() {
             {sessionLoading && <p className="session-note" role="status">Loading conversation…</p>}
             <div className="message-list">
               {messages.length === 0 && !sessionLoading && !sessionLoadError && (
-                <div className="empty-chat">
+                <div className="empty-chat chat-welcome-state">
                   <div className="chat-intro">
-                    <p className="eyebrow">Local agent workspace</p>
-                    <h2>Start with a task</h2>
-                    <p className="muted">Ask OMNI-X to investigate, create or organise. You stay in control of approved actions.</p>
+                    <span className="chat-welcome-mark" aria-hidden="true"><img src={logo} alt="" /></span>
+                    <p className="eyebrow">Your private AI workspace</p>
+                    <h2>{profile.nickname || profile.displayName ? `What can I help with, ${profile.nickname || profile.displayName}?` : "What would you like to do?"}</h2>
+                    <p className="muted">Ask OMNI-X to think, create or organise. You stay in control of every approved action.</p>
+                    <p className="chat-welcome-hint">Try a question, a draft, or a plan. You can change the model and permissions at any time.</p>
                     <div className="quick-links" aria-label="Explore your workspace">
-                      <button type="button" onClick={() => navigateTo("Agents", "Mission Control")}><strong>Mission Control</strong><small>Review active work and approvals</small><span aria-hidden="true">→</span></button>
-                      <button type="button" onClick={() => navigateTo("Workflows", "Workflows")}><strong>Workflows</strong><small>Build repeatable steps</small><span aria-hidden="true">→</span></button>
-                      <button type="button" onClick={() => navigateTo("Memory", "Brain")}><strong>Brain</strong><small>Explore local knowledge</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => setPrompt("Help me organise my priorities for today") }><strong>Plan my day</strong><small>Turn a thought into clear next steps</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => setPrompt("Help me explore what OMNI-X can do") }><strong>Explore OMNI-X</strong><small>See how your local workspace can help</small><span aria-hidden="true">→</span></button>
+                      <button type="button" onClick={() => navigateTo("Memory", "Brain")}><strong>Open Brain</strong><small>Browse your local knowledge</small><span aria-hidden="true">→</span></button>
                     </div>
                   </div>
                 </div>
@@ -8864,8 +8905,19 @@ export function App() {
         ) : section === "Settings" ? (
           <section className="panel panel-settings">
             <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
+            <div className="settings-category-nav" role="navigation" aria-label="Settings categories">
+              {(["Profile", "Personalisation", "Appearance", "AI Models", "Permissions", "Connections", "Notifications", "Data & Privacy", "Advanced", "About"] as const).map((category) => <button type="button" key={category} className={settingsCategory === category ? "active" : ""} aria-current={settingsCategory === category ? "page" : undefined} onClick={() => {
+                if (workspaceRef.current) workspaceRef.current.scrollTop = 0;
+                setSettingsCategory(category);
+                if (category === "Profile") setSettingsTab("Profile");
+                else if (category === "Personalisation") setSettingsTab("Preferences");
+                else if (category === "Appearance") { setSettingsTab("Appearance"); if (workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); }
+                else if (category === "Advanced") setSettingsTab("Diagnostics");
+              }}>{category}</button>)}
+            </div>
+            {(settingsCategory === "Profile" || settingsCategory === "Personalisation" || settingsCategory === "Appearance" || settingsCategory === "Advanced") ? <>
             <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; if (tab === "Appearance" && workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); setSettingsTab(tab); }}>{tab}</button>)}
+              {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; if (tab === "Appearance" && workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); setSettingsTab(tab); setSettingsCategory(tab === "Preferences" ? "Personalisation" : tab === "Diagnostics" ? "Advanced" : tab); }}>{tab}</button>)}
             </div>
             {settingsTab === "Profile" ? <FeatureLoadBoundary feature="Profile settings"><Suspense fallback={<p role="status">Loading profile settings…</p>}><ProfileSettings
               profile={profile} updateProfile={updateProfile} handleProfilePicture={handleProfilePicture}
@@ -8912,6 +8964,7 @@ export function App() {
               </section>
               <section className="chat-context settings-runtime" aria-label="Runtime configuration"><h3 className="context-title">Runtime configuration</h3><dl><div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div><div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div><div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div><div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div></dl></section>
             </div>}
+            </> : <SettingsCategoryPanel category={settingsCategory} connected={status.connected} navigateTo={navigateTo} version={diagnostics?.version} />}
           </section>
         ) : (
           <section className="panel">
@@ -8967,6 +9020,12 @@ export function App() {
           </div>
         </> : <button className="context-expand" type="button" aria-label="Expand Mission Control panel" title="Show Mission Control" onClick={() => updateAppearance("contextVisible", true)}><Icon name="control" size={20} /></button>}
       </aside>
+      {!onboarding.completed && !onboarding.skipped && <Suspense fallback={<div className="onboarding-backdrop" role="status"><div className="onboarding-card"><strong>Preparing your OMNI-X setup…</strong></div></div>}><OnboardingJourney
+        state={onboarding} profile={profile} updateProfile={updateProfile} handleProfilePicture={handleProfilePicture}
+        appearance={appearance} updateAppearance={updateAppearance} connected={status.connected}
+        modelsLoading={modelsLoading} modelCount={models.length} onState={setOnboarding}
+        onOpenModels={() => navigateTo("Models", "Models")} onStartChat={() => { navigateTo("Chat", "Chat"); newChat(); }}
+      /></Suspense>}
     </div>
   );
 }

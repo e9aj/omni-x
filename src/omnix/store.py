@@ -4582,6 +4582,18 @@ class Store:
             from .workforce_token_regression import token_regression_evidence
             if settled >= 6 and token_regression_evidence(self.db, cohort["token_sample"]) is not None:
                 opportunities.append({**common, "signal": "token_regression", "reviewable_task_ids": []})
+        # Make recurrence visible without treating it as causal evidence.  A
+        # signal recurring across distinct saved revisions is useful context
+        # for an owner reviewing a proposal, but it must remain bounded to the
+        # same settled discovery window and never auto-apply an instruction.
+        recurrence: dict[tuple[str, str, str], set[str]] = {}
+        for opportunity in opportunities:
+            key = (opportunity["team_id"], opportunity["agent_id"], opportunity["signal"])
+            recurrence.setdefault(key, set()).add(opportunity["workforce_revision"])
+        for opportunity in opportunities:
+            key = (opportunity["team_id"], opportunity["agent_id"], opportunity["signal"])
+            opportunity["recurring_across_revisions"] = len(recurrence.get(key, set())) >= 2
+            opportunity["observed_revision_count"] = len(recurrence.get(key, set()))
         # Keep the currently applied or restored revision visible even when
         # newer review cards fill the recent window.
         active_applied_rows = self.db.execute(

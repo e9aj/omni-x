@@ -464,6 +464,8 @@ def test_workforce_learning_surfaces_bounded_repeated_failure_review_from_real_r
     assert available_failure in candidate["reviewable_task_ids"]
     assert reviewed_failure not in candidate["reviewable_task_ids"]
     assert all("prompt" not in item and "result" not in item and "feedback" not in item for item in overview["improvement_opportunities"])
+    assert all(isinstance(item["recurring_across_revisions"], bool) and item["observed_revision_count"] >= 1
+               for item in overview["improvement_opportunities"])
     exact_revision = next(item for item in overview["agents"] if item["team_id"] == team_id and item["workforce_revision"] == team["revision"])
     assert exact_revision["duration_samples"] == 3 and exact_revision["average_duration_seconds"] is not None
     assert exact_revision["average_attempts"] == 0.75

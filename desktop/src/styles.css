@@ -36,6 +36,9 @@ button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 2px solid #f0f0f0; outline-offset: 3px; }
+button, input, textarea, select { min-height: 32px; }
+button { line-height: 1.2; }
+button svg { flex: 0 0 auto; }
 
 .app-shell { display: flex; height: 100vh; min-height: 640px; overflow: hidden; background: var(--ink-1); }
 .boot-screen { position: fixed; z-index: 20; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: #090909; }
@@ -525,7 +528,9 @@ button:disabled { cursor: not-allowed; }
 .brain-advanced-tools { margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
 .brain-advanced-tools summary { cursor: pointer; color: var(--text-primary); font-weight: 600; }
 .workspace-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.toolbar-actions { display: flex; gap: 8px; }
+.toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toolbar-actions button { min-height: 30px; padding: 6px 9px; border-radius: 6px; }
+.workspace-toolbar > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 24px; align-items: start; }
 .settings-category-nav { display: grid; gap: 4px; align-content: start; position: sticky; top: 12px; }
 .settings-category-nav button { text-align: left; border: 0; background: transparent; color: var(--text-secondary); }
@@ -535,8 +540,10 @@ button:disabled { cursor: not-allowed; }
 .sidebar-resize-handle:hover, .sidebar-resize-handle:focus-visible { background: #555; }
 .connection-pill { margin-left: auto; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text-secondary); padding: 5px 10px; }
 .connection-pill.connected { color: var(--text-primary); }
+.workspace-toolbar .connection-pill { flex: 0 0 auto; }
 @media (max-width: 1100px) { .brain-workspace-shell { grid-template-columns: 220px minmax(0, 1fr); } .brain-inspector { display: none; } }
 @media (max-width: 760px) { .brain-workspace-shell { grid-template-columns: 1fr; } .brain-vault-pane { max-height: 260px; border-right: 0; border-bottom: 1px solid var(--border); } .settings-layout { grid-template-columns: 1fr; } .settings-category-nav { position: static; display: flex; overflow-x: auto; } .settings-category-nav button { white-space: nowrap; } }
+@media (max-width: 900px) { .workspace-toolbar { align-items: flex-start; flex-direction: column; gap: 8px; } .workspace-toolbar .connection-pill { margin-left: 0; } }
 .nav-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; color: var(--text-muted); background: transparent; border: 0; text-align: left; cursor: pointer; }
 .nav-group-toggle span { font-size: 12px; opacity: .75; }
 .brain-vault-explorer { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
@@ -571,6 +578,7 @@ button:disabled { cursor: not-allowed; }
 .composer-shortcuts > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-provider { max-width: 150px; overflow: hidden; color: var(--text-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .composer-shortcuts > button:hover, .mode-control select:hover { background: #252525; }
+.composer-shortcut-hint { align-self: center; color: var(--text-muted); font-size: 10px; white-space: nowrap; }
 .mode-control select { cursor: pointer; }
 .composer-submit { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; color: #111; background: #f0f0f0; border: 1px solid #fff; border-radius: 6px; font-size: 19px; line-height: 1; font-weight: 700; }
 .composer-submit:hover:not(:disabled) { background: #fff; }

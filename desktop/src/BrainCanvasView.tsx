@@ -1,10 +1,10 @@
 import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { resolveBrainCanvasLinks, type BrainCanvas } from "./brain-canvas-layout";
 
-export default function BrainCanvasView({ canvas, setCanvas, selected, zoom, setZoom, pan, connected, move, connect, save }: {
+export default function BrainCanvasView({ canvas, setCanvas, selected, zoom, setZoom, pan, connected, move, connect, save, onOpen }: {
   canvas: BrainCanvas; setCanvas: Dispatch<SetStateAction<BrainCanvas>>; selected?: string;
   zoom: number; setZoom: Dispatch<SetStateAction<number>>; pan: { x: number; y: number };
-  connected: boolean; move: (dx: number, dy: number) => void; connect: (path: string) => void; save: () => Promise<void>;
+  connected: boolean; move: (dx: number, dy: number) => void; connect: (path: string) => void; save: () => Promise<void>; onOpen?: (path: string) => void;
 }) {
   const links = useMemo(() => resolveBrainCanvasLinks(canvas), [canvas]);
   return <div className="memory-graph">
@@ -23,8 +23,9 @@ export default function BrainCanvasView({ canvas, setCanvas, selected, zoom, set
         <line key={`${edge.source}-${edge.target}`} x1={source.x + 60} y1={source.y + 30} x2={target.x + 60} y2={target.y + 30} />)}</svg>
       {canvas.nodes.map(node => <article className={`candidate workflow-node${selected === node.path ? " active" : ""}`}
         draggable role="button" tabIndex={0} aria-label={`${node.path}, press Enter to connect or use arrow keys to move`}
-        key={node.id} style={{ left: node.x, top: node.y }} onClick={() => connect(node.path)} onKeyDown={event => {
+        key={node.id} style={{ left: node.x, top: node.y }} onClick={() => connect(node.path)} onDoubleClick={() => onOpen?.(node.path)} onKeyDown={event => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); connect(node.path); return; }
+          if (event.key === "o" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); onOpen?.(node.path); return; }
           const delta: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
           const offset = delta[event.key];
           if (!offset) return;

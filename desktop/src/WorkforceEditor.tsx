@@ -45,12 +45,14 @@ export default function WorkforceEditor({
   startSwarm, previewWorkforce, saveWorkforce, refreshWorkforce, deleteWorkforce, refreshWorkforceHistory, restoreWorkforceVersion, setModelsError
 }: Props) {
   const [knowledge, setKnowledge] = useState<WorkforceKnowledge>();
+  const syntheticPreview = !status.connected && workforce.length === 0;
   const externalKnowledge = swarmExternalAllowed || swarmTasks.some((task) => !!task.connection_id);
   const knowledgeModelOverride = swarmTasks.some((task) => !!task.model?.trim());
   return (<form className="council-form workforce-editor" onSubmit={(event) => {
     if (knowledge && (externalKnowledge || knowledgeModelOverride)) { event.preventDefault(); return; }
     startSwarm(event, knowledge); setKnowledge(undefined);
   }}>
+  {syntheticPreview && <section className="workspace-preview" aria-label="Synthetic Workforce preview"><div className="workspace-preview-heading"><div><span className="eyebrow">Preview</span><strong>Specialist hierarchy</strong></div><span className="preview-badge">Synthetic data</span></div><p className="muted">A visual preview is shown while the local runtime is offline. It is not saved, executable or connected to any provider.</p><div className="workforce-hierarchy" aria-label="Synthetic specialist hierarchy"><article><strong>Coordinator</strong><small>Plans and routes work</small><div><span>Researcher</span><span>Writer</span><span>Reviewer</span></div></article></div></section>}
   <h3>Run specialists</h3>
   {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
   <p className="muted">Runs are attributed to a stable agent identity and exact team revision only when the editor matches a saved team. Unsaved runs remain in general role history.</p>

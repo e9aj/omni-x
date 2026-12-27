@@ -106,6 +106,7 @@ button svg { flex: 0 0 auto; }
 .panel-integrations #custom-connection-form { scroll-margin-top: 76px; }
 .eyebrow { margin: 0 0 6px; color: #a4a4a4; font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .offline-notice, .error-notice { margin: 16px 0 0; padding: 12px 16px; color: #ededed; background: #222; border: 1px solid #555; border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.offline-notice.compact { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 8px 12px; font-size: 11px; }
 .error-notice { border-left: 3px solid #eee; }
 .error-notice button { margin-left: 8px; padding: 4px 8px; color: #eee; background: #333; border: 1px solid #666; border-radius: 6px; }
 .muted { color: #b0b0b0; line-height: 1.55; }
@@ -521,6 +522,10 @@ button svg { flex: 0 0 auto; }
 .brain-vault-pane { border-right: 1px solid var(--border); }
 .brain-inspector { border-left: 1px solid var(--border); }
 .brain-canvas-pane { position: relative; min-width: 0; min-height: 520px; background: radial-gradient(circle at 50% 45%, #222 0, #121212 52%, #0d0d0d 100%); }
+.brain-context-panel { margin: 0 0 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-0); }
+.brain-context-panel > summary { padding: 10px 14px; color: var(--text-secondary); cursor: pointer; font-size: 12px; font-weight: 600; }
+.brain-context-panel[open] > summary { border-bottom: 1px solid var(--hairline); color: var(--text-primary); }
+.brain-context-panel > .feature-boundary, .brain-context-panel > div { padding: 0 12px 12px; }
 .brain-canvas-pane > * { height: 100%; }
 .brain-pane-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: var(--text-primary); }
 .brain-pane-heading span { color: var(--text-secondary); font-size: 11px; }
@@ -594,6 +599,10 @@ button svg { flex: 0 0 auto; }
 .saved-prompt-controls small { flex-basis: 100%; color: var(--text-muted); }
 .usage { margin: 5px 8px 0; text-align: end; font-size: 10px; }
 .context-panel { display: flex; min-width: 0; height: 100vh; flex-direction: column; overflow: hidden; background: var(--ink-0); border-left: 1px solid var(--hairline); }
+.workforce-context-panel { margin: 0 0 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-0); }
+.workforce-context-panel > summary { padding: 10px 12px; color: var(--text-secondary); cursor: pointer; font-size: 12px; font-weight: 600; }
+.workforce-context-panel[open] > summary { color: var(--text-primary); border-bottom: 1px solid var(--hairline); }
+.workforce-context-panel > *:not(summary) { margin-inline: 10px; }
 .brain-synthetic-preview { position: absolute; inset: 50px 0 0; display: grid; place-items: center; align-content: center; gap: 8px; padding: 20px; color: var(--text-secondary); background: radial-gradient(circle at 50% 45%, var(--surface-1), transparent 58%); }
 .brain-synthetic-preview svg { width: min(100%, 420px); max-height: 340px; overflow: visible; }
 .brain-preview-heading { display: flex; align-items: baseline; gap: 10px; color: var(--text-primary); }

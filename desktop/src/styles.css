@@ -242,6 +242,7 @@ button:disabled { cursor: not-allowed; }
 .canvas-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .canvas-toolbar span { color: #aaa; font-size: 12px; }
 .workflow-workbench { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(220px, .65fr); gap: 20px; align-items: start; }
+.workflow-workbench { resize: horizontal; overflow: auto; min-width: 0; max-width: 100%; }
 .workflow-workbench .workflow-canvas { min-width: 0; }
 .workflow-inspector { min-width: 0; margin: 20px 0; padding: 16px; border: 1px solid #383838; border-radius: 10px; background: #191919; }
 .workflow-inspector h3 { margin-top: 0; }
@@ -250,12 +251,24 @@ button:disabled { cursor: not-allowed; }
 .workflow-node { position: absolute; width: 150px; min-height: 74px; margin: 0; padding: 10px; background: #292929; cursor: grab; user-select: none; }
 .workflow-node:active { cursor: grabbing; }
 .workflow-node.active { outline: 2px solid #eee; }
+.workflow-node:hover { background: #333; }
 .workflow-node-select { display: block; margin: 0 0 8px; padding: 0; color: #ededed; background: transparent; border: 0; text-align: left; font-size: 13px; font-weight: 500; }
 .workflow-node-select:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 .workflow-node select { max-width: 100%; padding: 5px; }
 .canvas-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .canvas-links line { stroke: #d4d4d4; stroke-width: 2; }
 .panel-workflows, .panel-memory { max-width: none; }
+.workforce-editor { max-width: 1120px; }
+.workforce-overview { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-1); }
+.workforce-overview div { display: grid; gap: 3px; }
+.workforce-overview strong { font-size: 18px; }
+.workforce-overview small { color: var(--text-secondary); }
+.workforce-section { display: grid; gap: 12px; margin: 4px 0; padding: 14px 16px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-1); }
+.workforce-section > summary { cursor: pointer; font-weight: 600; }
+.workforce-section h4 { margin: 0; }
+.workforce-section > div { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-0); }
+.workforce-editor > label { max-width: 520px; }
+.workforce-editor .secondary { color: var(--text-primary); background: transparent; border-color: var(--hairline); }
 .memory-layout { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(360px, 1.5fr); gap: 28px; align-items: start; }
 .memory-library, .memory-graph { min-width: 0; }
 .memory-library .council-form { margin-top: 0; }
@@ -452,10 +465,18 @@ button:disabled { cursor: not-allowed; }
 .message-content > p { margin-top: 4px; font-size: var(--ui-font-size, 14px); line-height: 1.5; }
 .composer { display: grid; gap: 6px; margin-top: auto; padding: 8px 10px; background: #161616; border: 1px solid #4a4a4a; border-radius: 8px; }
 .workspace-chat .composer { position: sticky; bottom: 8px; z-index: 2; box-shadow: 0 8px 24px rgb(0 0 0 / 24%); }
+.nav-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; color: var(--text-muted); background: transparent; border: 0; text-align: left; cursor: pointer; }
+.nav-group-toggle span { font-size: 12px; opacity: .75; }
+.brain-vault-explorer { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.brain-vault-explorer > summary { cursor: pointer; color: var(--text-primary); font-weight: 600; }
 .tutorial-hint { position: sticky; top: 12px; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 860px; margin: 0 auto 14px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--panel) 94%, transparent); box-shadow: 0 8px 24px rgb(0 0 0 / 16%); }
 .tutorial-hint p { margin: 3px 0 0; color: var(--muted); }
 .tutorial-actions { display: flex; gap: 8px; flex: 0 0 auto; }
 .tutorial-actions .secondary { background: transparent; }
+.guardian-section { margin: 14px 0; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--panel) 96%, transparent); }
+.guardian-section > summary { cursor: pointer; padding: 12px 14px; font-weight: 650; list-style-position: inside; }
+.guardian-section[open] > summary { border-bottom: 1px solid var(--border); }
+.guardian-section > .council-form, .guardian-section > .candidate { margin: 0; border: 0; border-radius: 0; }
 @media (max-width: 720px) { .tutorial-hint { align-items: flex-start; flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) { .tutorial-hint { transition: none; } }
 .queued-message-panel { max-height: 230px; overflow: auto; margin: 10px 0 0; padding: 10px 12px; color: var(--text-primary); background: #151515; border: 1px solid var(--border); border-radius: 8px; }

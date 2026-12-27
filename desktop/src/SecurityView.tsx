@@ -252,6 +252,8 @@ export default function SecurityView({
             <p className="offline-notice" role="note">The desktop can review one explicitly named Python file, a bounded Python subtree or one dependency manifest inside the current runtime workspace. An authorised local secret-candidate review records only redacted metadata. These local checks are read-only: source is never executed, and no network or provider is contacted. They are not full SAST, secret scanning or vulnerability advisory checks. External scanners, DAST, penetration tests and target-code execution remain disabled pending verified OS-enforced isolation.</p>
             {!status.connected && <p role="alert">Connect the local runtime to use the assessment workspace.</p>}
             {securityNotice && <p role="status" aria-label="Security assessment status">{securityNotice}</p>}
+            <details className="guardian-section" open>
+              <summary>New assessment scope</summary>
             <form className="council-form" onSubmit={(event) => void createSecurityAssessment(event)} aria-label="Create security assessment">
               <h3>New assessment record</h3>
               <label>Assessment name<input aria-label="Security assessment name" maxLength={120} value={securityTitle} onChange={(event) => setSecurityTitle(event.target.value)} /></label>
@@ -273,6 +275,9 @@ export default function SecurityView({
               </>}
               <button type="submit" disabled={!status.connected || securityBusy || !securityTitle.trim() || !securityTargets.trim() || securityMethods.length === 0}>Create local assessment record</button>
             </form>
+            </details>
+            <details className="guardian-section" open>
+              <summary>Assessment history and findings</summary>
             <section className="candidate" aria-label="Saved security assessments">
               <h3>Assessment history</h3>
               <GuardianBrainReportRecovery disabled={!status.connected || securityBusy} />
@@ -469,6 +474,7 @@ export default function SecurityView({
                 <details><summary>Audit history · {selectedSecurityAssessment.events.length} events</summary><p className="muted">This list shows event types and times. Entered evidence and earlier plan text stay out of the timeline; the current finding is shown above.</p><ol>{selectedSecurityAssessment.events.map((entry, index) => <li key={`${entry.created}-${index}`}>{new Date(entry.created * 1000).toLocaleString()} · {securityAuditSummary(entry.kind)}</li>)}</ol></details>
               </>}
             </section>
+            </details>
           </section>
   );
 }

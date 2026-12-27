@@ -333,7 +333,7 @@ const navigation: Array<{ label: string; items: NavigationItem[] }> = [
 ];
 
 const defaultProfile: ProfilePreferences = { displayName: "", nickname: "", description: "", language: "English (UK)", timeZone: "Europe/London", communication: "balanced", assistantBehaviour: "creative", defaultModel: "", defaultReasoning: "standard", defaultMode: "FREE", avatar: "initials", avatarBackground: "#303030", picture: "" };
-const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: true, reducedMotion: false, accent: "white" };
+const defaultAppearance: AppearancePreferences = { theme: "dark", density: "comfortable", fontSize: 14, sidebarWidth: 296, contextWidth: 428, contextVisible: false, reducedMotion: false, accent: "white" };
 function loadWorkspaceProfiles(source: string | null): WorkspaceProfile[] {
   try {
     if (source !== null && source.length > 128000) throw new Error("Saved profiles exceed the review limit");
@@ -479,6 +479,8 @@ function SettingsCategoryPanel({ category, connected, navigateTo, version, onRep
 export function App() {
   const [section, setSection] = useState("Chat");
   const [navigationSelection, setNavigationSelection] = useState("Chat");
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
   const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>({});
   const [missionTab, setMissionTab] = useState<"Mission Control" | "Team" | "Activity">("Mission Control");
   const [settingsTab, setSettingsTab] = useState<"Profile" | "Appearance" | "Preferences" | "Diagnostics">("Profile");
@@ -575,6 +577,14 @@ export function App() {
   const [writingStyleEnabled, setWritingStyleEnabled] = useState(() => { try { return localStorage.getItem("omnix-learned-writing-style-enabled") === "true" && !!normaliseWritingStyleProfile(localPreferences("omnix-learned-writing-style", null)); } catch { return false; } });
   const [writingStyleError, setWritingStyleError] = useState("");
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => localPreferences("omnix-appearance-preferences", defaultAppearance));
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setCommandPaletteOpen((open) => !open); setCommandQuery(""); }
+      if (event.key === "Escape") setCommandPaletteOpen(false);
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, []);
   useEffect(() => { writeOnboardingState(onboarding); }, [onboarding]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => { try { return localStorage.getItem("omnix-sidebar-collapsed") === "true"; } catch { return false; } });
   const workspacePreferencesRef = useRef<WorkspacePreferences>({ appearance, sidebarCollapsed, communication: "balanced", reasoning: "standard" });
@@ -1364,6 +1374,17 @@ export function App() {
     setNavigationSelection(display);
     if (["Workforce", "Swarms", "Mission Control"].includes(display)) setMissionTab(display === "Workforce" ? "Team" : display === "Swarms" ? "Activity" : "Mission Control");
     if (target === "Settings" && !label) setSettingsTab("Preferences");
+  }
+
+  function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (sidebarCollapsed) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = appearance.sidebarWidth;
+    const move = (next: PointerEvent) => updateAppearance("sidebarWidth", Math.min(420, Math.max(220, startWidth + next.clientX - startX)));
+    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop, { once: true });
   }
 
   async function readClipboardForReview() {
@@ -7735,6 +7756,7 @@ export function App() {
           <button className="profile-entry" type="button" onClick={openProfileSettings} title="Settings → Profile"><span className="profile-avatar" style={{ background: profile.avatarBackground }}>{profile.picture ? <img src={profile.picture} alt="" /> : profile.avatar === "logo" ? <img src={logo} alt="" /> : (profile.nickname || profile.displayName || "U").trim().slice(0, 1).toUpperCase()}</span><span className="profile-entry-text"><strong>{profile.displayName || profile.nickname || "Your profile"}</strong><small>Profile and preferences</small></span></button>
         </div>
       </aside>
+      {!sidebarCollapsed && <div className="sidebar-resize-handle" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" onPointerDown={startSidebarResize} />}
       <main ref={workspaceRef} className={`workspace workspace-${section.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
         {tutorial && !tutorialsSeen.includes(tutorial.key) && (onboarding.completed || onboarding.skipped) && <aside className="tutorial-hint" aria-label={`${tutorial.title} tutorial`}><div><strong>{tutorial.title}</strong><p>{tutorial.body}</p></div><div className="tutorial-actions"><button type="button" onClick={() => { dismissTutorial(tutorial.key); if (navigationSelection === "Goal Mode") navigateTo("Agents", "Mission Control"); }}>{navigationSelection === "Goal Mode" ? "Open Goal Mode" : "Try it"}</button><button type="button" className="secondary" onClick={() => dismissTutorial(tutorial.key)}>Not now</button></div></aside>}
         <header className="workspace-header">
@@ -7750,6 +7772,7 @@ export function App() {
             <a className="provider-hub-shortcut" href="#custom-connection-form" aria-label="Jump to custom connection form">Custom connections</a>
           )}
           {!appearance.contextVisible && <button className="show-context" type="button" onClick={() => updateAppearance("contextVisible", true)}>Show Mission Control</button>}
+          <button className={`connection-pill${status.connected ? " connected" : ""}`} type="button" onClick={() => { if (!status.connected) void refreshStatus(); }} aria-label={status.connected ? "Local runtime connected" : "Local runtime unavailable; retry connection"}><span className="status-dot" />{status.connected ? "Connected" : "Offline"}</button>
         </header>
         {sessionRestoreUnavailable && (section === "Chat" || section === "Council") && (
           <p className="offline-notice" role="status">
@@ -8019,12 +8042,12 @@ export function App() {
           </Suspense></FeatureLoadBoundary>
         ) : section === "Memory" ? (
           <section className="panel panel-memory">
-            <p className="eyebrow">Local Markdown vault</p>
-            <h2>Brain notes</h2>
+            <div className="workspace-toolbar brain-toolbar"><div><p className="eyebrow">Knowledge workspace</p><h2>Brain</h2></div><div className="toolbar-actions"><button type="button" disabled={!status.connected} onClick={() => void refreshBrainGraph()}>Refresh graph</button><button type="button" onClick={() => setBrainExplorerOpen((open) => !open)}>{brainExplorerOpen ? "Hide vault" : "Show vault"}</button></div></div>
             {searchMemoryDetail && <section className="candidate" aria-label="Saved memory search result"><h3>Saved memory · {searchMemoryDetail.key}</h3><p>{searchMemoryDetail.value}</p><small>Local memory updated {new Date(searchMemoryDetail.updated * 1000).toLocaleString()}</small><button type="button" onClick={() => setSearchMemoryDetail(undefined)}>Close memory preview</button></section>}
             <FeatureLoadBoundary feature="Task learning"><Suspense fallback={<p role="status">Loading task learning…</p>}><BrainLearningPanel {...{ learning, status, learningBusy, setLearningTaskId, setLearningRating, setLearningFeedback, setLearningProposal, learningTaskId, evaluateLearning, learningRating, learningFeedback, learningProposal, refreshLearning, refreshWorkforceLearning, setWorkforceLearningStatus, decideLearning, learningProposalTargets, setLearningProposalTargets, workforce, stageApprovedLearningProposal, draftLearnedWorkflow }} /></Suspense></FeatureLoadBoundary>
-            <div className="memory-layout">
-            <div className="memory-library">
+            <div className="memory-layout brain-workspace-shell">
+            <aside className="memory-library brain-vault-pane" aria-label="Brain vault explorer">
+            <div className="brain-pane-heading"><strong>Vault</strong><span>{visibleBrainNotes.length} notes</span></div>
             <h3>Search all OMNI-X</h3>
             <p className="muted">Search local conversations, tasks, memories, Workforce, workflows and the Brain vault. Search stays on this device; previews redact common credential patterns.</p>
             <form className="council-form" onSubmit={searchBrain}>
@@ -8111,14 +8134,15 @@ export function App() {
               )}
             </div>
             </details>
-            </div>
-            <FeatureLoadBoundary feature="Brain canvas"><Suspense fallback={<p role="status">Loading Brain canvas…</p>}>
+            </aside>
+            <main className="brain-canvas-pane" aria-label="Brain graph and note canvas"><FeatureLoadBoundary feature="Brain canvas"><Suspense fallback={<p role="status">Loading Brain canvas…</p>}>
               <BrainCanvasView canvas={brainCanvas} setCanvas={setBrainCanvas} selected={canvasSelected}
                 zoom={canvasZoom} setZoom={setCanvasZoom} pan={canvasPan} connected={status.connected}
                 move={moveCanvas} connect={connectCanvasNode} save={saveCanvas} />
-            </Suspense></FeatureLoadBoundary>
+            </Suspense></FeatureLoadBoundary></main>
+            <aside className="brain-inspector" aria-label="Brain inspector"><div className="brain-pane-heading"><strong>Inspector</strong><span>{selectedNote ? "Selected note" : "Graph overview"}</span></div>{selectedNote ? <><h3>{selectedNote}</h3><p className="muted">{relatedBrainEdges.length} related links</p><button type="button" onClick={() => void openNote(selectedNote)}>Open note</button></> : <><strong>{brainGraph.nodes.length} notes</strong><p className="muted">{brainGraph.edges.length} relationships in the local graph.</p><p className="muted">Select a note in the vault or canvas to inspect backlinks.</p></>}</aside>
             </div>
-            <h3>Document import and OCR</h3><p className="muted">Documents are read locally from the backend workspace. OCR is opt-in and requires reviewed local OCR engines.</p><label>Document path<input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="relative/path/to/document.pdf" /></label><label><input type="checkbox" checked={ocrEnabled} onChange={(event) => setOcrEnabled(event.target.checked)} /> Enable local OCR</label><button disabled={!status.connected} onClick={() => void inspectDocument()}>Inspect document</button>{documentResult && <pre className="document-preview">{documentResult}</pre>}
+            <details className="brain-advanced-tools"><summary>Import, OCR and migration tools</summary><h3>Document import and OCR</h3><p className="muted">Documents are read locally from the backend workspace. OCR is opt-in and requires reviewed local OCR engines.</p><label>Document path<input value={documentPath} onChange={(event) => setDocumentPath(event.target.value)} placeholder="relative/path/to/document.pdf" /></label><label><input type="checkbox" checked={ocrEnabled} onChange={(event) => setOcrEnabled(event.target.checked)} /> Enable local OCR</label><button disabled={!status.connected} onClick={() => void inspectDocument()}>Inspect document</button>{documentResult && <pre className="document-preview">{documentResult}</pre>}
             <FeatureLoadBoundary feature="AI conversation import"><Suspense fallback={<p role="status">Loading conversation import…</p>}><MigrationConversationView {...{
   migrationBusy,
   migrationPath,
@@ -8226,6 +8250,7 @@ export function App() {
                 importMarkdownMigration, discardUnreadableMarkdownRecovery, inspectUnconfirmedMarkdownNote,
                 releaseReviewedDifferentMarkdownNote, stageReviewedLocalDraft, markdownVerifiedImport }} />
             </Suspense></FeatureLoadBoundary>
+            </details>
             {selectedNote && (
               <>
                 <input value={selectedNote} aria-label="Selected note path" readOnly />
@@ -8941,7 +8966,8 @@ export function App() {
         ) : section === "Settings" ? (
           <section className="panel panel-settings">
             <p className="eyebrow">Settings</p><h2>Personalise OMNI-X</h2>
-            <div className="settings-category-nav" role="navigation" aria-label="Settings categories">
+            <div className="settings-layout">
+            <nav className="settings-category-nav" aria-label="Settings categories">
               {(["Profile", "Personalisation", "Appearance", "AI Models", "Permissions", "Connections", "Notifications", "Data & Privacy", "Advanced", "About"] as const).map((category) => <button type="button" key={category} className={settingsCategory === category ? "active" : ""} aria-current={settingsCategory === category ? "page" : undefined} onClick={() => {
                 if (workspaceRef.current) workspaceRef.current.scrollTop = 0;
                 setSettingsCategory(category);
@@ -8950,7 +8976,8 @@ export function App() {
                 else if (category === "Appearance") { setSettingsTab("Appearance"); if (workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); }
                 else if (category === "Advanced") setSettingsTab("Diagnostics");
               }}>{category}</button>)}
-            </div>
+            </nav>
+            <div className="settings-content">
             {(settingsCategory === "Profile" || settingsCategory === "Personalisation" || settingsCategory === "Appearance" || settingsCategory === "Advanced") ? <>
             <div className="settings-tabs" role="tablist" aria-label="Settings sections">
               {(["Profile", "Appearance", "Preferences", "Diagnostics"] as const).map((tab) => <button type="button" role="tab" aria-selected={settingsTab === tab} className={settingsTab === tab ? "active" : ""} key={tab} onClick={() => { if (workspaceRef.current) workspaceRef.current.scrollTop = 0; if (tab === "Appearance" && workspaceProfilesState !== "ready") refreshWorkspaceProfiles(); setSettingsTab(tab); setSettingsCategory(tab === "Preferences" ? "Personalisation" : tab === "Diagnostics" ? "Advanced" : tab); }}>{tab}</button>)}
@@ -9003,6 +9030,7 @@ export function App() {
               <section className="chat-context settings-runtime" aria-label="Runtime configuration"><h3 className="context-title">Runtime configuration</h3><dl><div><dt>Connection</dt><dd>{status.connected ? "Connected" : "Unavailable"}</dd></div><div><dt>Provider</dt><dd>{status.connected && provider ? provider : "Not loaded"}</dd></div><div><dt>Model</dt><dd>{status.connected && model ? model : "Not loaded"}</dd></div><div><dt>Mode</dt><dd>{status.connected && provider ? routingMode : "Not loaded"}</dd></div></dl></section>
             </div>}
             </> : <SettingsCategoryPanel category={settingsCategory} connected={status.connected} navigateTo={navigateTo} version={diagnostics?.version} onReplayOnboarding={replayOnboarding} />}
+            </div></div>
           </section>
         ) : (
           <section className="panel">
@@ -9064,6 +9092,7 @@ export function App() {
         modelsLoading={modelsLoading} modelCount={models.length} onState={setOnboarding}
         onOpenModels={() => navigateTo("Models", "Models")} onStartChat={() => { navigateTo("Chat", "Chat"); newChat(); }}
       /></Suspense>}
+      {commandPaletteOpen && <div className="command-palette-backdrop" role="presentation" onMouseDown={() => setCommandPaletteOpen(false)}><section className="command-palette" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={(event) => event.stopPropagation()}><div className="command-palette-input"><span aria-hidden="true">⌘</span><input autoFocus value={commandQuery} onChange={(event) => setCommandQuery(event.target.value)} placeholder="Search workspaces and actions" aria-label="Search commands" /></div><div className="command-palette-results">{navigation.flatMap((group) => group.items).filter((item) => item.label.toLowerCase().includes(commandQuery.toLowerCase())).slice(0, 12).map((item) => <button type="button" key={item.label} onClick={() => { navigateTo(item.section, item.label); setCommandPaletteOpen(false); }}><Icon name={item.icon} /><span>{item.label}</span><small>{item.section}</small></button>)}{!navigation.flatMap((group) => group.items).some((item) => item.label.toLowerCase().includes(commandQuery.toLowerCase())) && <p className="muted">No matching workspace or action.</p>}</div><footer>Press <kbd>Ctrl K</kbd> to toggle · <kbd>Esc</kbd> to close</footer></section></div>}
     </div>
   );
 }

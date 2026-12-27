@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Keep both debug and packaged Windows launches windowed.  Startup and
+// supervisor diagnostics are written through `startup_log`; a console window
+// must never flash over the desktop UI.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod screen_png_export;
 mod local_file_export;
@@ -1007,6 +1010,20 @@ fn start_backend(app: &AppHandle, state: &BackendState) -> Result<(), String> {
     if state.stopping.load(Ordering::SeqCst) {
         return Err("backend is stopping".into());
     }
+    // Keep disposable test profiles and managed workspace locations explicit
+    // when launching a bundled worker.  Relying only on inherited process
+    // state made packaged/native fixture runs silently fall back to the
+    // user's default Brain and data directories on Windows.
+    for key in ["OMNIX_DATA_DIR", "OMNIX_VAULT_DIR", "OMNIX_PYTHONPATH"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
     let child = command
         .env("OMNIX_IPC_TOKEN", &state.token)
         .spawn()
@@ -1966,6 +1983,7 @@ blocking_backend_command! {
         }
         let mut body = json!({"query": query, "offset": offset});
         if let Some(value) = snapshot { body["snapshot"] = json!(value); }
+        if let Some(value) = extended { body["extended"] = json!(value); }
         request(&state, "POST", "/v1/brain/search-page", Some(body))
     }
 }

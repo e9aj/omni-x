@@ -11,6 +11,7 @@
     "measure:startup-modules": "node scripts/measure-startup-modules.mjs",
     "benchmark:brain-canvas": "node scripts/benchmark-brain-canvas.mjs",
     "test:startup-bundle": "node scripts/check-startup-bundle.mjs",
+    "test:layout-contract": "node scripts/check-layout-contract.mjs",
     "test:markdown": "node scripts/test-safe-markdown.mjs",
     "tauri": "tauri"
   },

@@ -344,6 +344,7 @@ button:disabled { cursor: not-allowed; }
 /* OMNI-X desktop design direction: compact monochrome, with live runtime context. */
 .app-shell {
   --accent: #f1f1f1;
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width, 240px) minmax(0, 1fr) var(--context-width, 340px);
   min-width: 960px;
@@ -435,7 +436,7 @@ button:disabled { cursor: not-allowed; }
 .sidebar-collapsed .profile-entry { justify-content: center; padding-inline: 0; }
 .sidebar-collapsed .nav-item svg { flex-basis: 20px; }
 .sidebar-collapsed .sidebar-footer { align-items: center; }
-.sidebar-resize-handle { position: relative; z-index: 3; width: 5px; margin-inline: -2px; cursor: col-resize; background: transparent; border-inline: 1px solid transparent; }
+.sidebar-resize-handle { position: absolute; z-index: 3; top: 0; left: calc(var(--sidebar-width, 240px) - 2px); width: 5px; height: 100%; margin: 0; cursor: col-resize; background: transparent; border-inline: 1px solid transparent; }
 .sidebar-resize-handle:hover, .sidebar-resize-handle:focus-visible { background: var(--surface-2); border-color: var(--hairline); }
 .workspace { min-width: 0; height: 100vh; padding: 0 24px 18px; overflow-y: auto; scroll-padding-top: 96px; background: var(--ink-1); container-name: workspace; container-type: inline-size; }
 .workspace header.workspace-header { position: sticky; top: 0; min-height: 58px; margin: 0 -24px; padding: 10px 24px; background: var(--ink-1); border-bottom: 1px solid var(--hairline); }

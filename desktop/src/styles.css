@@ -280,6 +280,17 @@ button:disabled { cursor: not-allowed; }
 .workforce-hierarchy article > small { margin-top: 3px; color: var(--text-muted); }
 .workforce-hierarchy article > div { display: flex; justify-content: center; gap: 7px; margin-top: 12px; }
 .workforce-hierarchy article span, .workflow-preview-flow span { padding: 7px 9px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface-1); font-size: 11px; }
+.workforce-live-summary { display: grid; gap: 12px; margin: 0 0 16px; padding: 14px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-0); }
+.workforce-live-metrics { display: flex; gap: 24px; }
+.workforce-live-metrics div { display: grid; gap: 2px; }
+.workforce-live-metrics strong { font-size: 18px; }
+.workforce-live-metrics span, .workforce-live-hierarchy small { color: var(--text-muted); font-size: 11px; }
+.workforce-live-hierarchy { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.workforce-live-hierarchy article { padding: 10px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--ink-1); }
+.workforce-live-hierarchy article button { display: grid; gap: 3px; width: 100%; padding: 0; color: inherit; background: transparent; border: 0; text-align: left; }
+.workforce-live-hierarchy article button:hover strong, .workforce-live-hierarchy article button:focus-visible strong { text-decoration: underline; }
+.workforce-live-hierarchy article > div { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.workforce-live-hierarchy article > div span { padding: 3px 6px; color: var(--text-secondary); border: 1px solid var(--hairline); border-radius: 999px; font-size: 10px; }
 .workflow-preview-flow { display: flex; align-items: center; justify-content: center; gap: 10px; padding-top: 10px; }
 .workflow-preview-flow i { color: var(--text-muted); font-style: normal; }
 .memory-layout { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(360px, 1.5fr); gap: 28px; align-items: start; }

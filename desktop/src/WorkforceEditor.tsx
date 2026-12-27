@@ -48,11 +48,14 @@ export default function WorkforceEditor({
   const syntheticPreview = !status.connected && workforce.length === 0;
   const externalKnowledge = swarmExternalAllowed || swarmTasks.some((task) => !!task.connection_id);
   const knowledgeModelOverride = swarmTasks.some((task) => !!task.model?.trim());
+  const liveAgentCount = workforce.reduce((count, team) => count + team.tasks.length, 0);
+  const liveExternalCount = workforce.reduce((count, team) => count + team.tasks.filter((task) => !!task.connection_id).length, 0);
   return (<form className="council-form workforce-editor" onSubmit={(event) => {
     if (knowledge && (externalKnowledge || knowledgeModelOverride)) { event.preventDefault(); return; }
     startSwarm(event, knowledge); setKnowledge(undefined);
   }}>
   {syntheticPreview && <section className="workspace-preview" aria-label="Synthetic Workforce preview"><div className="workspace-preview-heading"><div><span className="eyebrow">Preview</span><strong>Specialist hierarchy</strong></div><span className="preview-badge">Synthetic data</span></div><p className="muted">A visual preview is shown while the local runtime is offline. It is not saved, executable or connected to any provider.</p><div className="workforce-hierarchy" aria-label="Synthetic specialist hierarchy"><article><strong>Coordinator</strong><small>Plans and routes work</small><div><span>Researcher</span><span>Writer</span><span>Reviewer</span></div></article></div></section>}
+  {status.connected && workforce.length > 0 && <section className="workforce-live-summary" aria-label="Saved Workforce summary"><div className="workforce-live-metrics"><div><strong>{workforce.length}</strong><span>saved teams</span></div><div><strong>{liveAgentCount}</strong><span>specialists</span></div><div><strong>{liveExternalCount}</strong><span>external links</span></div></div><div className="workforce-live-hierarchy" aria-label="Saved Workforce hierarchy">{workforce.slice(0, 4).map((team) => <article key={team.id}><button type="button" onClick={() => { setSwarmTasks(team.tasks); setSwarmContext(team.shared_context); setWorkforceName(team.name); setWorkforceEditing(team); }}><strong>{team.name}</strong><small>{team.tasks.length} specialist{team.tasks.length === 1 ? "" : "s"} · revision {team.revision.slice(0, 8)}</small></button><div>{team.tasks.slice(0, 3).map((task) => <span key={`${team.id}-${task.agent_id ?? task.role}`}>{task.role}</span>)}</div></article>)}</div></section>}
   <h3>Run specialists</h3>
   {learningDraftProposalId && <p className="muted" role="status">An approved proposal is staged in this unsaved team draft. Review every instruction before saving; a save creates a versioned team change. No task has been run.</p>}
   <p className="muted">Runs are attributed to a stable agent identity and exact team revision only when the editor matches a saved team. Unsaved runs remain in general role history.</p>

@@ -37,6 +37,12 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
   $hostEdits = -1
   $hostVisibleEdits = -1
   $hostWritableEdits = -1
+  $hostEnabledEdits = -1
+  $hostFocusableEdits = -1
+  $hostOffscreenEdits = -1
+  $hostProcessEdits = -1
+  $hostId1152 = -1
+  $hostId1148 = -1
   $hostValue = 'unavailable'
   try {
     $hosts = $dialog.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($id, 'FileNameControlHost'))
@@ -55,17 +61,29 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
       } catch { }
       $children = $filenameHost.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit))
       $hostEdits = [Math]::Min(99, $children.Count)
+      $hostEnabledEdits = 0
+      $hostFocusableEdits = 0
+      $hostOffscreenEdits = 0
+      $hostProcessEdits = 0
+      $hostId1152 = 0
+      $hostId1148 = 0
       $hostVisibleEdits = 0
       $hostWritableEdits = 0
       for ($i = 0; $i -lt $hostEdits; $i++) {
         try {
           $child = $children[$i]
           $state = $child.Current
-          if ($state.IsEnabled -and -not $state.IsOffscreen -and -not $state.IsPassword) {
+          if ($state.IsEnabled) { $hostEnabledEdits++ }
+          if ($state.IsKeyboardFocusable) { $hostFocusableEdits++ }
+          if ($state.IsOffscreen) { $hostOffscreenEdits++ }
+          if ($state.ProcessId -eq $current.ProcessId) { $hostProcessEdits++ }
+          if ([string]$state.AutomationId -ceq '1152') { $hostId1152++ }
+          if ([string]$state.AutomationId -ceq '1148') { $hostId1148++ }
+          if ($state.IsEnabled -and -not $state.IsPassword) {
             $hostVisibleEdits++
             try {
               $pattern = $child.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-              if (-not $pattern.Current.IsReadOnly) { $hostWritableEdits++ }
+              if (-not $state.IsOffscreen -and -not $pattern.Current.IsReadOnly) { $hostWritableEdits++ }
             } catch { }
           }
         } catch { }
@@ -80,7 +98,7 @@ function Get-OmnixDialogFilenameEvidence($dialog) {
       default { 'other' }
     }
   } catch { }
-  return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount host-type=$hostType host-value=$hostValue host-edits=$hostEdits host-visible=$hostVisibleEdits host-writable=$hostWritableEdits"
+  return "class=$class host=$hostCount legacy-combo=$legacyCombo legacy-edit=$legacyEdit labelled-edit=$labelled edits=$editCount combos=$comboCount host-type=$hostType host-value=$hostValue host-edits=$hostEdits host-enabled=$hostEnabledEdits host-focusable=$hostFocusableEdits host-offscreen=$hostOffscreenEdits host-process=$hostProcessEdits host-id1152=$hostId1152 host-id1148=$hostId1148 host-visible=$hostVisibleEdits host-writable=$hostWritableEdits"
 }
 
 function Get-OmnixBoundedRawDescendants($root, [scriptblock]$firstChild, [scriptblock]$nextSibling, [int]$limit = 128) {

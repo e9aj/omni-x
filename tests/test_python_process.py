@@ -38,4 +38,9 @@ def test_windows_venv_without_native_interpreter_fails_closed(monkeypatch):
 def test_child_imports_the_tested_checkout(tmp_path):
     command, env = python_process.python_command(["-c", "import omnix.python_process as p; print(p.__file__)"])
     result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10, check=True)
-    assert Path(result.stdout.strip()).resolve() == Path(python_process.__file__).resolve()
+    # The parent test process may have imported an editable package from a
+    # different checkout (for example, an older OneDrive working copy).  The
+    # child must be pinned to the repository whose tests are running, so derive
+    # the expected source from this test file rather than the parent's import.
+    expected = Path(__file__).resolve().parents[1] / "src" / "omnix" / "python_process.py"
+    assert Path(result.stdout.strip()).resolve() == expected.resolve()

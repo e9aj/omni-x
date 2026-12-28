@@ -2582,34 +2582,50 @@ export function App() {
     let current = true;
     const graphRevision = ++brainGraphRevision.current;
     const listRevision = noteListRevision.current;
-    void Promise.all([
+    // Brain data is independently useful even when an optional learning or
+    // model-discovery endpoint is unavailable.  Promise.all previously made a
+    // single optional failure discard an otherwise valid authenticated note
+    // list, leaving the native vault displaying zero notes.
+    void Promise.allSettled([
       invoke<{ notes: BrainNote[] }>("backend_brain_notes"),
       invoke<BrainGraph>("backend_brain_graph"),
       invoke<BrainCanvas>("backend_brain_canvas"),
       invoke<{ suggestions: MemorySuggestion[] }>("backend_memory_suggestions"),
       invoke<LearningOverview>("backend_learning"),
     ])
-      .then(([noteResult, graphResult, canvas, suggestions, learningResult]) => {
+      .then(([noteResult, graphResult, canvasResult, suggestionsResult, learningResult]) => {
         if (!current) return;
-        const loadedNotes = requireList<BrainNote>(noteResult?.notes, "notes");
-        requireBrainGraph(graphResult);
-        requireList(canvas?.nodes, "canvas");
-        requireList(canvas?.edges, "canvas");
-        const loadedSuggestions = requireList<MemorySuggestion>(suggestions?.suggestions, "memory suggestions");
-        if (!Array.isArray(learningResult?.eligible_tasks) || !Array.isArray(learningResult?.reviews)) throw new Error("Learning history is invalid.");
-        if (listRevision === noteListRevision.current) setNotes(loadedNotes);
-        setLearning(learningResult);
-        if (graphRevision === brainGraphRevision.current) setBrainGraph(graphResult);
-        setBrainCanvas(canvas);
-        if (canvas.viewport && Number.isFinite(canvas.viewport.x) && Number.isFinite(canvas.viewport.y) && Number.isFinite(canvas.viewport.zoom)) {
-          setCanvasPan({ x: canvas.viewport.x, y: canvas.viewport.y });
-          setCanvasZoom(Math.max(0.5, Math.min(2, canvas.viewport.zoom)));
-        } else {
-          setCanvasPan({ x: 0, y: 0 });
-          setCanvasZoom(1);
-        }
-        setMemorySuggestions(loadedSuggestions.filter((item) => item.state === "pending"));
-        setModelsError(undefined);
+        const failures: string[] = [];
+        if (noteResult.status === "fulfilled") {
+          const loadedNotes = requireList<BrainNote>(noteResult.value?.notes, "notes");
+          if (listRevision === noteListRevision.current) setNotes(loadedNotes);
+        } else failures.push(`notes: ${String(noteResult.reason)}`);
+        if (graphResult.status === "fulfilled") {
+          requireBrainGraph(graphResult.value);
+          if (graphRevision === brainGraphRevision.current) setBrainGraph(graphResult.value);
+        } else failures.push(`graph: ${String(graphResult.reason)}`);
+        if (canvasResult.status === "fulfilled") {
+          const canvas = canvasResult.value;
+          requireList(canvas?.nodes, "canvas");
+          requireList(canvas?.edges, "canvas");
+          setBrainCanvas(canvas);
+          if (canvas.viewport && Number.isFinite(canvas.viewport.x) && Number.isFinite(canvas.viewport.y) && Number.isFinite(canvas.viewport.zoom)) {
+            setCanvasPan({ x: canvas.viewport.x, y: canvas.viewport.y });
+            setCanvasZoom(Math.max(0.5, Math.min(2, canvas.viewport.zoom)));
+          } else {
+            setCanvasPan({ x: 0, y: 0 });
+            setCanvasZoom(1);
+          }
+        } else failures.push(`canvas: ${String(canvasResult.reason)}`);
+        if (suggestionsResult.status === "fulfilled") {
+          const loadedSuggestions = requireList<MemorySuggestion>(suggestionsResult.value?.suggestions, "memory suggestions");
+          setMemorySuggestions(loadedSuggestions.filter((item) => item.state === "pending"));
+        } else failures.push(`suggestions: ${String(suggestionsResult.reason)}`);
+        if (learningResult.status === "fulfilled") {
+          if (!Array.isArray(learningResult.value?.eligible_tasks) || !Array.isArray(learningResult.value?.reviews)) throw new Error("Learning history is invalid.");
+          setLearning(learningResult.value);
+        } else failures.push(`learning: ${String(learningResult.reason)}`);
+        setModelsError(failures.length ? `Some Brain data could not be loaded. ${failures.join("; ")}` : undefined);
       })
       .catch((error) => { if (current) setModelsError(String(error)); });
     return () => { current = false; };
@@ -5824,9 +5840,13 @@ export function App() {
     setGoalBusy(true);
     try {
       await invoke("backend_goal_action", { id: goal.id, action, evidence: null, acceptedCriteria: null, stepIndex: null, objective: null, acceptanceCriteria: null, priority: null, requestLimit: null, tokenLimit: null, paidAuthorized: null, workforceId: null, workforceRevision: null });
-      const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
-      acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
-      setModelsError(undefined);
+      const [goalResult, taskResult] = await Promise.allSettled([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      const refreshFailures: string[] = [];
+      if (goalResult.status === "fulfilled") acceptFirstGoalPage(goalResult.value);
+      else refreshFailures.push(`Goal Mode: ${String(goalResult.reason)}`);
+      if (taskResult.status === "fulfilled") setTasks(requireTasks(taskResult.value.tasks));
+      else refreshFailures.push(`Task queue: ${String(taskResult.reason)}`);
+      setModelsError(refreshFailures.length ? refreshFailures.join("; ") : undefined);
     } catch (error) {
       setModelsError(String(error));
     }
@@ -6096,8 +6116,13 @@ export function App() {
       await invoke("backend_goal_action", { id: goal.id, action: review.tree.status === "failed" ? "accept_reviewed_tree" : "accept_verified",
         evidence, acceptedCriteria: selected, stepIndex, expectedStepId: step.id, expectedJobId: step.job_id,
         resultSha256, resultExcerpt: excerpt, ...(review.tree.status === "failed" ? { proposalSha256: review.tree.review_sha256 } : {}) });
-      const [goalResult, taskResult] = await Promise.all([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
-      acceptFirstGoalPage(goalResult); setTasks(requireTasks(taskResult.tasks));
+      const [goalResult, taskResult] = await Promise.allSettled([invoke<GoalListPage>("backend_goals"), invoke<{ tasks: TaskItem[] }>("backend_tasks")]);
+      const refreshFailures: string[] = [];
+      if (goalResult.status === "fulfilled") acceptFirstGoalPage(goalResult.value);
+      else refreshFailures.push(`Goal Mode: ${String(goalResult.reason)}`);
+      if (taskResult.status === "fulfilled") setTasks(requireTasks(taskResult.value.tasks));
+      else refreshFailures.push(`Task queue: ${String(taskResult.reason)}`);
+      if (refreshFailures.length) setModelsError(refreshFailures.join("; "));
       setGoalEvidence((items) => ({ ...items, [reviewKey]: "" }));
       setGoalResultReview(null); setGoalResultExcerpt(""); setGoalTreeAcknowledged(false); setGoalBindingReview(null); setModelsError(undefined);
     } catch (error) { setModelsError(String(error)); }
@@ -6298,8 +6323,11 @@ export function App() {
       setWorkforceName(restored.name);
       setSwarmTasks(restored.tasks);
       setSwarmContext(restored.shared_context);
-      await Promise.all([refreshWorkforceHistory(restored.id), refreshWorkforceLearning()]);
-      setWorkforceLearningStatus(`Restored the original ${proposal.agent_role} configuration as a new Workforce revision. Later outcomes were observational; review the new version before running it.`);
+      const refreshed = await Promise.allSettled([refreshWorkforceHistory(restored.id), refreshWorkforceLearning()]);
+      const refreshIncomplete = refreshed.some((item) => item.status === "rejected");
+      setWorkforceLearningStatus(refreshIncomplete
+        ? `Restored the original ${proposal.agent_role} configuration as a new Workforce revision. Learning history needs a separate refresh; the restored team is available and no run was started.`
+        : `Restored the original ${proposal.agent_role} configuration as a new Workforce revision. Later outcomes were observational; review the new version before running it.`);
     } catch (error) {
       setWorkforceLearningStatus("The suggested Workforce rollback could not be completed.");
       setModelsError(String(error));
